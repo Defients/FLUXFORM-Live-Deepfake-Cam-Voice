@@ -830,10 +830,10 @@ namespace Fluxform
             }
         }
 
-        private void ImportLegacyProfileAsIdentity()
+        private void ImportProfileAsIdentity()
         {
             using (var dialog = new OpenFileDialog {
-                Title = "Import legacy appearance profile as an identity",
+                Title = "Import appearance profile as an identity",
                 Filter = "PORTAL appearance profile (*.json)|*.json",
                 CheckFileExists = true,
                 RestoreDirectory = true,
@@ -847,7 +847,7 @@ namespace Fluxform
                     var values = Profiles.Load(dialog.FileName);
                     var record = IdentityStore.Create(name, values, IdentityStore.PortableReference(root, avatar), selectedCosmetrixLook, null);
                     string savedPath = IdentityStore.Save(root, record);
-                    SetStatus("Legacy profile converted into identity — " + name, false);
+                    SetStatus("Profile converted into identity — " + name, false);
                     ApplyIdentityRecord(record, savedPath, false);
                 });
             }
@@ -1058,11 +1058,9 @@ namespace Fluxform
                 var entry = activeIdentity == null ? null : FindEntry(activeIdentity, activeIdentityFile);
                 if (entry != null) ShowIdentityEditor(entry);
             }, activeIdentity != null);
-            SectionBlock("Migration and legacy profiles");
-            Add("Import legacy profile as identity", ImportLegacyProfileAsIdentity);
-            Add("Save current appearance as legacy profile", SaveProfile);
-            Add("Load legacy appearance profile", () => LoadProfile(false));
-            TextBlock("Legacy schema v1/v2 profiles remain readable. They contain appearance parameters only; converting one creates a visual identity using the current source reference. Save a new identity after selecting a voice model to add VOXTRIX state.", Ui.Muted, 8);
+            SectionBlock("Profile migration");
+            Add("Import profile as identity", ImportProfileAsIdentity);
+            TextBlock("Schema v1/v2 appearance profiles remain readable. They contain appearance parameters only; converting one creates a visual identity using the current source reference. Save a new identity after selecting a voice model to add VOXTRIX state.", Ui.Muted, 8);
         }
 
         // Cache membership, not ownership: visible PictureBox controls hold the

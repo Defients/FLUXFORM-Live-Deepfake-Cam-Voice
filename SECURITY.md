@@ -4,7 +4,7 @@
 
 | Version | Status |
 |---|---|
-| 0.4.0-rc1 | release candidate — security fixes land on `main` |
+| 1.0.0 | stable — security fixes land on `main` |
 
 Older snapshot builds are unsupported.
 

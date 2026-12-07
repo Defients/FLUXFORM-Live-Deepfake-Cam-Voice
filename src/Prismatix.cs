@@ -1746,8 +1746,9 @@ namespace Fluxform
                 VocalResonance.PaintWide(g, plot, resonance, VocalResonance.Phase());
             if (!active || count < 2)
             {
-                TextRenderer.DrawText(g, active ? "Waiting for the first measured block…" : IdleText, Ui.Subhead, plot, Ui.Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+                TextRenderer.DrawText(g, active ? "Waiting for the first measured block…" : IdleText, Ui.DialogTitle,
+                    new Rectangle(plot.Left, plot.Top + Ui.S(26), plot.Width, Ui.S(30)), Ui.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
                 return;
             }
             DrawSeries(g, plot, output, Ui.Rupture);

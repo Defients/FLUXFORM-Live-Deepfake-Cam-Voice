@@ -1,5 +1,5 @@
-FLUXFORM PORTAL 0.4.0-rc1 · REAL-TIME IDENTITY STUDIO
-CORRUPTURE Edition · portable Windows x64 release candidate
+FLUXFORM PORTAL 1.0.0 · REAL-TIME IDENTITY STUDIO
+CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
 REALITY IS EDITABLE.

@@ -480,12 +480,10 @@ namespace Fluxform
 
         private void Details(string title, string value)
         {
-            using (var box = new Form { Text = title, Size = new System.Drawing.Size(535, 405),
-                StartPosition = FormStartPosition.CenterParent, BackColor = Theme.Glass, Font = Font, MinimizeBox = false })
+            using (var box = new FluxTextWindow(title, value) { Width = 560, Height = 430 })
             {
-                BrandAssets.Apply(box);
-                box.Controls.Add(new TextBox { Text = value, ReadOnly = true, Multiline = true,
-                    ScrollBars = ScrollBars.Vertical, BackColor = Theme.Graphite, ForeColor = Theme.Ivory, Dock = DockStyle.Fill });
+                box.AddCloseAction();
+                box.AddAction("Copy", () => Clipboard.SetText(value));
                 box.ShowDialog(this);
             }
         }
@@ -619,24 +617,14 @@ namespace Fluxform
         private void OpenSessionDiagnostics()
         {
             if (diagForm != null && !diagForm.IsDisposed) { diagForm.Activate(); return; }
-            var form = new Form { Text = "FLUXFORM  /  SESSION DIAGNOSTICS", Width = 780, Height = 660,
-                BackColor = Theme.Obsidian, ForeColor = Theme.Ivory, StartPosition = FormStartPosition.CenterScreen,
-                Font = new System.Drawing.Font("Segoe UI", 9) };
-            BrandAssets.Apply(form);
-            var text = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-                ScrollBars = ScrollBars.Vertical, BackColor = Theme.Glass, ForeColor = Theme.Ivory,
-                Font = new System.Drawing.Font("Consolas", 9), BorderStyle = BorderStyle.None,
-                Text = RenderDiagnostics() };
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44,
-                FlowDirection = FlowDirection.LeftToRight, BackColor = Theme.Obsidian, Padding = new Padding(8, 6, 8, 6) };
-            var copy = ActionButton("Copy diagnostics", () => Clipboard.SetText(text.Text), 150);
-            var export = ActionButton("Export metrics JSON", ExportDiagnostics, 170);
-            buttons.Controls.Add(copy);
-            buttons.Controls.Add(export);
+            var form = new FluxTextWindow("FLUXFORM  /  SESSION DIAGNOSTICS", RenderDiagnostics()) {
+                Width = 780, Height = 660, StartPosition = FormStartPosition.CenterScreen };
+            var text = form.Content;
+            form.AddCloseAction();
+            form.AddAction("Export metrics JSON", ExportDiagnostics);
+            form.AddAction("Copy diagnostics", () => Clipboard.SetText(text.Text));
             var clock = new Timer { Interval = 1000 };
             clock.Tick += (s, e) => text.Text = RenderDiagnostics();
-            form.Controls.Add(text);
-            form.Controls.Add(buttons);
             form.FormClosed += (s, e) => { clock.Stop(); clock.Dispose(); if (diagForm == form) diagForm = null; };
             diagForm = form;
             clock.Start();

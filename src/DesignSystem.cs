@@ -643,8 +643,34 @@ namespace Fluxform
 
         public static void Apply(Form form)
         {
-            if (form == null || WindowIcon == null) return;
-            form.Icon = WindowIcon;
+            if (form == null) return;
+            if (WindowIcon != null) form.Icon = WindowIcon;
+            // Immersive dark caption in the product palette — the same
+            // treatment the Clean Output window gets.  Borderless surfaces
+            // (Portal, FluxDialog, popups) draw their own chrome, so the DWM
+            // attributes are inert there and framed windows pick them up at
+            // handle creation.
+            if (form.IsHandleCreated) DarkCaption(form);
+            else form.HandleCreated += (s, e) => DarkCaption(form);
+        }
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        private static void DarkCaption(Form form)
+        {
+            try
+            {
+                int dark = 1;
+                DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
+                DwmSetWindowAttribute(form.Handle, 19, ref dark, 4);
+                int caption = ColorTranslator.ToWin32(Ui.Void);
+                int text = ColorTranslator.ToWin32(Ui.Spectral);
+                DwmSetWindowAttribute(form.Handle, 35, ref caption, 4);
+                DwmSetWindowAttribute(form.Handle, 36, ref text, 4);
+                DwmSetWindowAttribute(form.Handle, 34, ref caption, 4);
+            }
+            catch (Exception) { }
         }
 
         public static void DrawLogo(Graphics graphics, Rectangle bounds)
@@ -1013,14 +1039,20 @@ namespace Fluxform
         private int marqueeOrigin = -1;
         private bool marqueeActive;
         private const double MarqueePixelsPerSecond = 30.0;
-        public FluxButtonKind Kind { get; set; }
-        public FluxIcon Icon { get; set; }
-        public bool IconOnly { get; set; }
-        public bool Selected { get; set; }
-        public Color? HoverForeColor { get; set; }
+        private FluxButtonKind kind = FluxButtonKind.Secondary;
+        public FluxButtonKind Kind { get { return kind; } set { if (kind == value) return; kind = value; Invalidate(); } }
+        private FluxIcon icon = FluxIcon.None;
+        public FluxIcon Icon { get { return icon; } set { if (icon == value) return; icon = value; Invalidate(); } }
+        private bool iconOnly;
+        public bool IconOnly { get { return iconOnly; } set { if (iconOnly == value) return; iconOnly = value; Invalidate(); } }
+        private bool selected;
+        public bool Selected { get { return selected; } set { if (selected == value) return; selected = value; Invalidate(); } }
+        private Color? hoverFore;
+        public Color? HoverForeColor { get { return hoverFore; } set { if (hoverFore == value) return; hoverFore = value; Invalidate(); } }
         // PRISMATIX IV actions center icon and caption together; legacy
         // buttons keep their left-anchored icon unless they opt in.
-        public bool TextAlignCenteredWithIcon { get; set; }
+        private bool centerWithIcon;
+        public bool TextAlignCenteredWithIcon { get { return centerWithIcon; } set { if (centerWithIcon == value) return; centerWithIcon = value; Invalidate(); } }
         private int iconSize = Ui.S(17);
         public int IconSize
         {
@@ -1232,7 +1264,12 @@ namespace Fluxform
                 // Hover is driven by the eased motion channel so the plate,
                 // hairline and inlay preview fade in and out together instead
                 // of popping on enter and vanishing on leave.
-                var navBounds = new Rectangle(3, 2, Math.Max(1, Width - 7), Math.Max(1, Height - 5));
+                // Icon-only Nav buttons (the header Settings glyph) are small
+                // squares: use symmetric insets so the plate centers on the
+                // client area.
+                var navBounds = IconOnly
+                    ? new Rectangle(2, 2, Math.Max(1, Width - 5), Math.Max(1, Height - 5))
+                    : new Rectangle(3, 2, Math.Max(1, Width - 7), Math.Max(1, Height - 5));
                 double hoverT = Enabled && !SystemInformation.HighContrast ? motion.HoverValue : 0;
                 if (Selected || hoverT > .001)
                     using (var path = Ui.Rounded(navBounds, Math.Min(Ui.Radius, Math.Max(2, navBounds.Height / 2))))
@@ -1244,8 +1281,10 @@ namespace Fluxform
                             Ui.Blend(BackColor, Ui.Spectral, .13 * hoverT);
                         Ui.StrokePath(g, path, edge, 1);
                     }
+                // The selection inlay is list-row chrome: on icon-only buttons
+                // it would paint a stray gold sliver across the centered glyph.
                 int inlayH = Math.Max(1, Height - 16);
-                if (Selected)
+                if (Selected && !IconOnly)
                 {
                     // Precision gold inlay: metallic specular strip, not flat paint.
                     var accent = new Rectangle(7, 8, 3, inlayH);
@@ -1253,7 +1292,7 @@ namespace Fluxform
                     using (var brush = Materials.GoldSpecular(accent, true))
                         g.FillPath(brush, path);
                 }
-                else if (hoverT > .001)
+                else if (!IconOnly && hoverT > .001)
                 {
                     // Hover previews the selection inlay: a muted gold sliver
                     // that grows from the row's center.
@@ -1341,7 +1380,9 @@ namespace Fluxform
                     Math.Max(1, textRight - textLeft), Height), fore, flags);
             }
             if (Focused && Enabled)
-                Prism.FocusRing(g, new Rectangle(3, 3, Width - 7, Height - 7));
+                Prism.FocusRing(g, IconOnly
+                    ? new Rectangle(2, 3, Width - 5, Height - 7)
+                    : new Rectangle(3, 3, Width - 7, Height - 7));
         }
     }
 
@@ -3170,11 +3211,9 @@ namespace Fluxform
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             BackColor = Ui.Obsidian;
-            Content = new FlowLayoutPanel {
+            Content = new ContentPanel {
                 FlowDirection = FlowDirection.TopDown,
                 WrapContents = false,
-                AutoSize = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 Margin = new Padding(0),
                 Padding = new Padding(0, 0, 0, 10),
                 BackColor = Ui.Obsidian
@@ -3184,9 +3223,55 @@ namespace Fluxform
             Controls.Add(track);
             Content.ControlAdded += HookWheel;
             Content.ControlRemoved += (s, e) => UpdateScroll();
-            Content.SizeChanged += (s, e) => UpdateScroll();
             Content.Layout += (s, e) => UpdateScroll();
             AttachWheel(Content);
+        }
+
+        // The flow layout arranges children correctly even when the panel's own
+        // height is wrong, but Win32 clips child windows at the parent's client
+        // edge — so a content panel whose height ever falls behind its arranged
+        // rows makes the trailing rows impossible to scroll into view at all.
+        // The scroll view therefore owns the content height outright: the
+        // extent is measured from arranged child bottoms plus the bottom
+        // padding, never from AutoSize bookkeeping that can go stale while
+        // children are added under suspension.
+        //
+        // The measurement must happen *after* the layout engine runs: the
+        // public Layout event fires before the engine has finished placing the
+        // rows it just added, which is exactly the stale-measure trap that
+        // shorted this panel before.  SyncContentHeight is invoked from the
+        // content panel's own OnLayout override — by the time base.OnLayout
+        // returns, every child position is final.
+        private sealed class ContentPanel : FlowLayoutPanel
+        {
+            protected override void OnLayout(LayoutEventArgs e)
+            {
+                base.OnLayout(e);
+                var owner = Parent as FluxScrollView;
+                if (owner != null) owner.SyncContentHeight();
+            }
+        }
+
+        private bool fittingContent;
+
+        private int ContentExtent()
+        {
+            int extent = 0;
+            foreach (Control child in Content.Controls)
+                if (child.Visible) extent = Math.Max(extent, child.Bottom + child.Margin.Bottom);
+            return extent + Content.Padding.Bottom;
+        }
+
+        private void SyncContentHeight()
+        {
+            if (fittingContent) return;
+            fittingContent = true;
+            try
+            {
+                int extent = Math.Max(ContentExtent(), 1);
+                if (Content.Height != extent) Content.Height = extent;
+            }
+            finally { fittingContent = false; }
         }
 
         public int ContentWidth { get { return Math.Max(Ui.S(80), Width - Ui.S(20)); } }
@@ -3261,7 +3346,7 @@ namespace Fluxform
 
         public void ScrollTo(int position)
         {
-            int max = Math.Max(0, Content.Height - Height + 8);
+            int max = Math.Max(0, ContentExtent() - Height + 8);
             int next = Math.Max(0, Math.Min(max, position));
             if (next == scrollPosition) return;
             scrollPosition = next;
@@ -3278,7 +3363,7 @@ namespace Fluxform
 
         private void TrackMouse(int y)
         {
-            int max = Math.Max(0, Content.Height - Height + 8);
+            int max = Math.Max(0, ContentExtent() - Height + 8);
             if (max <= 0) return;
             int thumb = ThumbHeight();
             double fraction = Math.Max(0, Math.Min(1, (y - thumb / 2.0) / Math.Max(1, Height - thumb)));
@@ -3287,13 +3372,14 @@ namespace Fluxform
 
         private int ThumbHeight()
         {
-            if (Content.Height <= 0) return Height;
-            return Math.Max(28, (int)Math.Round(Height * Math.Min(1.0, Height / (double)Content.Height)));
+            int extent = ContentExtent();
+            if (extent <= 0) return Height;
+            return Math.Max(28, (int)Math.Round(Height * Math.Min(1.0, Height / (double)extent)));
         }
 
         private void DrawTrack(Graphics graphics, Rectangle bounds, bool hot)
         {
-            int max = Math.Max(0, Content.Height - Height + 8);
+            int max = Math.Max(0, ContentExtent() - Height + 8);
             if (max <= 0) return;
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             // Whisper-quiet rail, present only as a positional cue.
@@ -3308,7 +3394,7 @@ namespace Fluxform
 
         private void UpdateScroll()
         {
-            int max = Math.Max(0, Content.Height - Height + 8);
+            int max = Math.Max(0, ContentExtent() - Height + 8);
             if (scrollPosition > max)
             {
                 scrollPosition = max;
@@ -3322,7 +3408,7 @@ namespace Fluxform
         {
             base.OnLayout(e);
             track.SetBounds(Width - Ui.S(9), 0, Ui.S(9), Height);
-            Content.SetBounds(0, Content.Top, ContentWidth, Content.Height);
+            Content.SetBounds(0, Content.Top, ContentWidth, Math.Max(ContentExtent(), 1));
             UpdateScroll();
         }
 
@@ -3707,6 +3793,71 @@ namespace Fluxform
             if (e.KeyCode == Keys.Enter && defaultIndex >= 0 && !(ActiveControl is FluxButton))
             {
                 Result = defaultIndex;
+                Close();
+                e.Handled = true;
+                return;
+            }
+            base.OnKeyDown(e);
+        }
+    }
+
+    // Framed read-only text window shared by the document viewer, session
+    // diagnostics and the effective-config inspector.  The content reads from
+    // a padded dark surface with a mono readout and a themed action row —
+    // the same clean window language as FLUXFORM Clean Output: brand icon,
+    // immersive dark caption, no stock-white chrome.
+    internal sealed class FluxTextWindow : Form
+    {
+        public readonly TextBox Content;
+        private readonly FlowLayoutPanel actions;
+
+        public FluxTextWindow(string title, string text)
+        {
+            Text = title;
+            BackColor = Ui.Void;
+            ForeColor = Ui.Spectral;
+            Font = Ui.Body;
+            StartPosition = FormStartPosition.CenterParent;
+            MinimizeBox = false;
+            KeyPreview = true;
+            BrandAssets.Apply(this);
+            var pad = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Void,
+                Padding = new Padding(14, 12, 14, 12) };
+            Content = new TextBox { Text = text, ReadOnly = true, Multiline = true,
+                ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+                BackColor = Ui.Obsidian, ForeColor = Ui.Spectral,
+                BorderStyle = BorderStyle.None, Font = Ui.Mono,
+                AccessibleName = title };
+            pad.Controls.Add(Content);
+            Controls.Add(pad);
+            actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46,
+                FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
+                BackColor = Ui.Void, Padding = new Padding(14, 7, 14, 0), Visible = false };
+            Controls.Add(actions);
+        }
+
+        // The action row flows right-to-left: add actions in reverse reading
+        // order so the last-added button lands leftmost, matching FluxDialog.
+        public FluxButton AddAction(string text, Action action, FluxButtonKind kind = FluxButtonKind.Secondary)
+        {
+            actions.Visible = true;
+            var button = new FluxButton { Text = text, Kind = kind, Height = 32,
+                Margin = new Padding(8, 0, 0, 0),
+                Width = Math.Max(96, TextRenderer.MeasureText(text, Ui.Button).Width + 30) };
+            button.Click += (s, e) => action();
+            actions.Controls.Add(button);
+            return button;
+        }
+
+        public FluxButton AddCloseAction()
+        {
+            return AddAction("Close", Close, FluxButtonKind.Ghost);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
                 Close();
                 e.Handled = true;
                 return;

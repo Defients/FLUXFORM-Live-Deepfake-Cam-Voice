@@ -316,16 +316,6 @@ namespace Fluxform
             return true;
         }
 
-        private FluxButton RefinementAction(string text, int width, Action action, bool enabled, string tip)
-        {
-            var button = new FluxButton { Text = text, Width = width, Height = 27,
-                Kind = FluxButtonKind.Secondary, Font = Ui.ButtonSmall, Enabled = enabled,
-                Margin = new Padding(0, 0, 5, 0), BackColor = Ui.Obsidian };
-            button.Click += (s, e) => action();
-            hints.SetToolTip(button, tip);
-            return button;
-        }
-
         private void ResetAllRefinement()
         {
             int choice = FluxDialog.Show(this, "Reset refinement",
@@ -346,41 +336,10 @@ namespace Fluxform
             Navigate(page);
         }
 
-        private void DrawRefinementContext()
+        // Shown under Edit look › Refinement › All parameters, where the region
+        // bar owns search and the edit bar owns save/undo/reset.
+        private void DrawRefinement(string focus)
         {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 66,
-                Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian };
-            string profile = activeFile == null ? "Unsaved / neutral" : Path.GetFileNameWithoutExtension(activeFile);
-            var caption = new Label { Text = profile + (Dirty ? "  •  unsaved changes" : ""),
-                Font = Ui.SmallStrong, ForeColor = Dirty ? Ui.Gold : Ui.Muted,
-                Left = 1, Top = 1, Width = panel.Width - 2, Height = 20,
-                AutoEllipsis = true, UseMnemonic = false, BackColor = Ui.Obsidian };
-            panel.Controls.Add(caption);
-            var save = RefinementAction("Save", 55, SaveProfile, true,
-                "Save the active appearance profile.");
-            var undo = RefinementAction("Undo", 56, () => UndoAppearance(), undoStack.Count != 0,
-                "Undo the last appearance edit (Ctrl+Z).");
-            var redo = RefinementAction("Redo", 56, () => RedoAppearance(), redoStack.Count != 0,
-                "Redo the next appearance edit (Ctrl+Y).");
-            var reset = RefinementAction("Reset", 58, ResetAllRefinement, true,
-                "Return every refinement control to neutral after confirmation.");
-            save.Left = 0; save.Top = 31;
-            undo.Left = 61; undo.Top = 31;
-            redo.Left = 123; redo.Top = 31;
-            reset.Left = 185; reset.Top = 31;
-            panel.Controls.Add(save);
-            panel.Controls.Add(undo);
-            panel.Controls.Add(redo);
-            panel.Controls.Add(reset);
-            panel.Resize += (s, e) => caption.Width = Math.Max(80, panel.Width - 2);
-            right.Controls.Add(panel);
-        }
-
-        // embedded: shown under Edit look › Refinement › All parameters, where
-        // the region header owns search and the edit bar owns save/undo/reset.
-        private void DrawRefinement(string focus, bool embedded = false)
-        {
-            if (!embedded) DrawSpectrixPreference();
             var areas = new FluxSegmented { Width = Math.Max(250, RowWidth - 4), Height = 31,
                 Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian, Accent = Ui.Rupture,
                 AccessibleName = "Refinement area" };
@@ -402,34 +361,6 @@ namespace Fluxform
             };
             hints.SetToolTip(areas, "Choose the refinement area. Arrow keys move between areas.");
             right.Controls.Add(areas);
-            if (!embedded) {
-
-            var searchPanel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 40,
-                Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian };
-            var search = new TextBox { Left = 28, Top = 5, Width = searchPanel.Width - 30,
-                Text = refinementSearch, BackColor = Ui.Carbon, ForeColor = Ui.Spectral,
-                BorderStyle = BorderStyle.FixedSingle, Font = Ui.Body, AccessibleName = "Search refinement parameters" };
-            searchPanel.Paint += (s, e) => FluxIcons.Draw(e.Graphics, FluxIcon.Search,
-                new Rectangle(4, 9, 17, 17), Ui.Muted);
-            var searchClock = new Timer { Interval = 320 };
-            searchClock.Tick += (timerSender, timerArgs) => {
-                searchClock.Stop();
-                if (!search.IsDisposed && refinementSearch == search.Text) Navigate(page);
-            };
-            search.TextChanged += (s, e) => {
-                refinementSearch = search.Text;
-                searchClock.Stop();
-                searchClock.Start();
-            };
-            search.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); Navigate(page); e.SuppressKeyPress = true; }
-            };
-            searchPanel.Disposed += (s, e) => { searchClock.Stop(); searchClock.Dispose(); };
-            hints.SetToolTip(search, "Search labels, identifiers, groups and subsystems. Searching never changes values.");
-            searchPanel.Controls.Add(search);
-            searchPanel.Resize += (s, e) => search.Width = searchPanel.Width - 30;
-            right.Controls.Add(searchPanel);
-            }
 
             int favoriteCount = Registry.Params.Count(p => favoriteParams.Contains(p.Id));
             int modifiedCount = Registry.Params.Count(IsParameterModified);
@@ -450,7 +381,6 @@ namespace Fluxform
             hints.SetToolTip(modes, "Choose whether the inspector shows all controls, starred favorites, or only values different from neutral. Arrow keys move between modes.");
             right.Controls.Add(modes);
 
-            if (!embedded) DrawRefinementContext();
             TextBlock("Gold labels mark values different from neutral. Click a number to type an exact value.", Ui.Muted, 8);
 
             int contentBefore = right.Controls.Count;

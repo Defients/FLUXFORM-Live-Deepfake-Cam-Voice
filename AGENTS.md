@@ -104,7 +104,10 @@ FLUX//DIRECTOR cue
 assignment/preference persistence/activation refusal behavior without a camera
 or engine. Director coverage includes the collapsed-by-default cue rail's
 layout reclamation, focus transfer, `director_cues_expanded` round trip and
-cue activation while hidden. `tests/verify_prismatix.py` pins the static
+cue activation while hidden. Voice tuning coverage includes the
+Simple/Advanced detail split, bottom-reachability of the scroll surface
+(content height must own every arranged row) and the collapsed-by-default
+presence bar's compact row and expansion. `tests/verify_prismatix.py` pins the static
 architectural invariants for the same surface (region preset rows, execution
 switches, DERMATRIX placement in the Skin region, saved-look library,
 Director cue routing and dead-code elimination); `tests/verify_spectrix.py`

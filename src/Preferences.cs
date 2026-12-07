@@ -84,6 +84,8 @@ namespace Fluxform
                 { "voice_acoustic_authored", voiceAcousticAuthored ? "true" : "false" },
                 { "voice_output_mute", voiceOutputMute ? "true" : "false" },
                 { "voice_codec_preview", voiceCodecPreview ? "true" : "false" },
+                { "voice_tuning_detail", voiceTuningSimple ? "simple" : "advanced" },
+                { "voice_presence_expanded", voicePresenceExpanded ? "true" : "false" },
                 { "voice_acoustic_preset", voiceAcousticPreset ?? "" },
                 { "voice_acoustic_json", voiceAcousticAuthored && voiceAcousticChain != null ? new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(voiceAcousticChain) : "" },
                 { "video_delay_ms", CleanOutputHost.VideoDelayMs.ToString(CultureInfo.InvariantCulture) },
@@ -278,6 +280,14 @@ namespace Fluxform
             }
             if (values.TryGetValue("voice_output_mute", out voiceText)) voiceOutputMute = voiceText == "true";
             if (values.TryGetValue("voice_codec_preview", out voiceText)) voiceCodecPreview = voiceText == "true";
+            // Older preference files predate the detail split — absent means simple.
+            if (values.TryGetValue("voice_tuning_detail", out voiceText))
+            {
+                if (voiceText != "simple" && voiceText != "advanced")
+                    throw new FormatException("Preferences voice_tuning_detail must be simple or advanced.");
+                voiceTuningSimple = voiceText == "simple";
+            }
+            if (values.TryGetValue("voice_presence_expanded", out voiceText)) voicePresenceExpanded = voiceText == "true";
             if (values.TryGetValue("voice_acoustic_preset", out voiceText)) voiceAcousticPreset = voiceText;
             if (values.TryGetValue("voice_acoustic_authored", out voiceText)) voiceAcousticAuthored = voiceText == "true";
             if (values.TryGetValue("voice_acoustic_json", out voiceText) && voiceText.Length != 0)

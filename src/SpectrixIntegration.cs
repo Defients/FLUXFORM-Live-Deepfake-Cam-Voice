@@ -271,34 +271,6 @@ namespace Fluxform
             SpectrixResolve();
         }
 
-        private void DrawSpectrixPreference()
-        {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 58,
-                Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian };
-            var label = new Label { Text = "SPECTRIX — Anatomical Awareness", Left = 1, Top = 8,
-                Width = panel.Width - 58, Height = 21, Font = Ui.Subhead, ForeColor = Ui.Spectral,
-                UseMnemonic = false, AutoEllipsis = true, BackColor = Ui.Obsidian };
-            var detail = new Label { Text = "Offline inspection only — never live output.", Left = 1, Top = 30,
-                Width = panel.Width - 58, Height = 18, Font = Ui.Small, ForeColor = Ui.Muted,
-                UseMnemonic = false, AutoEllipsis = true, BackColor = Ui.Obsidian };
-            var toggle = new FluxToggle { Left = panel.Width - 43, Top = 14, Checked = spectrixEnabled,
-                AccessibleName = "SPECTRIX anatomical awareness" };
-            hints.SetToolTip(toggle, "Hover a refinement control to see its anatomical influence. SPECTRIX is available while offline and never appears in live output.");
-            toggle.CheckedChanged += (s, e) => {
-                spectrixEnabled = toggle.Checked;
-                Remember();
-                SpectrixResolve();
-            };
-            panel.Controls.Add(label);
-            panel.Controls.Add(detail);
-            panel.Controls.Add(toggle);
-            panel.Resize += (s, e) => {
-                label.Width = detail.Width = panel.Width - 58;
-                toggle.Left = panel.Width - 43;
-            };
-            right.Controls.Add(panel);
-        }
-
         private bool IsRefinementWorkspace(string name)
         {
             return name == "Refinement";

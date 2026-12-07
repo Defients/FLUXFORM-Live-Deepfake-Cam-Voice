@@ -123,7 +123,7 @@ namespace Fluxform
                 BackColor = Color.Black, StartPosition = FormStartPosition.CenterScreen, KeyPreview = true
             };
             BrandAssets.Apply(form);
-            form.HandleCreated += (s, e) => { windowHandle = form.Handle; ApplyDarkChrome(form); };
+            form.HandleCreated += (s, e) => { windowHandle = form.Handle; };
             surface = new VideoSurface { Dock = DockStyle.Fill, AccessibleName = "Clean transformed output" };
             surface.SplitCompareEnabled = true;
             surface.SplitDragEnabled = false;
@@ -163,30 +163,12 @@ namespace Fluxform
         {
             form.FormBorderStyle = full ? FormBorderStyle.None : FormBorderStyle.Sizable;
             form.WindowState = full ? FormWindowState.Maximized : FormWindowState.Normal;
-            if (!full) ApplyDarkChrome(form);
+            if (!full) BrandAssets.Apply(form);
         }
 
-        // Native dark caption only.  The client area stays a black video
-        // surface; no custom non-client pixels are drawn into the frame.
-        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
-
-        private static void ApplyDarkChrome(Form form)
-        {
-            if (form == null || !form.IsHandleCreated) return;
-            try
-            {
-                int dark = 1;
-                DwmSetWindowAttribute(form.Handle, 20, ref dark, 4);
-                DwmSetWindowAttribute(form.Handle, 19, ref dark, 4);
-                int caption = ColorTranslator.ToWin32(Color.FromArgb(12, 12, 18));
-                int text = ColorTranslator.ToWin32(Color.FromArgb(232, 228, 224));
-                DwmSetWindowAttribute(form.Handle, 35, ref caption, 4);
-                DwmSetWindowAttribute(form.Handle, 36, ref text, 4);
-                DwmSetWindowAttribute(form.Handle, 34, ref caption, 4);
-            }
-            catch (Exception) { }
-        }
+        // Native dark caption lives in BrandAssets.Apply — shared by every
+        // framed window in the application.  The client area stays a black
+        // video surface; no custom non-client pixels are drawn into the frame.
 
         private void InvokeSta(Action action)
         {

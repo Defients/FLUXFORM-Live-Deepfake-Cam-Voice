@@ -82,7 +82,7 @@ namespace Fluxform
         public string Caption = "Camera standby";
         // PRISMATIX IV presenter-owned standby copy.  When StandbyTitle is set
         // the empty state shows exactly what the session presenter derived.
-        public string StandbyTitle, StandbyDetail;
+        public string StandbyTitle, StandbyDetail, StandbyContext;
         public Color StandbyAccent = Ui.Gold;
         public FluxIcon StandbyIcon = FluxIcon.Studio;
 
@@ -871,9 +871,43 @@ namespace Fluxform
             TextRenderer.DrawText(graphics, StandbyTitle, Ui.Heading,
                 new Rectangle(Ui.S(24), emblem.Bottom + Ui.S(14), Width - Ui.S(48), Ui.S(30)), Prism.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            int detailTop = emblem.Bottom + Ui.S(46);
+            if (!string.IsNullOrEmpty(StandbyContext))
+            {
+                // Session readout: mono technical line with the capture device
+                // in operational cyan and the identity in champagne metal.
+                int sep = StandbyContext.IndexOf("  ·  ", StringComparison.Ordinal);
+                string left = sep < 0 ? StandbyContext : StandbyContext.Substring(0, sep);
+                string right = sep < 0 ? "" : StandbyContext.Substring(sep + 5);
+                int contextW = Width - Ui.S(80);
+                var leftSize = TextRenderer.MeasureText(graphics, left, Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
+                var sepSize = TextRenderer.MeasureText(graphics, "  ·  ", Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
+                var rightSize = right.Length == 0 ? Size.Empty :
+                    TextRenderer.MeasureText(graphics, right, Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
+                int total = leftSize.Width + (right.Length == 0 ? 0 : sepSize.Width + rightSize.Width);
+                int lineY = emblem.Bottom + Ui.S(46);
+                if (total <= contextW && right.Length != 0)
+                {
+                    int x = (Width - total) / 2;
+                    TextRenderer.DrawText(graphics, left, Ui.Mono, new Rectangle(x, lineY, leftSize.Width + 1, leftSize.Height), Ui.Cyan,
+                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    x += leftSize.Width + sepSize.Width;
+                    TextRenderer.DrawText(graphics, right, Ui.Mono, new Rectangle(x, lineY, rightSize.Width + 1, rightSize.Height), Ui.Gold,
+                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                    int dotSize = TextRenderer.MeasureText(graphics, "·", Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding).Width;
+                    TextRenderer.DrawText(graphics, "·", Ui.Mono,
+                        new Rectangle(x - sepSize.Width + (sepSize.Width - dotSize) / 2, lineY, dotSize + 1, sepSize.Height), Ui.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                }
+                else
+                    TextRenderer.DrawText(graphics, StandbyContext, Ui.Mono,
+                        new Rectangle(Ui.S(40), lineY, contextW, Ui.S(18)), Ui.Muted,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                detailTop = emblem.Bottom + Ui.S(66);
+            }
             if (!string.IsNullOrEmpty(StandbyDetail))
                 TextRenderer.DrawText(graphics, StandbyDetail, Ui.Body,
-                    new Rectangle(Ui.S(40), emblem.Bottom + Ui.S(46), Width - Ui.S(80), Ui.S(44)), Ui.Muted,
+                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(44)), Ui.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
@@ -1013,7 +1047,7 @@ namespace Fluxform
 
     internal sealed partial class Portal : Form
     {
-        private const string Version = "0.4.0-rc1";
+        private const string Version = "1.0.0";
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
         // Shell regions (PRISMATIX IV).  right remains a FlowLayoutPanel because

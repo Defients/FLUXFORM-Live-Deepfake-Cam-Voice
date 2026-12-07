@@ -147,17 +147,13 @@ namespace Fluxform
         private void OpenEffectiveConfigInspector()
         {
             if (inspector != null && !inspector.IsDisposed) { inspector.Activate(); return; }
-            var form = new Form { Text = "FLUXFORM  /  EFFECTIVE CONFIG", Width = 720, Height = 620,
-                BackColor = Theme.Obsidian, ForeColor = Theme.Ivory, StartPosition = FormStartPosition.CenterScreen,
-                Font = new Font("Segoe UI", 9) };
-            BrandAssets.Apply(form);
-            var text = new TextBox { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill,
-                ScrollBars = ScrollBars.Vertical, BackColor = Theme.Glass, ForeColor = Theme.Ivory,
-                Font = new Font("Consolas", 9), BorderStyle = BorderStyle.None,
-                Text = RenderEffectiveConfig() };
+            var form = new FluxTextWindow("FLUXFORM  /  EFFECTIVE CONFIG", RenderEffectiveConfig()) {
+                Width = 720, Height = 620, StartPosition = FormStartPosition.CenterScreen };
+            var text = form.Content;
+            form.AddCloseAction();
+            form.AddAction("Copy", () => Clipboard.SetText(text.Text));
             var clock = new Timer { Interval = 1000 };
             clock.Tick += (s, e) => text.Text = RenderEffectiveConfig();
-            form.Controls.Add(text);
             form.FormClosed += (s, e) => { clock.Stop(); clock.Dispose(); if (inspector == form) inspector = null; };
             inspector = form;
             clock.Start();

@@ -35,12 +35,21 @@ namespace Fluxform
         private int voiceTuningBuiltWidth = -1;
         private bool voiceTuningSetup, voiceTuningRebuilding;
         private bool voiceAdvancedOpen;
+        // The tuning sheet ships two detail levels.  Simple is the default and
+        // keeps the conversion essentials — pitch, timbre, monitoring and the
+        // noise gates — on one short column; Advanced restores the full
+        // acoustic authoring surface underneath them.
+        private bool voiceTuningSimple = true;
+        // The presence bar rides collapsed: one line carrying mode, presence
+        // amount, the master and mute — the mode switch and its second row
+        // unfold on demand, like the director cue rail.
+        private bool voicePresenceExpanded;
         private bool voiceRouteLive;
         private string voiceSetupKey;
         private Action voiceNextHandler;
         private Panel voicePresence;
-        private Label voicePresenceReadout, voiceRouteWarning;
-        private FluxButton voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance, voiceMuteButton;
+        private Label voiceRouteWarning, voiceMasterLabel;
+        private FluxButton voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance, voiceMuteButton, voicePresenceToggle;
         private FluxToggle voiceMasterToggle;
         private const string VoiceBrowseItem = "Choose model file…";
 
@@ -132,9 +141,19 @@ namespace Fluxform
             voiceMuteButton = new FluxButton { Text = "Mute", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, AccessibleName = "Mute voice output" };
             voiceMuteButton.Click += (s, e) => { voiceOutputMute = !voiceOutputMute; VoiceApplyLive(); RefreshVoiceStudio(); };
             hints.SetToolTip(voiceMuteButton, "Silences the voice output and the monitor. Stop also clears the room tail.");
-            voicePresenceReadout = new Label { Text = "Presence 50%", Font = Ui.Small, ForeColor = Prism.Text, BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false };
+            voicePresenceToggle = new FluxButton { Icon = FluxIcon.ChevronRight, IconOnly = true, Kind = FluxButtonKind.Ghost,
+                BackColor = Prism.Panel, AccessibleName = "Expand voice mode and presence controls" };
+            voiceMasterLabel = new Label { Text = "Acoustic master:", Font = Ui.Small, ForeColor = Ui.Muted,
+                BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false,
+                TextAlign = System.Drawing.ContentAlignment.MiddleRight };
+            voicePresenceToggle.Click += (s, e) => {
+                voicePresenceExpanded = !voicePresenceExpanded;
+                if (!voicePresenceExpanded && voicePresence.ContainsFocus) voicePresenceToggle.Focus();
+                Remember(); RefreshVoiceStudio();
+            };
+            hints.SetToolTip(voicePresenceToggle, "Show or hide the voice mode switch and the acoustic master. Collapsed hides the whole strip.");
             voiceRouteWarning = new Label { Text = "", Font = Ui.Small, ForeColor = Ui.Gold, BackColor = Color.Transparent, AutoSize = false, UseMnemonic = false };
-            foreach (Control c in new Control[] { voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance, voiceMasterToggle, voiceMuteButton, voicePresenceReadout, voiceRouteWarning })
+            foreach (Control c in new Control[] { voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance, voiceMasterToggle, voiceMuteButton, voiceRouteWarning, voiceMasterLabel })
                 voicePresence.Controls.Add(c);
             voicePresence.Resize += (s, e) => LayoutVoicePresence();
 
@@ -164,7 +183,7 @@ namespace Fluxform
             };
 
             voiceSetup = new FluxPanel { BackColor = Prism.Panel };
-            foreach (Control c in new Control[] { voiceHeader, voiceHistory, voiceMicMeter, voiceOutMeter, voiceNext, voicePresence, voiceRoute, voiceSetup })
+            foreach (Control c in new Control[] { voiceHeader, voiceHistory, voiceMicMeter, voiceOutMeter, voiceNext, voicePresence, voiceRoute, voiceSetup, voicePresenceToggle })
                 voiceStudio.Controls.Add(c);
             voiceStudio.Resize += (s, e) => LayoutVoiceStudio();
             body.Controls.Add(voiceStudio);
@@ -224,7 +243,11 @@ namespace Fluxform
             bool stackedHeader = voiceStudio.Width < Ui.S(650);
             bool tight = voiceStudio.Height < Ui.S(760);
             int headerPad = Ui.S(14);
-            int headerH = stackedHeader ? Ui.S(78) : (tight ? Ui.S(44) : Ui.S(56));
+            int titleH = Math.Max(Ui.S(24), TextRenderer.MeasureText(voiceTitle.Text, voiceTitle.Font).Height + Ui.S(4));
+            int subH = tight ? Ui.S(16) : Ui.S(19);
+            int stackedH = Ui.S(4) + titleH + Ui.S(2) + Ui.S(16) + Ui.S(4) + Ui.S(30) + Ui.S(4);
+            int headerH = stackedHeader ? Math.Max(Ui.S(78), stackedH)
+                : Math.Max(tight ? Ui.S(44) : Ui.S(56), (tight ? Ui.S(1) : Ui.S(4)) + titleH + Ui.S(2) + subH + Ui.S(4));
             voiceHeader.SetBounds(pad, Ui.S(8), w, headerH);
             int innerW = Math.Max(Ui.S(100), w - headerPad * 2);
             int chipPreferred = voiceChip.PreferredWidthFor(voiceChip.Text) + Ui.S(4);
@@ -233,8 +256,8 @@ namespace Fluxform
             chipW = Math.Min(chipW, innerW);
             if (stackedHeader)
             {
-                voiceTitle.SetBounds(headerPad, Ui.S(4), Math.Min(innerW, Ui.S(220)), Ui.S(28));
-                voiceSubtitle.SetBounds(headerPad, voiceTitle.Bottom - Ui.S(1), Math.Min(innerW, Ui.S(430)), Ui.S(19));
+                voiceTitle.SetBounds(headerPad, Ui.S(4), Math.Min(innerW, Ui.S(220)), titleH);
+                voiceSubtitle.SetBounds(headerPad, voiceTitle.Bottom + Ui.S(2), Math.Min(innerW, Ui.S(430)), Ui.S(16));
                 voiceChip.SetBounds(headerPad, Ui.S(52), chipW, Ui.S(30));
             }
             else
@@ -242,8 +265,8 @@ namespace Fluxform
                 int chipH = tight ? Ui.S(28) : Ui.S(32);
                 voiceChip.SetBounds(voiceHeader.Width - headerPad - chipW, (headerH - chipH) / 2, chipW, chipH);
                 int titleW = Math.Max(Ui.S(160), voiceChip.Left - headerPad - Ui.S(12));
-                voiceTitle.SetBounds(headerPad, tight ? Ui.S(1) : Ui.S(4), Math.Min(titleW, Ui.S(220)), tight ? Ui.S(20) : Ui.S(28));
-                voiceSubtitle.SetBounds(headerPad, voiceTitle.Bottom - Ui.S(1), Math.Min(titleW, Ui.S(430)), tight ? Ui.S(16) : Ui.S(19));
+                voiceTitle.SetBounds(headerPad, tight ? Ui.S(1) : Ui.S(4), Math.Min(titleW, Ui.S(220)), titleH);
+                voiceSubtitle.SetBounds(headerPad, voiceTitle.Bottom + Ui.S(2), Math.Min(titleW, Ui.S(430)), subH);
             }
             int y = voiceHeader.Bottom + (tight ? Ui.S(6) : Ui.S(12));
             bool setup = voiceSetup.Visible;
@@ -258,11 +281,11 @@ namespace Fluxform
             int routeH = tight ? Ui.S(90) : Ui.S(106);
             int meterH = tight ? Ui.S(30) : Ui.S(36);
             int nextH = voiceNext.Visible ? (tight ? Ui.S(50) : Ui.S(58)) : 0;
-            int presenceH = tight ? Ui.S(78) : Ui.S(86);
+            int presenceH = voicePresenceExpanded ? Ui.S(44) : 0;
             int gap = tight ? Ui.S(4) : Ui.S(8);
             int stackBottom = voiceStudio.Height - pad;
             int available = Math.Max(1, stackBottom - y);
-            int gapCount = voiceNext.Visible ? 4 : 3;
+            int gapCount = 2 + (voiceNext.Visible ? 1 : 0) + (voicePresenceExpanded ? 1 : 0);
             int preferred = routeH + presenceH + nextH + meterH + gap * gapCount;
             int minHistory = Ui.S(tight ? 120 : 168);
             int historyH = available >= preferred + Ui.S(80) ? available - preferred
@@ -272,29 +295,44 @@ namespace Fluxform
             int share = Math.Max(1, band - gapUse * gapCount);
             int weight = Math.Max(1, routeH + presenceH + nextH + meterH);
             routeH = Math.Max(Ui.S(36), share * routeH / weight);
-            presenceH = Math.Max(Ui.S(36), share * presenceH / weight);
+            presenceH = voicePresenceExpanded ? Math.Max(Ui.S(36), share * presenceH / weight) : 0;
             meterH = Math.Max(Ui.S(18), share * meterH / weight);
             if (voiceNext.Visible) nextH = Math.Max(Ui.S(28), share * nextH / weight);
             int used = routeH + presenceH + nextH + meterH + gapUse * gapCount;
             if (used > band)
             {
                 int overflow = used - band;
-                if (voiceNext.Visible) { int cut = Math.Min(overflow, Math.Max(0, nextH - Ui.S(24))); nextH -= cut; overflow -= cut; }
-                if (overflow > 0) routeH = Math.Max(Ui.S(28), routeH - overflow);
-                historyH = Math.Max(Ui.S(48), available - (routeH + presenceH + nextH + meterH + gapUse * gapCount));
+                int give = Math.Min(overflow, Math.Max(0, historyH - Ui.S(64)));
+                historyH -= give;
+                band += give;
+                overflow -= give;
+                if (overflow > 0 && voiceNext.Visible)
+                {
+                    int cut = Math.Min(overflow, Math.Max(0, nextH - Ui.S(24)));
+                    nextH -= cut;
+                }
+            }
+            int nonRoute = meterH + presenceH + nextH + gapUse * (voiceNext.Visible ? 3 : 2);
+            int routeRoom = stackBottom - (y + historyH + nonRoute);
+            if (routeRoom < Ui.S(74))
+            {
+                int give = Math.Min(Ui.S(74) - Math.Max(0, routeRoom), Math.Max(0, historyH - Ui.S(56)));
+                historyH -= give;
             }
             voiceHistory.SetBounds(pad, y, w, historyH);
             int cursor = y + historyH + gapUse;
+            int seat = Ui.S(30);
+            voicePresenceToggle.SetBounds(pad, cursor + Math.Max(0, (meterH - Ui.S(24)) / 2), Ui.S(24), Ui.S(24));
             if (tight)
             {
                 int meterGap = Ui.S(8);
                 int col = Math.Max(Ui.S(80), (w - meterGap) / 2);
-                voiceMicMeter.SetBounds(pad, cursor, col, meterH);
+                voiceMicMeter.SetBounds(pad + seat, cursor, Math.Max(Ui.S(60), col - seat), meterH);
                 voiceOutMeter.SetBounds(pad + col + meterGap, cursor, Math.Max(Ui.S(80), w - col - meterGap), meterH);
             }
             else
             {
-                voiceMicMeter.SetBounds(pad, cursor, w, meterH);
+                voiceMicMeter.SetBounds(pad + seat, cursor, Math.Max(Ui.S(60), w - seat), meterH);
                 voiceOutMeter.SetBounds(pad, cursor + meterH + gapUse, w, meterH);
                 cursor += meterH + gapUse;
             }
@@ -304,8 +342,11 @@ namespace Fluxform
                 voiceNext.SetBounds(pad, cursor, w, nextH);
                 cursor += nextH + gapUse;
             }
-            voicePresence.SetBounds(pad, cursor, w, presenceH);
-            cursor += presenceH + gapUse;
+            if (voicePresenceExpanded)
+            {
+                voicePresence.SetBounds(pad, cursor, w, presenceH);
+                cursor += presenceH + gapUse;
+            }
             voiceRoute.SetBounds(pad, cursor, w, Math.Max(Ui.S(28), stackBottom - cursor));
             LayoutVoiceRoute();
             LayoutVoicePresence();
@@ -341,27 +382,34 @@ namespace Fluxform
             RefreshSessionPresentation();
         }
 
+        // A single row: Acoustic master tag + toggle and Mute hold the left
+        // seats, the four-way mode switch fills the middle, and the routing
+        // warning keeps whatever width remains on the right.  Collapsed hides
+        // the strip outright — the chevron on the meter line brings it back.
         private void LayoutVoicePresence()
         {
             if (voicePresence == null) return;
-            bool shortRow = voicePresence.Height < Ui.S(84);
-            int gap = Ui.S(6), y = Ui.S(shortRow ? 4 : 8), h = Ui.S(shortRow ? 26 : 30);
-            int count = 4;
-            int available = Math.Max(Ui.S(180), voicePresence.Width - Ui.S(24));
-            int buttonW = Math.Max(Ui.S(64), (available - gap * (count - 1)) / count);
+            int rowH = Ui.S(30);
+            int y = Math.Max(Ui.S(3), (voicePresence.Height - rowH) / 2);
+            int labelW = Ui.S(112), toggleW = Ui.S(36), muteW = Ui.S(64);
             int x = Ui.S(10);
+            voiceMasterLabel.SetBounds(x, y, labelW, rowH);
+            voiceMasterToggle.Size = new Size(toggleW, Ui.S(20));
+            voiceMasterToggle.Location = new Point(x + labelW + Ui.S(4), y + (rowH - Ui.S(20)) / 2);
+            voiceMuteButton.SetBounds(voiceMasterToggle.Right + Ui.S(10), y, muteW, rowH);
+            x = voiceMuteButton.Right + Ui.S(8);
+            int warnW = Math.Max(Ui.S(40), Math.Min(Ui.S(190), voicePresence.Width - x - Ui.S(280) - Ui.S(12)));
+            int zoneW = Math.Max(Ui.S(120), voicePresence.Width - Ui.S(12) - warnW - Ui.S(8) - x);
+            int gap = Ui.S(6);
+            int buttonW = Math.Max(Ui.S(56), (zoneW - gap * 3) / 4);
             foreach (var button in new[] { voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance })
             {
                 if (button == null) continue;
-                button.SetBounds(x, y, buttonW, h);
+                button.Visible = true;
+                button.SetBounds(x, y, buttonW, rowH);
                 x += buttonW + gap;
             }
-            int row2 = y + h + Ui.S(shortRow ? 2 : 6);
-            voicePresenceReadout.SetBounds(Ui.S(12), row2, Ui.S(150), Ui.S(28));
-            voiceMasterToggle.Size = new Size(Ui.S(36), Ui.S(20));
-            voiceMasterToggle.Location = new Point(voicePresenceReadout.Right + Ui.S(8), row2 + Ui.S(4));
-            voiceMuteButton.SetBounds(voiceMasterToggle.Right + Ui.S(12), row2, Ui.S(72), Ui.S(28));
-            voiceRouteWarning.SetBounds(voiceMuteButton.Right + Ui.S(8), row2, Math.Max(Ui.S(40), voicePresence.Width - voiceMuteButton.Right - Ui.S(16)), Ui.S(32));
+            voiceRouteWarning.SetBounds(x + Ui.S(4), y, Math.Max(Ui.S(40), voicePresence.Width - Ui.S(12) - x - Ui.S(4)), rowH);
         }
 
         private string VoiceFeedbackWarning()
@@ -920,8 +968,9 @@ namespace Fluxform
             string problem = VoiceNativeProblem();
             bool setup = problem != null;
             voiceSetup.Visible = setup;
-            foreach (Control c in new Control[] { voiceHistory, voiceMicMeter, voiceOutMeter, voicePresence, voiceRoute })
+            foreach (Control c in new Control[] { voiceHistory, voiceMicMeter, voiceOutMeter, voicePresence, voiceRoute, voicePresenceToggle })
                 c.Visible = !setup;
+            voicePresence.Visible = !setup && voicePresenceExpanded;
             if (setup) voiceNext.Visible = false;
             if (setup) BuildVoiceSetup(problem);
             else
@@ -949,13 +998,15 @@ namespace Fluxform
                 voiceModeAcoustic.Kind = mode == "acoustic" ? FluxButtonKind.Primary : FluxButtonKind.Secondary;
                 voiceModeConversion.Kind = mode == "conversion" ? FluxButtonKind.Primary : FluxButtonKind.Secondary;
                 voiceModeResonance.Kind = mode == "resonance" ? FluxButtonKind.Primary : FluxButtonKind.Secondary;
-                voiceMasterToggle.Checked = !VoiceChainFlag("", "bypass", false);
-                int presence = (int)Math.Round(VoiceChainNumber("", "realism", 0.5) * 100);
-                voicePresenceReadout.Text = "Presence " + presence.ToString(CultureInfo.InvariantCulture) + "%";
+                voiceMasterToggle.Checked = voiceAcousticChain != null && !VoiceChainFlag("", "bypass", false);
+                voicePresenceToggle.Icon = voicePresenceExpanded ? FluxIcon.ChevronDown : FluxIcon.ChevronRight;
+                voicePresenceToggle.AccessibleName = voicePresenceExpanded ? "Collapse voice mode and presence controls" : "Expand voice mode and presence controls";
                 voiceMuteButton.Text = voiceOutputMute ? "Muted" : "Mute";
                 voiceMuteButton.Kind = voiceOutputMute ? FluxButtonKind.Primary : FluxButtonKind.Secondary;
                 string feedback = VoiceFeedbackWarning();
-                voiceRouteWarning.Text = feedback ?? (string.IsNullOrEmpty(voiceAcousticPreset) ? "Master" : voiceAcousticPreset);
+                bool namedPreset = !string.IsNullOrEmpty(voiceAcousticPreset) && voiceAcousticPreset != "Custom";
+                voiceRouteWarning.Text = feedback ?? (namedPreset ? voiceAcousticPreset : "");
+                voiceRouteWarning.Visible = feedback != null || namedPreset;
                 voiceUpdatingControls = false;
             }
             RebuildVoiceTuning(setup);
@@ -1204,6 +1255,34 @@ namespace Fluxform
             voiceTuningContent.Controls.Add(row);
         }
 
+        // Segmented Simple/Advanced switch pinned to the top of the sheet in
+        // both detail levels, so the way back is always visible at the same
+        // scroll-independent position.
+        private void VoiceDetailSwitch()
+        {
+            int gap = Ui.S(6);
+            var row = new FlowLayoutPanel { Width = TuningWidth, Height = Ui.S(38), BackColor = Prism.Panel,
+                WrapContents = false, Margin = new Padding(0, Ui.S(2), 0, Ui.S(2)) };
+            int width = Math.Max(Ui.S(60), (TuningWidth - gap) / 2);
+            Action<string, bool, string> add = (label, simple, tip) => {
+                bool active = voiceTuningSimple == simple;
+                var button = new FluxButton { Text = label, Kind = active ? FluxButtonKind.Primary : FluxButtonKind.Secondary,
+                    BackColor = Prism.Panel, Font = Ui.ButtonSmall, Width = width, Height = Ui.S(32),
+                    Margin = new Padding(0, 0, gap, 0), AccessibleName = "Voice tuning detail: " + label };
+                button.Click += (s, e) => {
+                    if (voiceTuningSimple == simple) return;
+                    voiceTuningSimple = simple;
+                    Remember();
+                    RebuildVoiceTuning(false);
+                };
+                hints.SetToolTip(button, tip);
+                row.Controls.Add(button);
+            };
+            add("Simple", true, "Conversion essentials only: pitch, timbre, monitoring and noise controls.");
+            add("Advanced", false, "The acoustic authoring surface: presence, color, space, motion, stream tuning and expert settings. The Simple essentials stay in Simple.");
+            voiceTuningContent.Controls.Add(row);
+        }
+
         private void RebuildVoiceTuning(bool setup)
         {
             voiceTuningSetup = setup;
@@ -1222,6 +1301,64 @@ namespace Fluxform
             }
             bool running = VoiceConversionRunning();
             voiceUpdatingControls = true;
+            VoiceDetailSwitch();
+            if (!voiceTuningSimple)
+            {
+                DrawVoiceAdvanced(running);
+                VoiceProfileRow();
+                var advanced = new FluxButton { Text = "Expert settings", Icon = voiceAdvancedOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
+                    Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = TuningWidth, Height = Ui.S(44), Margin = new Padding(0, Ui.S(10), 0, Ui.S(4)),
+                    AccessibleName = voiceAdvancedOpen ? "Collapse expert voice settings" : "Expand expert voice settings" };
+                advanced.Click += (s, e) => { voiceAdvancedOpen = !voiceAdvancedOpen; RebuildVoiceTuning(false); };
+                hints.SetToolTip(advanced, "Acoustic authoring: presence, color, space, motion and stream tuning, plus the synthetic test source.");
+                voiceTuningContent.Controls.Add(advanced);
+                if (voiceAdvancedOpen) DrawVoiceAuthoring(running);
+            }
+            if (voiceTuningSimple)
+            {
+            VoiceTuningHeading("Routing");
+            string routingGuidance = "Microphone → FLUXFORM → virtual-cable playback endpoint. In Discord, choose that cable's recording endpoint as the input. Listen on headphones, not on the same device as the microphone. Codec preview, when enabled, is monitor-only and is not Discord's processor.";
+            voiceTuningContent.Controls.Add(new Label {
+                Text = routingGuidance,
+                Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Prism.Panel, AutoSize = false, Width = TuningWidth,
+                Height = WrappedTextHeight(routingGuidance, Ui.Small, TuningWidth, Ui.S(40)) + Ui.S(4),
+                UseMnemonic = false, Margin = new Padding(0, 0, 0, Ui.S(4)) });
+            VoiceTuningToggle("Codec preview on monitor", "Isolated local Opus audition at 64 kbps mono. It does not enter the transmitted output.",
+                voiceCodecPreview, v => { voiceCodecPreview = v; Remember(); try { lock (voiceHostLock) { if (voxtrix != null && voxtrix.IsRunning) voxtrix.SetCodecPreview(v, 64, true); } } catch (Exception error) { SetStatus(error.Message, true); } }, true);
+            VoiceTuningHeading("Conversion");
+            VoiceParam("voice_pitch", "Pitch (semitones)", -24, 24, voicePitch, 0, 1,
+                "Shifts your pitch in semitones. Applies at the next block without restarting.", v => { voicePitch = v; VoiceApplyLive(); }, false);
+            VoiceParam("voice_formant", "Formant shift", -4, 4, voiceFormant, 0, 1,
+                "Changes timbre (vocal tract size) without changing pitch. Applies live.", v => { voiceFormant = v; VoiceApplyLive(); }, false);
+            VoiceParam("voice_index_rate", "Retrieval influence", 0, 1, voiceIndexRate, 0, 2,
+                "How strongly the optional index file shapes timbre. 0 disables retrieval (fastest). Needs an index file in Advanced.",
+                v => { voiceIndexRate = v; VoiceApplyLive(); }, false);
+            VoiceParam("voice_rms_mix", "Loudness preservation", 0, 1, voiceRmsMix, 0.5, 2,
+                "0 follows the converted voice's loudness; higher values keep more of your own dynamics. Applies live.",
+                v => { voiceRmsMix = v; VoiceApplyLive(); }, false);
+            voiceUpdatingControls = false;
+            VoiceTuningToggle("Noise suppression", "Removes steady background noise before conversion. Applies live.",
+                voiceNoiseSuppress, v => { voiceNoiseSuppress = v; VoiceApplyLive(); }, true);
+            VoiceTuningToggle("Echo cancellation", "Only needed when speakers play near the mic. Realtime mode.",
+                voiceEchoCancel, v => { voiceEchoCancel = v; VoiceApplyLive(); }, true);
+            VoiceTuningToggle("Hear myself (monitoring)", "Plays your converted voice on the monitor output. Use headphones to avoid feedback. Applies live; realtime mode only.",
+                voiceMonitorEnabled, v => { voiceMonitorEnabled = v; VoiceApplyMonitor(); RebuildVoiceTuning(false); }, !voiceSynthetic);
+            VoiceTuningToggle("Mute monitoring", "Silences the monitor output while monitoring stays on, so it unmutes without restarting the stream.",
+                voiceMonitorMuted, v => { voiceMonitorMuted = v; VoiceApplyMonitor(); }, voiceMonitorEnabled && !voiceSynthetic);
+            }
+            voiceUpdatingControls = false;
+
+            voiceTuningContent.ResumeLayout(true);
+            UpdateVoiceInteractivity(running);
+            voiceTuningScroll.ScrollTo(scroll);
+        }
+
+        // Expert-settings payload: the acoustic authoring sections and the
+        // synthetic test source.  The always-visible surface above carries the
+        // retrieval index, latency/quality geometry, voice/video sync and
+        // diagnostics instead.
+        private void DrawVoiceAuthoring(bool running)
+        {
             VoiceTuningHeading("Presence");
             VoiceParam("voice_realism", "Natural presence", 0, 1, VoiceChainNumber("", "realism", 0.5), 0.5, 2,
                 "REALISM macro, 0 to 1. Zero is dry. Your module values are the ceiling; the macro blends toward them.",
@@ -1235,7 +1372,6 @@ namespace Fluxform
             VoiceParam("voice_output_gain", "Output gain (dB)", -30, 12, VoiceChainNumber("", "output_gain_db", 0), 0, 1,
                 "Trim after the acoustic chain and before the safety limiter.",
                 v => VoicePatchGroup("", "output_gain_db", v), false);
-            VoiceProfileRow();
             VoiceTuningHeading("Color");
             VoiceParam("voice_mic_color", "Mic color", 0, 1, VoiceChainNumber("micprint", "color_amount", 1), 1, 2,
                 "Scales MICPRINT coloration. The realism macro still sets the ceiling.",
@@ -1289,47 +1425,30 @@ namespace Fluxform
             VoiceSonitrixProfiles();
             VoiceTuningToggle("Ambience", "Optional tonal floor. Off for calls. This does not prove a real room.",
                 VoiceChainFlag("ambience", "enabled", true), v => VoicePatchGroup("ambience", "enabled", v), true);
-            VoiceTuningHeading("Routing");
-            voiceTuningContent.Controls.Add(new Label {
-                Text = "Microphone → FLUXFORM → virtual-cable playback endpoint. In Discord, choose that cable's recording endpoint as the input. Listen on headphones, not on the same device as the microphone. Codec preview, when enabled, is monitor-only and is not Discord's processor.",
-                Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Prism.Panel, AutoSize = false, Width = TuningWidth, Height = Ui.S(78), UseMnemonic = false });
-            VoiceTuningToggle("Codec preview on monitor", "Isolated local Opus audition at 64 kbps mono. It does not enter the transmitted output.",
-                voiceCodecPreview, v => { voiceCodecPreview = v; Remember(); try { lock (voiceHostLock) { if (voxtrix != null && voxtrix.IsRunning) voxtrix.SetCodecPreview(v, 64, true); } } catch (Exception error) { SetStatus(error.Message, true); } }, true);
-            VoiceTuningHeading("Conversion");
-            VoiceParam("voice_pitch", "Pitch (semitones)", -24, 24, voicePitch, 0, 1,
-                "Shifts your pitch in semitones. Applies at the next block without restarting.", v => { voicePitch = v; VoiceApplyLive(); }, false);
-            VoiceParam("voice_formant", "Formant shift", -4, 4, voiceFormant, 0, 1,
-                "Changes timbre (vocal tract size) without changing pitch. Applies live.", v => { voiceFormant = v; VoiceApplyLive(); }, false);
-            VoiceParam("voice_index_rate", "Retrieval influence", 0, 1, voiceIndexRate, 0, 2,
-                "How strongly the optional index file shapes timbre. 0 disables retrieval (fastest). Needs an index file in Advanced.",
-                v => { voiceIndexRate = v; VoiceApplyLive(); }, false);
-            VoiceParam("voice_rms_mix", "Loudness preservation", 0, 1, voiceRmsMix, 0.5, 2,
-                "0 follows the converted voice's loudness; higher values keep more of your own dynamics. Applies live.",
-                v => { voiceRmsMix = v; VoiceApplyLive(); }, false);
-            voiceUpdatingControls = false;
-            VoiceTuningToggle("Noise suppression", "Removes steady background noise before conversion. Applies live.",
-                voiceNoiseSuppress, v => { voiceNoiseSuppress = v; VoiceApplyLive(); }, true);
-            VoiceTuningToggle("Echo cancellation", "Only needed when speakers play near the mic. Realtime mode.",
-                voiceEchoCancel, v => { voiceEchoCancel = v; VoiceApplyLive(); }, true);
-            VoiceTuningToggle("Hear myself (monitoring)", "Plays your converted voice on the monitor output. Use headphones to avoid feedback. Applies live; realtime mode only.",
-                voiceMonitorEnabled, v => { voiceMonitorEnabled = v; VoiceApplyMonitor(); RebuildVoiceTuning(false); }, !voiceSynthetic);
-            VoiceTuningToggle("Mute monitoring", "Silences the monitor output while monitoring stays on, so it unmutes without restarting the stream.",
-                voiceMonitorMuted, v => { voiceMonitorMuted = v; VoiceApplyMonitor(); }, voiceMonitorEnabled && !voiceSynthetic);
-
-            var advanced = new FluxButton { Text = "Advanced settings", Icon = voiceAdvancedOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
-                Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = TuningWidth, Height = Ui.S(44), Margin = new Padding(0, Ui.S(10), 0, Ui.S(4)),
-                AccessibleName = voiceAdvancedOpen ? "Collapse advanced voice settings" : "Expand advanced voice settings" };
-            advanced.Click += (s, e) => { voiceAdvancedOpen = !voiceAdvancedOpen; RebuildVoiceTuning(false); };
-            hints.SetToolTip(advanced, "Latency and quality geometry, voice/video sync, retrieval index, monitor level, test source and diagnostics.");
-            voiceTuningContent.Controls.Add(advanced);
-            if (voiceAdvancedOpen) DrawVoiceAdvanced(running);
-            voiceTuningContent.ResumeLayout(true);
-            UpdateVoiceInteractivity(running);
-            voiceTuningScroll.ScrollTo(scroll);
+            VoiceTuningHeading("Test source");
+            VoiceTuningToggle("Synthetic test source", "Feeds a generated tone through conversion. Uses no microphone and plays nothing.",
+                voiceSynthetic, v => { voiceSynthetic = v; Remember(); RefreshVoiceStudio(); }, !running);
         }
 
         private void DrawVoiceAdvanced(bool running)
         {
+            VoiceTuningHeading("Retrieval index (optional)");
+            var index = new FlowLayoutPanel { Width = TuningWidth, Height = Ui.S(40), BackColor = Prism.Panel, WrapContents = false };
+            var choose = new FluxButton { Text = string.IsNullOrEmpty(voiceIndexPath) ? "Choose index…" : Path.GetFileName(voiceIndexPath),
+                Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = TuningWidth - Ui.S(100), Height = Ui.S(34) };
+            choose.Click += (s, e) => {
+                using (var dialog = new OpenFileDialog { Filter = "Retrieval index (*.index)|*.index|All files (*.*)|*.*", Title = "Choose a retrieval index (optional)" })
+                    if (dialog.ShowDialog(this) == DialogResult.OK) { voiceIndexPath = dialog.FileName; Remember(); Title(); RebuildVoiceTuning(false); }
+            };
+            var clear = new FluxButton { Text = "Clear", Kind = FluxButtonKind.Ghost, BackColor = Prism.Panel, Width = Ui.S(90), Height = Ui.S(34),
+                Enabled = !string.IsNullOrEmpty(voiceIndexPath) };
+            clear.Click += (s, e) => { voiceIndexPath = null; Remember(); Title(); RebuildVoiceTuning(false); };
+            voiceRestartControls.Add(choose);
+            voiceRestartControls.Add(clear);
+            index.Controls.Add(choose);
+            index.Controls.Add(clear);
+            voiceTuningContent.Controls.Add(index);
+
             VoiceTuningHeading("Latency and quality  ·  applies on (re)start");
             var presets = new FlowLayoutPanel { Width = TuningWidth, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 BackColor = Prism.Panel, WrapContents = true, Margin = new Padding(0, 0, 0, Ui.S(4)) };
@@ -1386,26 +1505,6 @@ namespace Fluxform
             sync.Controls.Add(stopClicks);
             voiceTuningContent.Controls.Add(sync);
 
-            VoiceTuningHeading("Retrieval index (optional)");
-            var index = new FlowLayoutPanel { Width = TuningWidth, Height = Ui.S(40), BackColor = Prism.Panel, WrapContents = false };
-            var choose = new FluxButton { Text = string.IsNullOrEmpty(voiceIndexPath) ? "Choose index…" : Path.GetFileName(voiceIndexPath),
-                Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = TuningWidth - Ui.S(100), Height = Ui.S(34) };
-            choose.Click += (s, e) => {
-                using (var dialog = new OpenFileDialog { Filter = "Retrieval index (*.index)|*.index|All files (*.*)|*.*", Title = "Choose a retrieval index (optional)" })
-                    if (dialog.ShowDialog(this) == DialogResult.OK) { voiceIndexPath = dialog.FileName; Remember(); Title(); RebuildVoiceTuning(false); }
-            };
-            var clear = new FluxButton { Text = "Clear", Kind = FluxButtonKind.Ghost, BackColor = Prism.Panel, Width = Ui.S(90), Height = Ui.S(34),
-                Enabled = !string.IsNullOrEmpty(voiceIndexPath) };
-            clear.Click += (s, e) => { voiceIndexPath = null; Remember(); Title(); RebuildVoiceTuning(false); };
-            voiceRestartControls.Add(choose);
-            voiceRestartControls.Add(clear);
-            index.Controls.Add(choose);
-            index.Controls.Add(clear);
-            voiceTuningContent.Controls.Add(index);
-
-            VoiceTuningHeading("Test source");
-            VoiceTuningToggle("Synthetic test source", "Feeds a generated tone through conversion. Uses no microphone and plays nothing.",
-                voiceSynthetic, v => { voiceSynthetic = v; Remember(); RefreshVoiceStudio(); }, !running);
             VoiceTuningHeading("Diagnostics");
             voiceStateValue = VoiceDiagLabel("Voice engine idle.");
             voiceNeuralValue = VoiceDiagLabel("Conversion inactive.");

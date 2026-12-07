@@ -925,7 +925,7 @@ namespace Fluxform
             document["modified_utc"] = record.ModifiedUtc;
             document["compatibility"] = new Dictionary<string, object> {
                 { "application", "FLUXFORM PORTAL" },
-                { "minimum_version", "0.4.0" },
+                { "minimum_version", "1.0.0" },
                 { "parameter_registry_schema", 1 },
                 { "parameter_count", Registry.Params.Length }
             };

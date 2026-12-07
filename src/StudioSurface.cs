@@ -80,13 +80,13 @@ namespace Fluxform
         private sealed class SessionView
         {
             public SessionPhase Phase;
-            public string Chip = "", Title = "", Detail = "";
+            public string Chip = "", Title = "", Detail = "", Context = "";
             public PrismTone Tone;
             public FluxIcon Icon = FluxIcon.Studio;
             public readonly List<KeyValuePair<string, Action>> Actions = new List<KeyValuePair<string, Action>>();
             public string Key()
             {
-                return Phase + "|" + Chip + "|" + Title + "|" + Detail + "|" + Tone + "|" + string.Join(",", Actions.Select(a => a.Key).ToArray());
+                return Phase + "|" + Chip + "|" + Title + "|" + Detail + "|" + Context + "|" + Tone + "|" + string.Join(",", Actions.Select(a => a.Key).ToArray());
             }
         }
 
@@ -1365,8 +1365,8 @@ namespace Fluxform
                 else
                 {
                     view.Title = "Ready";
-                    view.Detail = cameraLabel + "  ·  " + (activeIdentity != null ? activeIdentity.Name : Path.GetFileNameWithoutExtension(avatar)) +
-                        "\nStart the camera to see your transformed preview here.";
+                    view.Context = cameraLabel + "  ·  " + (activeIdentity != null ? activeIdentity.Name : Path.GetFileNameWithoutExtension(avatar));
+                    view.Detail = "Start the camera to see your transformed preview here.";
                 }
                 return view;
             }
@@ -1522,6 +1522,7 @@ namespace Fluxform
             LayoutPreviewHeader();
             bool showStandby = view.Title.Length != 0;
             preview.StandbyTitle = showStandby ? view.Title : null;
+            preview.StandbyContext = view.Context.Length == 0 ? null : view.Context;
             preview.StandbyDetail = view.Detail;
             preview.StandbyAccent = StatusChip.ToneColor(view.Tone == PrismTone.Idle ? PrismTone.Busy : view.Tone);
             preview.StandbyIcon = view.Icon;

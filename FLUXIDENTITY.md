@@ -1,6 +1,6 @@
 # FLUX//IDENTITY — schema, workflows and tutorial preparation
 
-FLUXFORM PORTAL `0.4.0-rc1`
+FLUXFORM PORTAL `1.0.0`
 
 FLUX//IDENTITY is the product-level persona wardrobe layered on the existing
 strict, atomic, registry-backed profile foundation. It does not create a second
@@ -29,7 +29,7 @@ Top-level schema versions: `1` for visual-only identities, `2` when voice state 
   "modified_utc": "2026-01-01T00:00:00Z",
   "compatibility": {
     "application": "FLUXFORM PORTAL",
-    "minimum_version": "0.4.0",
+    "minimum_version": "1.0.0",
     "parameter_registry_schema": 1,
     "parameter_count": 143
   },

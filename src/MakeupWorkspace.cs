@@ -409,7 +409,7 @@ namespace Fluxform
             panel.Controls.Add(lookLabel); panel.Controls.Add(looks);
             panel.Controls.Add(save); panel.Controls.Add(reset);
             panel.Controls.Add(export); panel.Controls.Add(import); panel.Controls.Add(note);
-            panel.Resize += (s, e) => {
+            Action layoutActions = () => {
                 master.Left = panel.Width - Ui.S(43);
                 looks.Width = Math.Max(Ui.S(130), panel.Width - Ui.S(90));
                 // Right-anchor Export/Import; fixed-width Save/Reset stay
@@ -420,6 +420,10 @@ namespace Fluxform
                 note.Width = panel.Width - 4;
                 panel.Height = note.Bottom + Ui.S(8);
             };
+            panel.Resize += (s, e) => layoutActions();
+            // Resize fires only on width changes; the panel's initial width is
+            // assigned before the handler exists, so run the anchor pass once.
+            layoutActions();
             hints.SetToolTip(master, "Master COSMETRIX bypass. Off restores the underlying pipeline exactly.");
             hints.SetToolTip(looks, "Apply a coherent cosmetic look without touching unrelated camera, morphology or restoration settings. 'Custom' means manual edits match no built-in or saved look.");
             hints.SetToolTip(save, "Save the current cosmetic settings as a named look in settings/looks.");

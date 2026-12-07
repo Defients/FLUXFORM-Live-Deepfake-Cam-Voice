@@ -1441,11 +1441,14 @@ namespace Fluxform
         {
             Size sizeBackup = ClientSize;
             bool advancedBackup = voiceAdvancedOpen;
+            bool simpleBackup = voiceTuningSimple;
+            bool presenceBackup = voicePresenceExpanded;
             string indexBackup = voiceIndexPath;
             try
             {
                 ClientSize = new Size(Ui.S(1200), Ui.S(650));
                 Navigate("Voice");
+                voiceTuningSimple = false;
                 voiceAdvancedOpen = true;
                 voiceIndexPath = Path.Combine(root, "authoring-probe.index");
                 RebuildVoiceTuning(false);
@@ -1453,7 +1456,14 @@ namespace Fluxform
                 Application.DoEvents();
                 int maxScroll = Math.Max(0, voiceTuningContent.Height - voiceTuningScroll.Height + 8);
                 if (maxScroll < 40)
-                    throw new InvalidOperationException("Expanded voice tuning did not produce a scrollable advanced panel.");
+                {
+                    int probeBottom = 0;
+                    foreach (Control probe in voiceTuningContent.Controls) probeBottom = Math.Max(probeBottom, probe.Bottom);
+                    throw new InvalidOperationException("Expanded voice tuning did not produce a scrollable advanced panel. contentH=" +
+                        voiceTuningContent.Height + " viewH=" + voiceTuningScroll.Height + " rows=" + voiceTuningContent.Controls.Count +
+                        " lastBottom=" + probeBottom + " simple=" + voiceTuningSimple + " advancedOpen=" + voiceAdvancedOpen +
+                        " tuneVisible=" + voiceTuning.Visible + " tuneW=" + voiceTuning.Width + " x" + voiceTuning.Height);
+                }
                 int target = Math.Min(160, maxScroll);
                 voiceTuningScroll.ScrollTo(target);
                 int before = voiceTuningContent.Top;
@@ -1473,10 +1483,147 @@ namespace Fluxform
                     throw new InvalidOperationException("Clearing the voice index reset the right-side scroll position: index=" +
                         (voiceIndexPath ?? "<null>") + ", top=" + voiceTuningContent.Top + ", expected=" + before + ".");
                 cases.Add("voice tuning: index add/clear and advanced rebuild preserve right-panel scroll position");
+
+                // Bottom reachability: the content panel must own every arranged
+                // row (Win32 clips child windows at its client edge), and the
+                // maximum scroll position must land the final row fully inside
+                // the viewport — the regression that hid Mute monitoring and
+                // the expert expander no matter how far the user scrolled.
+                Application.DoEvents();
+                int lastBottom = 0;
+                foreach (Control probe in voiceTuningContent.Controls)
+                    if (probe.Visible) lastBottom = Math.Max(lastBottom, probe.Bottom);
+                if (voiceTuningContent.Height < lastBottom)
+                    throw new InvalidOperationException("Voice tuning content height " + voiceTuningContent.Height +
+                        " is shorter than its last arranged row at " + lastBottom + "; trailing rows are clipped out of existence.");
+                int fullScroll = Math.Max(0, voiceTuningContent.Height - voiceTuningScroll.Height + 8);
+                voiceTuningScroll.ScrollTo(fullScroll);
+                if (voiceTuningContent.Top != -fullScroll)
+                    throw new InvalidOperationException("Voice tuning scroll cannot reach the bottom row.");
+                if (voiceTuningContent.Top + lastBottom > voiceTuningScroll.Height)
+                    throw new InvalidOperationException("Voice tuning bottom row stays below the viewport at maximum scroll.");
+                cases.Add("voice tuning: content height owns every row and maximum scroll reveals the final control");
+
+                // Detail-level split: Simple keeps the conversion essentials and
+                // drops the acoustic authoring sections and the expert expander;
+                // Advanced restores them.  The switch itself must be the first
+                // row in both levels so the way back never scrolls away.
+                voiceTuningSimple = true;
+                RebuildVoiceTuning(false);
+                Application.DoEvents();
+                // The routing guidance must be tall enough for its wrapped text —
+                // a fixed-height label clipped the paragraph mid-sentence.
+                foreach (Control probe in voiceTuningContent.Controls)
+                {
+                    var probeLabel = probe as Label;
+                    if (probeLabel != null && probeLabel.Text != null && probeLabel.Text.Contains("virtual-cable") &&
+                        probeLabel.Height < WrappedTextHeight(probeLabel.Text, probeLabel.Font, probeLabel.Width, 10))
+                        throw new InvalidOperationException("Voice tuning routing guidance is shorter than its wrapped text.");
+                }
+                cases.Add("voice tuning: routing guidance height fits the full wrapped paragraph");
+                bool sawPresence = false, sawConversion = false, sawExpert = false, sawMonitor = false, sawRouting = false;
+                Action<Control> scan = null;
+                scan = parent => {
+                    foreach (Control child in parent.Controls)
+                    {
+                        var label = child as Label;
+                        if (label != null)
+                        {
+                            if (label.Text == "Presence") sawPresence = true;
+                            if (label.Text == "Conversion") sawConversion = true;
+                            if (label.Text == "Routing") sawRouting = true;
+                            if (label.Text == "Hear myself (monitoring)") sawMonitor = true;
+                        }
+                        var button = child as FluxButton;
+                        if (button != null && button.Text == "Expert settings") sawExpert = true;
+                        scan(child);
+                    }
+                };
+                scan(voiceTuningContent);
+                if (sawPresence) throw new InvalidOperationException("Simple voice tuning still shows the acoustic Presence section.");
+                if (sawExpert) throw new InvalidOperationException("Simple voice tuning still shows the expert expander.");
+                if (!sawConversion || !sawMonitor) throw new InvalidOperationException("Simple voice tuning lost the conversion essentials.");
+                var switchRow = voiceTuningContent.Controls.OfType<FlowLayoutPanel>().FirstOrDefault();
+                if (switchRow == null || !switchRow.Controls.OfType<FluxButton>().Any(button => button.Text == "Simple"))
+                    throw new InvalidOperationException("Voice tuning detail switch is not the first row.");
+                if (!sawRouting) throw new InvalidOperationException("Simple voice tuning lost the routing section.");
+                voiceTuningSimple = false;
+                RebuildVoiceTuning(false);
+                Application.DoEvents();
+                sawPresence = false; sawExpert = false; sawConversion = false; sawMonitor = false; sawRouting = false;
+                scan(voiceTuningContent);
+                if (!sawPresence || !sawExpert) throw new InvalidOperationException("Advanced voice tuning did not restore the full surface.");
+                if (sawConversion || sawMonitor || sawRouting)
+                    throw new InvalidOperationException("Advanced voice tuning duplicates the Simple essentials.");
+                // Advanced order: the former expert payload is always visible
+                // with the retrieval index first, speech profiles sit just
+                // below it outside the expander, and the acoustic authoring
+                // sections plus the test source live under Expert settings.
+                Func<Control, string> signature = null;
+                signature = control => {
+                    var label = control as Label;
+                    if (label != null && !string.IsNullOrEmpty(label.Text)) return label.Text;
+                    var button = control as FluxButton;
+                    if (button != null && !string.IsNullOrEmpty(button.Text)) return button.Text;
+                    foreach (Control child in control.Controls)
+                    {
+                        string inner = signature(child);
+                        if (inner != null) return inner;
+                    }
+                    return null;
+                };
+                int indexAt = -1, profilesAt = -1, expertAt = -1, presenceAt = -1, testSourceAt = -1;
+                for (int i = 0; i < voiceTuningContent.Controls.Count; i++)
+                {
+                    string mark = signature(voiceTuningContent.Controls[i]);
+                    if (mark == "Retrieval index (optional)" && indexAt < 0) indexAt = i;
+                    if (mark == "Speech profiles" && profilesAt < 0) profilesAt = i;
+                    if (mark == "Expert settings" && expertAt < 0) expertAt = i;
+                    if (mark == "Presence" && presenceAt < 0) presenceAt = i;
+                    if (mark == "Test source" && testSourceAt < 0) testSourceAt = i;
+                }
+                if (indexAt <= 0 || profilesAt < indexAt || expertAt < profilesAt || presenceAt < expertAt || testSourceAt < presenceAt)
+                    throw new InvalidOperationException("Advanced voice tuning order is wrong: expected retrieval index, always-visible core, speech profiles, expert expander, authoring, test source. " +
+                        "index=" + indexAt + " profiles=" + profilesAt + " expert=" + expertAt + " presence=" + presenceAt + " test=" + testSourceAt);
+                cases.Add("voice tuning: simple detail keeps conversion essentials, advanced replaces them with the acoustic surface");
+
+                // Presence bar collapse: the default compact row keeps the
+                // master and mute within reach while folding the mode switch
+                // away; expanding restores the full two-row authoring strip.
+                voicePresenceExpanded = false;
+                RefreshVoiceStudio();
+                Application.DoEvents();
+                if (voicePresence.Visible)
+                    throw new InvalidOperationException("Collapsed voice presence strip is still visible.");
+                if (!voicePresenceToggle.Visible)
+                    throw new InvalidOperationException("Collapsed voice presence lost its expand affordance on the meter line.");
+                if (voiceModeConversion.Visible || voiceModeAcoustic.Visible || voiceModeLegacy.Visible || voiceModeResonance.Visible)
+                    throw new InvalidOperationException("Collapsed voice presence bar still shows the mode switch.");
+                voicePresenceExpanded = true;
+                RefreshVoiceStudio();
+                Application.DoEvents();
+                if (!voicePresence.Visible || !voiceModeConversion.Visible || !voiceModeAcoustic.Visible ||
+                    !voiceModeLegacy.Visible || !voiceModeResonance.Visible)
+                    throw new InvalidOperationException("Expanded voice presence bar did not restore the mode switch.");
+                if (Math.Abs(voiceModeLegacy.Top - voiceModeAcoustic.Top) > Ui.S(2) ||
+                    Math.Abs(voiceModeAcoustic.Top - voiceModeConversion.Top) > Ui.S(2) ||
+                    Math.Abs(voiceModeConversion.Top - voiceModeResonance.Top) > Ui.S(2) ||
+                    Math.Abs(voiceMuteButton.Top - voiceModeResonance.Top) > Ui.S(4))
+                    throw new InvalidOperationException("Expanded voice presence controls are not seated on a single row.");
+                if (voiceMuteButton.Right + Ui.S(4) > voiceModeLegacy.Left || !voiceMasterLabel.Visible)
+                    throw new InvalidOperationException("Expanded voice presence does not seat the master tag, toggle and mute left of the switch.");
+                if (voiceModeResonance.Right + Ui.S(4) > voicePresence.Right)
+                    throw new InvalidOperationException("Expanded voice mode switch overflows the presence bar.");
+                voicePresenceExpanded = false;
+                RefreshVoiceStudio();
+                cases.Add("voice presence: collapsed shows only the meter-line expand button; expanded seats master tag, toggle and mute left of the switch");
+                voiceTuningScroll.ScrollTo(0);
             }
             finally
             {
+                voiceTuningSimple = simpleBackup;
                 voiceAdvancedOpen = advancedBackup;
+                voicePresenceExpanded = presenceBackup;
                 voiceIndexPath = indexBackup;
                 ClientSize = sizeBackup;
                 Navigate("Voice");

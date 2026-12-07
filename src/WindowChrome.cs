@@ -81,13 +81,22 @@ namespace Fluxform
 
         // CS_DROPSHADOW restores the soft window shadow that borderless
         // windows otherwise lose — important separation on dark desktops.
+        // WS_EX_COMPOSITED paints the whole control tree bottom-to-top through
+        // one memory bitmap instead of letting every child erase-then-paint in
+        // separate passes: scrolling a dense column (the voice tuning sheet is
+        // the worst) otherwise flashes each row as it enters the viewport.
+        // Every surface in the portal is owner-drawn GDI — there is no video
+        // overlay or hardware child — so compositing only changes how painting
+        // is sequenced, never what is painted.
         protected override CreateParams CreateParams
         {
             get
             {
                 const int CsDropShadow = 0x00020000;
+                const int WsExComposited = 0x02000000;
                 var parameters = base.CreateParams;
                 parameters.ClassStyle |= CsDropShadow;
+                parameters.ExStyle |= WsExComposited;
                 return parameters;
             }
         }

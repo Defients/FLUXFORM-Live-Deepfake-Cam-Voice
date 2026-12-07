@@ -594,6 +594,89 @@ namespace Fluxform
         private void DrawRefinementStudio(string focus)
         {
             var region = CurrentRegion();
+            bool searching = refinementSearch.Length != 0;
+
+            // Parameter search is one streamlined bar above the region chips —
+            // it scopes the whole inspector rather than living at the bottom
+            // of every tab.  The All parameters disclosure seats at its right
+            // edge because both controls own the full-registry surface.
+            var bar = new Panel { Width = RowWidth, Height = Ui.S(52), BackColor = Prism.Panel,
+                Margin = new Padding(0, 0, 0, Ui.S(6)) };
+            var expand = new FluxButton { Text = "All parameters", Icon = refinementAllOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
+                Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Height = Ui.S(36), Width = Ui.S(168),
+                AccessibleName = refinementAllOpen ? "Collapse all parameters" : "Expand all parameters (" + Registry.Params.Length + ")" };
+            expand.Click += (s, e) => { refinementAllOpen = !refinementAllOpen; Remember(); Navigate("Refinement"); };
+            hints.SetToolTip(expand, "Every refinement control with exact entry, favorites, modified filter and per-section resets.");
+            var search = new FluxTextBox { Text = refinementSearch, BorderStyle = BorderStyle.None,
+                BackColor = Ui.Carbon, ForeColor = Prism.Text, Font = Ui.Body,
+                AccessibleName = "Search parameters", CueBanner = "Search parameters" };
+            var field = new Panel { BackColor = Prism.Panel };
+            field.Paint += (s, e) => {
+                var r = new Rectangle(0, 0, field.Width - 1, field.Height - 1);
+                using (var path = Ui.Rounded(r, Ui.S(8)))
+                {
+                    Ui.FillPath(e.Graphics, path, Ui.Carbon);
+                    Ui.StrokePath(e.Graphics, path, search.Focused ? Ui.GoldDim : Ui.StructureSoft, 1f);
+                }
+                FluxIcons.Draw(e.Graphics, FluxIcon.Search,
+                    new Rectangle(r.X + Ui.S(10), r.Y + (r.Height - Ui.S(16)) / 2, Ui.S(16), Ui.S(16)), Ui.Muted);
+            };
+            search.Enter += (s, e) => field.Invalidate();
+            search.Leave += (s, e) => field.Invalidate();
+            var searchClock = new Timer { Interval = 320 };
+            searchClock.Tick += (s, e) => {
+                searchClock.Stop();
+                if (!search.IsDisposed && refinementSearch == search.Text)
+                {
+                    if (search.Text.Length != 0) refinementAllOpen = true;
+                    restoreRefinementSearchFocus = true;
+                    Navigate("Refinement");
+                }
+            };
+            search.TextChanged += (s, e) => { refinementSearch = search.Text; searchClock.Stop(); searchClock.Start(); };
+            search.KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); refinementAllOpen = true; restoreRefinementSearchFocus = true; Navigate("Refinement"); e.SuppressKeyPress = true; }
+                else if (e.KeyCode == Keys.Escape && search.Text.Length != 0) { search.Text = ""; e.SuppressKeyPress = true; }
+            };
+            bar.Disposed += (s, e) => { searchClock.Stop(); searchClock.Dispose(); };
+            hints.SetToolTip(search, "Find any parameter by name, id, group or subsystem. Searching never changes values.");
+            field.Controls.Add(search);
+            bar.Controls.Add(field);
+            bar.Controls.Add(expand);
+            Action arrangeBar = () => {
+                expand.SetBounds(Math.Max(Ui.S(4), bar.Width - expand.Width - Ui.S(4)), Ui.S(8), expand.Width, Ui.S(36));
+                field.SetBounds(Ui.S(4), Ui.S(8), Math.Max(Ui.S(60), expand.Left - Ui.S(10) - Ui.S(4)), Ui.S(36));
+                search.SetBounds(Ui.S(34), Math.Max(Ui.S(2), (field.Height - search.Height) / 2),
+                    Math.Max(Ui.S(40), field.Width - Ui.S(42)), search.Height);
+            };
+            bar.Resize += (s, e) => arrangeBar();
+            arrangeBar();
+            right.Controls.Add(bar);
+
+            if (searching)
+            {
+                int matches = Registry.Params.Count(p => ParameterMatches(p, refinementSearch));
+                string crumb = matches == 0 ?
+                    "No parameters match \u201c" + refinementSearch + "\u201d. Searching never changes values." :
+                    matches + (matches == 1 ? " result" : " results") + " for \u201c" + refinementSearch +
+                    "\u201d across all parameters. Clear the search to return to " + region.Name + ".";
+                var crumbRow = new Panel { Width = RowWidth, Height = Ui.S(34), BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(6)) };
+                var crumbLabel = new Label { Text = crumb, Font = Ui.Small, ForeColor = matches == 0 ? Ui.Warning : Ui.Muted,
+                    BackColor = Prism.Panel, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
+                var clear = new FluxButton { Text = "Clear", Kind = FluxButtonKind.Ghost, Icon = FluxIcon.Close,
+                    BackColor = Prism.Panel, Height = Ui.S(26), Width = Ui.S(84), AccessibleName = "Clear parameter search" };
+                clear.Click += (s2, e2) => { refinementSearch = ""; Navigate("Refinement"); };
+                crumbRow.Controls.Add(crumbLabel);
+                crumbRow.Controls.Add(clear);
+                Action arrangeCrumb = () => {
+                    clear.SetBounds(Math.Max(Ui.S(40), crumbRow.Width - clear.Width - Ui.S(2)), Ui.S(4), clear.Width, Ui.S(26));
+                    crumbLabel.SetBounds(Ui.S(2), 0, Math.Max(Ui.S(40), clear.Left - Ui.S(8)), crumbRow.Height);
+                };
+                crumbRow.Resize += (s2, e2) => arrangeCrumb();
+                arrangeCrumb();
+                right.Controls.Add(crumbRow);
+            }
+
             var chips = new PrismTabs { Style = PrismTabStyle.Chips, Width = RowWidth, Height = Ui.S(44), BackColor = Prism.Panel,
                 Margin = new Padding(0, 0, 0, Ui.S(6)), AccessibleName = "Refinement region" };
             chips.SetItems(Regions.Select(r => new PrismTabs.Item { Text = r.Name, Description = r.Detail }).ToArray());
@@ -617,7 +700,6 @@ namespace Fluxform
             chips.ItemFocused += showRegion;
             right.Controls.Add(chips);
 
-            bool searching = refinementSearch.Length != 0;
             if (!searching)
             {
                 var allRegionIds = RegionAllParameterIds(region);
@@ -643,72 +725,10 @@ namespace Fluxform
                 }
             }
 
-            // Full parameter access: search, Favorites/Modified, every section.
-            var allHeader = new Panel { Width = RowWidth, Height = Ui.S(50), BackColor = Prism.Panel, Margin = new Padding(0, Ui.S(10), 0, Ui.S(4)) };
-            var expand = new FluxButton { Text = "All parameters", Icon = refinementAllOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
-                Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Left = 0, Top = Ui.S(4), Height = Ui.S(40), Width = Ui.S(168),
-                AccessibleName = refinementAllOpen ? "Collapse all parameters" : "Expand all parameters (" + Registry.Params.Length + ")" };
-            expand.Click += (s, e) => { refinementAllOpen = !refinementAllOpen; Remember(); Navigate("Refinement"); };
-            hints.SetToolTip(expand, "Every refinement control with exact entry, favorites, modified filter and per-section resets.");
-            var search = new FluxTextBox { Text = refinementSearch, BackColor = Ui.Carbon, ForeColor = Prism.Text, BorderStyle = BorderStyle.FixedSingle,
-                Font = Ui.Body, AccessibleName = "Search parameters", CueBanner = "Search parameters" };
-            var searchIcon = new Panel { BackColor = Prism.Panel, Width = Ui.S(24), Height = Ui.S(24) };
-            searchIcon.Paint += (s, e) => FluxIcons.Draw(e.Graphics, FluxIcon.Search, new Rectangle(Ui.S(2), Ui.S(3), Ui.S(18), Ui.S(18)), Ui.Muted);
-            var searchClock = new Timer { Interval = 320 };
-            searchClock.Tick += (s, e) => {
-                searchClock.Stop();
-                if (!search.IsDisposed && refinementSearch == search.Text)
-                {
-                    if (search.Text.Length != 0) refinementAllOpen = true;
-                    restoreRefinementSearchFocus = true;
-                    Navigate("Refinement");
-                }
-            };
-            search.TextChanged += (s, e) => { refinementSearch = search.Text; searchClock.Stop(); searchClock.Start(); };
-            search.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); refinementAllOpen = true; restoreRefinementSearchFocus = true; Navigate("Refinement"); e.SuppressKeyPress = true; }
-                else if (e.KeyCode == Keys.Escape && search.Text.Length != 0) { search.Text = ""; e.SuppressKeyPress = true; }
-            };
-            allHeader.Disposed += (s, e) => { searchClock.Stop(); searchClock.Dispose(); };
-            hints.SetToolTip(search, "Find any parameter by name, id, group or subsystem. Searching never changes values.");
-            allHeader.Controls.Add(expand);
-            allHeader.Controls.Add(searchIcon);
-            allHeader.Controls.Add(search);
-            Action arrangeHeader = () => {
-                int x = expand.Right + Ui.S(10);
-                searchIcon.SetBounds(x, Ui.S(13), Ui.S(24), Ui.S(24));
-                search.SetBounds(searchIcon.Right + Ui.S(4), Ui.S(11), Math.Max(Ui.S(60), allHeader.Width - searchIcon.Right - Ui.S(6)), Ui.S(28));
-            };
-            allHeader.Resize += (s, e) => arrangeHeader();
-            arrangeHeader();
-            right.Controls.Add(allHeader);
-            if (refinementSearch.Length != 0)
-            {
-                int matches = Registry.Params.Count(p => ParameterMatches(p, refinementSearch));
-                string crumb = matches == 0 ?
-                    "No parameters match \u201c" + refinementSearch + "\u201d. Searching never changes values." :
-                    matches + (matches == 1 ? " result" : " results") + " for \u201c" + refinementSearch +
-                    "\u201d across all parameters. Clear the search to return to " + region.Name + ".";
-                var crumbRow = new Panel { Width = RowWidth, Height = Ui.S(34), BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(6)) };
-                var crumbLabel = new Label { Text = crumb, Font = Ui.Small, ForeColor = matches == 0 ? Ui.Warning : Ui.Muted,
-                    BackColor = Prism.Panel, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
-                var clear = new FluxButton { Text = "Clear", Kind = FluxButtonKind.Ghost, Icon = FluxIcon.Close,
-                    BackColor = Prism.Panel, Height = Ui.S(26), Width = Ui.S(84), AccessibleName = "Clear parameter search" };
-                clear.Click += (s2, e2) => { refinementSearch = ""; Navigate("Refinement"); };
-                crumbRow.Controls.Add(crumbLabel);
-                crumbRow.Controls.Add(clear);
-                Action arrangeCrumb = () => {
-                    clear.SetBounds(Math.Max(Ui.S(40), crumbRow.Width - clear.Width - Ui.S(2)), Ui.S(4), clear.Width, Ui.S(26));
-                    crumbLabel.SetBounds(Ui.S(2), 0, Math.Max(Ui.S(40), clear.Left - Ui.S(8)), crumbRow.Height);
-                };
-                crumbRow.Resize += (s2, e2) => arrangeCrumb();
-                arrangeCrumb();
-                right.Controls.Add(crumbRow);
-            }
             // A legacy area route (Appearance/Eyes/Lips/Skin) opens the full
             // list filtered to that area without changing the saved disclosure.
             if (refinementAllOpen || refinementSearch.Length != 0 || focus != null)
-                DrawRefinement(refinementFocus, true);
+                DrawRefinement(refinementFocus);
 
             ToggleRow("Show anatomy", "Highlights the region a control affects while the camera is off. SPECTRIX stays out of the output.",
                 spectrixEnabled, value => { spectrixEnabled = value; Remember(); SpectrixResolve(); }, "Show anatomy");

@@ -1022,8 +1022,6 @@ namespace Fluxform
                 Group = "Identity", Enabled = activeIdentity != null && Dirty, Action = UpdateActiveIdentity });
             commands.Add(new PaletteCommand { Title = "Replay First Transformation", Detail = "Open the guided first-run workflow",
                 Group = "Identity", Action = () => ShowFirstTransformationWizard(true) });
-            commands.Add(new PaletteCommand { Title = "Save legacy appearance profile", Detail = "Persist transformation parameters in the legacy profile format",
-                Group = "Identity", Action = SaveProfile });
             commands.Add(new PaletteCommand { Title = manualCameraBypass ? "Restore transformed output" : "Compare with unmodified camera",
                 Detail = "Toggle the privacy-boundary camera comparison (Ctrl+B)",
                 Group = "Session", Enabled = engine != null && !synthetic && replayWorker == null,
@@ -1528,9 +1526,17 @@ namespace Fluxform
                 await shot("voice", "Voice destination (" + (VoiceRuntimeProblem() == null ? "add-on present" : "add-on absent") + ")");
                 if (VoiceRuntimeProblem() == null)
                 {
+                    await shot("voice-tuning-simple", "Voice tuning simple detail: conversion essentials only");
+                    voicePresenceExpanded = true;
+                    RefreshVoiceStudio();
+                    await shot("voice-presence", "Voice presence bar expanded: mode switch on a single row");
+                    voicePresenceExpanded = false;
+                    RefreshVoiceStudio();
+                    voiceTuningSimple = false;
                     voiceAdvancedOpen = true;
                     RebuildVoiceTuning(false);
-                    await shot("voice-advanced", "Voice tuning with advanced settings expanded");
+                    await shot("voice-advanced", "Voice tuning advanced detail with expert settings expanded");
+                    voiceTuningSimple = true;
                     voiceAdvancedOpen = false;
                     RebuildVoiceTuning(false);
                 }

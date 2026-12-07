@@ -182,9 +182,9 @@ namespace Fluxform
             };
             hints.SetToolTip(wardrobeSearch, "Filter identities by name.");
             wardrobeMenu = new FluxButton { Icon = FluxIcon.More, IconOnly = true, Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
-                AccessibleName = "Identity management: import, export, sort and legacy profiles" };
+                AccessibleName = "Identity management: import, export, sort and profile conversion" };
             wardrobeMenu.Click += (s, e) => ShowWardrobeMenu();
-            hints.SetToolTip(wardrobeMenu, "Import, export, sorting and legacy profile migration.");
+            hints.SetToolTip(wardrobeMenu, "Import, export, sorting and profile-to-identity conversion.");
             wardrobeScroll = new FluxScrollView { BackColor = Prism.Panel };
             wardrobeScroll.Content.BackColor = Prism.Panel;
             wardrobeScroll.Content.Padding = new Padding(0);
@@ -225,14 +225,17 @@ namespace Fluxform
             if (wardrobeMain == null) return;
             int pad = Ui.S(22), w = wardrobeMain.Width, top = Ui.S(16), rowH = Ui.S(44);
             wardrobeMenu.SetBounds(w - pad - Ui.S(42), top + (rowH - Ui.S(40)) / 2, Ui.S(42), Ui.S(40));
-            int searchW = compactLayout ? Ui.S(180) : Ui.S(260);
-            wardrobeSearch.SetBounds(wardrobeMenu.Left - Ui.S(14) - searchW, top + (rowH - Ui.S(34)) / 2, searchW, Ui.S(34));
+            int newW = compactLayout ? Ui.S(150) : Ui.S(176);
+            int searchLeft = Math.Max(pad + Ui.S(240), wardrobeMenu.Left - Ui.S(8) - (compactLayout ? Ui.S(180) : Ui.S(280)));
+            int searchW = Math.Max(Ui.S(120), wardrobeMenu.Left - Ui.S(8) - searchLeft);
+            wardrobeSearch.SetBounds(searchLeft, top + (rowH - Ui.S(36)) / 2, searchW, Ui.S(36));
             var icon = wardrobeMain.Controls["wardrobeSearchIcon"];
             if (icon != null) icon.SetBounds(wardrobeSearch.Left - Ui.S(28), top + (rowH - Ui.S(26)) / 2, Ui.S(24), Ui.S(26));
-            int newW = compactLayout ? Ui.S(150) : Ui.S(176);
             wardrobeNew.SetBounds(wardrobeSearch.Left - Ui.S(40) - newW, top + (rowH - Ui.S(40)) / 2, newW, Ui.S(40));
-            wardrobeTitle.SetBounds(pad, top, Math.Max(Ui.S(120), Math.Min(Ui.S(260), wardrobeNew.Left - pad - Ui.S(80))), rowH);
-            wardrobeCount.SetBounds(wardrobeTitle.Right, top + Ui.S(6), Math.Max(0, wardrobeNew.Left - wardrobeTitle.Right - Ui.S(10)), rowH - Ui.S(6));
+            int titleW = Math.Max(Ui.S(120), Math.Min(Math.Min(Ui.S(280), wardrobeNew.Left - pad - Ui.S(80)),
+                TextRenderer.MeasureText(wardrobeTitle.Text, wardrobeTitle.Font).Width + Ui.S(6)));
+            wardrobeTitle.SetBounds(pad, top, titleW, rowH);
+            wardrobeCount.SetBounds(wardrobeTitle.Right + Ui.S(8), top + Ui.S(6), Math.Max(0, wardrobeNew.Left - wardrobeTitle.Right - Ui.S(18)), rowH - Ui.S(6));
             var area = new Rectangle(pad - Ui.S(4), Ui.S(84), w - pad * 2 + Ui.S(8), Math.Max(10, wardrobeMain.Height - Ui.S(84) - Ui.S(12)));
             wardrobeScroll.Bounds = area;
             ArrangeWardrobeCards();
@@ -349,8 +352,8 @@ namespace Fluxform
             var ordered = sorted.OrderBy(entry => entry.Valid ? GenesisCatalog.Rank(entry.Record.Id) : int.MaxValue);
             wardrobeEntries.AddRange(ordered);
             int valid = entries.Count(x => x.Valid);
-            wardrobeCount.Text = entries.Count == 0 ? "" : needle.Length != 0 ? "   " + wardrobeEntries.Count + " of " + entries.Count :
-                "   " + valid + (valid == 1 ? " identity" : " identities") + (valid != entries.Count ? " · " + (entries.Count - valid) + " unreadable" : "");
+            wardrobeCount.Text = entries.Count == 0 ? "" : needle.Length != 0 ? wardrobeEntries.Count + " of " + entries.Count :
+                valid + (valid == 1 ? " identity" : " identities") + (valid != entries.Count ? " · " + (entries.Count - valid) + " unreadable" : "");
             if (wardrobeSelectedPath == null || !wardrobeEntries.Any(x => string.Equals(x.Path, wardrobeSelectedPath, StringComparison.OrdinalIgnoreCase)))
             {
                 var activeEntry = wardrobeEntries.FirstOrDefault(x => x.Valid && activeIdentity != null && x.Record.Id == activeIdentity.Id);
@@ -633,15 +636,9 @@ namespace Fluxform
             menu.Items.Add(byModified);
             menu.Items.Add(byName);
             menu.Items.Add(new ToolStripSeparator());
-            var legacyImport = new ToolStripMenuItem("Import legacy profile as identity…");
-            legacyImport.Click += (s, e) => { ImportLegacyProfileAsIdentity(); RefreshWardrobe(); };
-            menu.Items.Add(legacyImport);
-            var legacySave = new ToolStripMenuItem("Save current look as legacy profile…");
-            legacySave.Click += (s, e) => SaveProfile();
-            menu.Items.Add(legacySave);
-            var legacyLoad = new ToolStripMenuItem("Load legacy appearance profile…");
-            legacyLoad.Click += (s, e) => LoadProfile(false);
-            menu.Items.Add(legacyLoad);
+            var profileImport = new ToolStripMenuItem("Import profile as identity…");
+            profileImport.Click += (s, e) => { ImportProfileAsIdentity(); RefreshWardrobe(); };
+            menu.Items.Add(profileImport);
             menu.Items.Add(new ToolStripSeparator());
             var folder = new ToolStripMenuItem("Open identities folder");
             folder.Click += (s, e) => {
