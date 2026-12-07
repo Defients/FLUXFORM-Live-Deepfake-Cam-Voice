@@ -517,7 +517,8 @@
         "complexion",
         "lips",
         "eyeshadow_zone",
-        "eyebrow_hair"
+        "eyebrow_hair",
+        "stubble_zone"
       ],
       "subsystem": "cosmetrix",
       "tab": "Appearance"
@@ -1379,6 +1380,132 @@
       ],
       "subsystem": "cosmetrix",
       "tab": "Eyes"
+    },
+    "facial_hair_stubble_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Pigment color for the follicle grain and broad shadow across the stubble zone.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_density": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Active follicle fraction within the jaw, chin, lower-cheek and mustache stubble domain.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Master toggle for the lower-face zone spanning jaw, chin, lower cheeks and the mustache band, used both to paint and to clear stubble.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_mode": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Selects add, which paints five o'clock shadow, or remove, which clears stubble and gray cast already visible on the camera inside the same zone.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_opacity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Overall strength of the stubble pigment blend across the lower-face stubble zone.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_removal_detail": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "How much natural skin texture is kept while clearing camera stubble. Lower values also soften coarser growth.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_removal_shadow": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "How far the broad gray five o'clock cast is lifted toward nearby cheek skin when Mode is remove.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_removal_strength": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "How completely detected follicle grain inside the stubble zone is replaced with surrounding skin when Mode is remove.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "facial_hair_stubble_softness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Edge feathering and grain smoothing for the stubble zone boundary, painted follicle texture, and the camera-stubble clear.",
+      "group": "Facial Hair",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "stubble_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
     },
     "fluxshadow_strength": {
       "accuracy": "approximation",
@@ -2289,6 +2416,9 @@
     },
     "sclera": {
       "label": "Sclera"
+    },
+    "stubble_zone": {
+      "label": "Five o'clock shadow zone"
     },
     "tear_trough": {
       "label": "Tear trough"

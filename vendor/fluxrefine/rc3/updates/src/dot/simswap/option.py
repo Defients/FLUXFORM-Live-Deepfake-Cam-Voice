@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import copy
 import os
 import time
 
@@ -542,19 +543,43 @@ class SimswapOption(ModelOption):
 
         if detect_results is not None and self._last_mats is not None:
             frame_mat_list = self._last_mats
+            # Launch-ahead consumption: reuse the early-dispatched crop+swap
+            # only when the packet, detection matrix, frame object and
+            # configuration epoch are exactly what prepare_ahead captured.
+            # Anything else discards it (restoring the stabilizer) and the
+            # serial path runs unchanged.
+            ahead = getattr(self, "_ahead_inflight", None)
+            use_ahead = False
+            if ahead is not None:
+                use_ahead = (packet is not None and ahead["packet"] is packet
+                             and len(frame_mat_list) == 1
+                             and frame_mat_list[0] is ahead["raw_mat"]
+                             and image is ahead["packet"].frame
+                             and getattr(self, "fluxcore_epoch", 0) == ahead["epoch"])
+                if use_ahead:
+                    self._ahead_inflight = None
+                    if scope is not None:
+                        scope.count["fluxcore_ahead.consumed"] += 1
+                else:
+                    self._discard_ahead()
+                    ahead = None
             # stabilize geometry (affine matrices) and re-warp crops from the
             # current frame using the stabilized matrices. Stabilizing geometry
             # rather than face pixels avoids ghosting.
             frame_align_crop_list = []
             stab_mat_list = []
             for fi, mat in enumerate(frame_mat_list):
-                mat = np.asarray(mat, dtype=np.float32)
-                if self._stab is not None:
-                    mat = self._stab.stabilize(fi, mat, t_now,
-                                               face_size=float(self.crop_size))
+                if use_ahead and fi == 0:
+                    mat = ahead["mat"]
+                    crop = ahead["crop"]
+                else:
+                    mat = np.asarray(mat, dtype=np.float32)
+                    if self._stab is not None:
+                        mat = self._stab.stabilize(fi, mat, t_now,
+                                                   face_size=float(self.crop_size))
+                    crop = cv2.warpAffine(image, mat, (self.crop_size, self.crop_size),
+                                          borderValue=0.0)
                 stab_mat_list.append(mat)
-                crop = cv2.warpAffine(image, mat, (self.crop_size, self.crop_size),
-                                      borderValue=0.0)
                 frame_align_crop_list.append(crop)
             frame_mat_list = stab_mat_list
 
@@ -566,37 +591,50 @@ class SimswapOption(ModelOption):
             # fall back to the canonical template inside crease_smooth.
             full_lm = self.detect_model.get_last_full_landmarks()
             for face_idx, frame_align_crop in enumerate(frame_align_crop_list):
-                lm_crop = (
-                    project_landmarks_to_crop(full_lm, frame_mat_list[face_idx])
-                    if face_idx == 0 and full_lm is not None
-                    else None
-                )
-                # pre-swap de-creasing: remove philtrum / nasolabial /
-                # side-of-lip shadow troughs from the TARGET crop before the
-                # generator sees it. SimSwap's InstanceNorm + AdaIN preserves
-                # spatial luminance troughs as content, so smoothing here
-                # stops target creases (or upstream baby-filter pinch lines)
-                # being baked into the swapped face.
-                if self.crease_smooth > 0.0:
-                    frame_align_crop = run_stage(scope, "pre_crease", smooth_target_creases,
-                        frame_align_crop,
-                        strength=self.crease_smooth,
-                        landmarks_crop=lm_crop,
-                    )
-                    frame_align_crop_list[face_idx] = frame_align_crop
-                if self.use_gpu:
-                    frame_align_crop_tenor = _totensor(
-                        cv2.cvtColor(frame_align_crop, cv2.COLOR_BGR2RGB)
-                    )[None, ...].to(
-                        "mps" if torch.backends.mps.is_available() else "cuda"
-                    )
+                if use_ahead and face_idx == 0:
+                    # crop upload, pre-crease and the swap dispatch already ran
+                    # in prepare_ahead with identical inputs and ordering; the
+                    # bookkeeping stage preserves face_count and provenance.
+                    lm_crop = ahead["lm_crop"]
+                    frame_align_crop_tenor = ahead["tensor"]
+                    swap_result = run_stage(scope, "simswap", lambda r: r, ahead["result"])
                 else:
-                    frame_align_crop_tenor = _totensor(
-                        cv2.cvtColor(frame_align_crop, cv2.COLOR_BGR2RGB)
-                    )[None, ...].cpu()
+                    lm_crop = (
+                        project_landmarks_to_crop(full_lm, frame_mat_list[face_idx])
+                        if face_idx == 0 and full_lm is not None
+                        else None
+                    )
+                    # pre-swap de-creasing: remove philtrum / nasolabial /
+                    # side-of-lip shadow troughs from the TARGET crop before the
+                    # generator sees it. SimSwap's InstanceNorm + AdaIN preserves
+                    # spatial luminance troughs as content, so smoothing here
+                    # stops target creases (or upstream baby-filter pinch lines)
+                    # being baked into the swapped face.
+                    if self.crease_smooth > 0.0:
+                        frame_align_crop = run_stage(scope, "pre_crease", smooth_target_creases,
+                            frame_align_crop,
+                            strength=self.crease_smooth,
+                            landmarks_crop=lm_crop,
+                        )
+                        frame_align_crop_list[face_idx] = frame_align_crop
+                    if self.use_gpu:
+                        frame_align_crop_tenor = _totensor(
+                            cv2.cvtColor(frame_align_crop, cv2.COLOR_BGR2RGB)
+                        )[None, ...].to(
+                            "mps" if torch.backends.mps.is_available() else "cuda"
+                        )
+                    else:
+                        frame_align_crop_tenor = _totensor(
+                            cv2.cvtColor(frame_align_crop, cv2.COLOR_BGR2RGB)
+                        )[None, ...].cpu()
 
-                swap_result = run_stage(scope, "simswap", self._swap_forward, frame_align_crop_tenor)
+                    swap_result = run_stage(scope, "simswap", self._swap_forward, frame_align_crop_tenor)
+                if use_ahead and face_idx == 0:
+                    self._consumed_ahead_gpen = ahead.get("gpen")
+                else:
+                    self._consumed_ahead_gpen = None
                 swap_result = self._refine_swapped_crop(swap_result, frame_align_crop, lm_crop, face_idx)
+                self._consumed_ahead_gpen = None
                 swap_result_list.append(swap_result)
                 frame_align_crop_tenor_list.append(frame_align_crop_tenor)
 
@@ -644,6 +682,9 @@ class SimswapOption(ModelOption):
                 self._last_mats = None
             elif getattr(self, "derma_enabled", False):
                 result_frame = run_stage(scope, "derma", self._apply_derma, result_frame)
+            hook = getattr(self, "_ahead_launch", None)
+            if hook is not None:
+                hook()
             return result_frame
         else:
             if self._ocular_engine is not None:
@@ -820,6 +861,109 @@ class SimswapOption(ModelOption):
             or abs(float(self.philtrum_shadow_reduce)) > 1e-6
         )
 
+
+    def _discard_ahead(self):
+        """Drop an unconsumed launch-ahead frame and restore the stabilizer."""
+        ahead = self._ahead_inflight
+        self._ahead_inflight = None
+        if ahead is None:
+            return
+        scope = getattr(self, "fluxscope", None)
+        if scope is not None:
+            scope.count["fluxcore_ahead.discarded"] += 1
+        snap = ahead.get("snapshot")
+        stab = self._stab
+        if snap is not None and stab is not None:
+            stab._filters.clear()
+            stab._filters.update(copy.deepcopy(snap[0]))
+            stab._last_mats.clear()
+            stab._last_mats.update(copy.deepcopy(snap[1]))
+            stab._last_t = snap[2]
+
+    def _ahead_eligible_packet(self, packet):
+        """Preconditions under which ahead dispatch provably matches serial."""
+        if not self.use_gpu or getattr(self, "cosmetrix_camera_only", False):
+            return False
+        if self.detector_cadence != 1:
+            return False
+        if self._neotrix is None:
+            return False
+        if packet is None or packet.results is None or packet.landmarks is None:
+            return False
+        if len(packet.results[1]) != 1:
+            return False
+        neotrix = self._neotrix
+        if neotrix.reset_pending:
+            return False
+        # pre-stage geometry rewrites the frame and matrices in prepare(); only
+        # post-stage or strength-free configurations pass the input through.
+        if neotrix.settings.geometry_stage != "post" and neotrix.active("geometry"):
+            return False
+        return True
+
+    def prepare_ahead(self, packet):
+        """Dispatch a packet's crop upload + SimSwap before its iteration starts.
+
+        Runs exactly the operations the serial per-frame path would run for a
+        single-face cadence-1 post-geometry frame, in the same order, using the
+        packet's own capture timestamp.  No NEOTRIX begin/prepare, no landmark
+        reassignment, no scope.begin: those remain at consumption time so the
+        serial state ordering is preserved.  The stabilizer is deep-copied
+        first so a discarded ahead frame restores it exactly.
+        """
+        scope = self.fluxscope
+        stab = self._stab
+        snapshot = None
+        if stab is not None:
+            snapshot = (copy.deepcopy(stab._filters), copy.deepcopy(stab._last_mats), stab._last_t)
+        try:
+            raw_mat = packet.results[1][0]
+            mat = np.asarray(raw_mat, dtype=np.float32)
+            if stab is not None:
+                mat = stab.stabilize(0, mat, packet.captured,
+                                     face_size=float(self.crop_size))
+            crop = cv2.warpAffine(packet.frame, mat, (self.crop_size, self.crop_size),
+                                  borderValue=0.0)
+            lm_crop = project_landmarks_to_crop(packet.landmarks, mat)
+            if self.crease_smooth > 0.0:
+                crop = run_stage(scope, "pre_crease", smooth_target_creases,
+                                 crop, strength=self.crease_smooth, landmarks_crop=lm_crop)
+            tensor = _totensor(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))[None, ...].to(
+                "mps" if torch.backends.mps.is_available() else "cuda")
+            result = run_stage(scope, "simswap_ahead", self._swap_forward, tensor)
+            # Speculative resident GPEN front: exactness is preserved because
+            # launch_ahead performs no state mutation and run() revalidates
+            # object identity, size, strength and handoff at consumption.
+            gpen_ahead = None
+            if (getattr(self, "_fluxcore_gpen_ahead", "on") != "off"
+                    and getattr(self, "gpen_enabled", True) and self.gpen_type
+                    and self.gpen_route == "crop_native" and self.face_enhancer is not None
+                    and getattr(self, "_residency", None) is not None):
+                refine = bool(getattr(self, "refinement_enabled", True))
+                mouth = refine and (
+                    (getattr(self, "midline_enabled", True) and self.midline_align > 0.0)
+                    or (getattr(self, "philtrix_enabled", True) and self._philtrum_enabled())
+                    or (getattr(self, "liptrix_enabled", True) and self._lip_enabled()))
+                eyes, active = self._ocular_state
+                ocular = (refine and getattr(self, "oculatrix_enabled", True) and active
+                          and self.detector_cadence == 1 and lm_crop is not None)
+                local = ocular or (self.host_mouth_handoff and mouth)
+                gpen_ahead = self._residency.launch_ahead(self, result, local)
+        except Exception:
+            if snapshot is not None and stab is not None:
+                stab._filters.clear()
+                stab._filters.update(snapshot[0])
+                stab._last_mats.clear()
+                stab._last_mats.update(snapshot[1])
+                stab._last_t = snapshot[2]
+            raise
+        if scope is not None:
+            scope.count["fluxcore_ahead.dispatched"] += 1
+        return {"packet": packet, "raw_mat": raw_mat, "mat": mat, "crop": crop,
+                "lm_crop": lm_crop, "tensor": tensor, "result": result,
+                "gpen": gpen_ahead,
+                "snapshot": snapshot, "epoch": getattr(self, "fluxcore_epoch", 0)}
+
     def _refine_swapped_crop(self, swapped, target, landmarks, face_idx):
         scope = self.fluxscope
         device = swapped.device
@@ -882,6 +1026,9 @@ class SimswapOption(ModelOption):
             return (t.clamp(0.0, 1.0) * 255.0).byte().permute(1, 2, 0).cpu().numpy()
 
         rgb = run_stage(scope, "mouth_host_download", acquire_host)
+        hook = getattr(self, "_ahead_launch", None)
+        if hook is not None:
+            hook()
         bgr = run_stage(scope, "mouth_host_convert", cv2.cvtColor, rgb, cv2.COLOR_RGB2BGR)
         philtrum_on = bool(getattr(self, "philtrix_enabled", True))
         lip_on = bool(getattr(self, "liptrix_enabled", True))
@@ -976,7 +1123,8 @@ class SimswapOption(ModelOption):
                            landmarks_crop=None, *, keep_on_host=False):
         return self._residency.run(self, swap_tensor, target_crop, landmarks_crop,
                                    keep_on_host, self._enhance_crop_gpen_legacy,
-                                   self._gpen_host_suffix)
+                                   self._gpen_host_suffix,
+                                   ahead=getattr(self, "_consumed_ahead_gpen", None))
 
     def _enhance_crop_gpen_legacy(self, swap_tensor: torch.Tensor,
                            target_crop: np.ndarray = None,

@@ -193,6 +193,8 @@ namespace Fluxform
 
         public bool SplitDragInProgress { get { return splitDragging; } }
 
+        public event Action<double> SplitPositionChanged;
+
         public double SplitPosition
         {
             get { return splitPosition; }
@@ -201,6 +203,8 @@ namespace Fluxform
                 double clamped = Math.Max(.05, Math.Min(.95, value));
                 if (Math.Abs(splitPosition - clamped) < .0001) return;
                 splitPosition = clamped;
+                var changed = SplitPositionChanged;
+                if (changed != null) changed(splitPosition);
                 Invalidate();
                 UpdateSplitFade();
             }
@@ -1081,6 +1085,7 @@ namespace Fluxform
         private bool tipsEnabled = true;
         private readonly HashSet<string> seenTips = new HashSet<string>(StringComparer.Ordinal);
         private const string TipCameraBackend = "camera_backend";
+        private const string TipSliderReset = "slider_reset";
         private FluxTipBubble activeTip;
 
         private sealed class CameraChoice
@@ -1144,8 +1149,14 @@ namespace Fluxform
                       args[0] == "--identity-transition-test" ||
                       args[0] == "--blemish-ui-test" || args[0] == "--benchmark-run" || args[0] == "--studio-tour") ||
                       args.Length == 3 && (args[0] == "--visual-audit" || args[0] == "--voice-test" || args[0] == "--spectrix-audit") ||
-                      args.Length == 2 && args[0] == "--authoring-test";
+                      args.Length == 2 && (args[0] == "--authoring-test" || args[0] == "--resonance-test");
             rc3 = Path.Combine(root, "vendor", "fluxrefine", "rc3");
+            if (testRun)
+            {
+                var primary = Screen.PrimaryScreen.WorkingArea;
+                StartPosition = FormStartPosition.Manual;
+                Location = new Point(primary.Left + 48, primary.Top + 48);
+            }
             if (!testRun)
             {
                 SeedGenesisIdentities(false);
@@ -1195,6 +1206,8 @@ namespace Fluxform
                 Shown += async (s, e) => await SpectrixAudit(args[1], args[2]);
             else if (args.Length == 2 && args[0] == "--authoring-test")
                 Shown += async (s, e) => await AuthoringTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--resonance-test")
+                Shown += async (s, e) => await ResonanceTest(args[1]);
             else if (args.Length == 3 && args[0] == "--voice-test")
                 Shown += async (s, e) => await VoiceTest(args[1], args[2]);
             else if (testRun)

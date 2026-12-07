@@ -17,7 +17,10 @@ namespace Fluxform
                 if (activeIdentity == null) return parametersChanged;
                 bool voiceChanged = activeIdentity.Voice != null &&
                     !activeIdentity.Voice.ConfigurationEquals(VoiceCaptureState(true));
-                return parametersChanged || voiceChanged ||
+                var acousticsNow = VoiceCaptureAcoustics();
+                bool acousticChanged = (activeIdentity.Acoustics == null) != (acousticsNow == null) ||
+                    (activeIdentity.Acoustics != null && !activeIdentity.Acoustics.Same(acousticsNow));
+                return parametersChanged || voiceChanged || acousticChanged ||
                     !string.Equals(avatar ?? "", activeIdentityAvatar ?? "", StringComparison.OrdinalIgnoreCase);
             }
         }

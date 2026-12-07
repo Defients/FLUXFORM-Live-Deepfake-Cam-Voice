@@ -45,21 +45,21 @@ namespace Fluxform
             new RegionSpec { Name = "Face shape", Focus = "Appearance", Detail = "Jaw, chin and forehead proportions.",
                 Ids = new[] { "jaw_width", "jaw_taper", "chin_length", "chin_width", "forehead" },
                 SwitchIds = new[] { "neotrix_enabled", "refinement_enabled", "midline_enabled" },
-                Presets = new[] { new RegionPresetSpec("neotrix", "NEOTRIX preset") } },
+                Presets = new[] { new RegionPresetSpec("neotrix", "Face shape preset") } },
             new RegionSpec { Name = "Eyes", Focus = "Eyes", Detail = "Eye size, spacing and brow shape.",
                 Ids = new[] { "eye_width", "eye_height", "eye_spacing", "eyebrow_geometry", "eye_fx_iris_size" },
                 SwitchIds = new[] { "oculatrix_enabled" },
-                Presets = new[] { new RegionPresetSpec("ocular", "OCULATRIX preset") } },
+                Presets = new[] { new RegionPresetSpec("ocular", "Eye preset") } },
             new RegionSpec { Name = "Nose", Focus = "Appearance", Detail = "Nose and midface structure.",
                 Ids = new[] { "nose_width", "nose_length", "midface_compression", "cheek_volume" },
                 SwitchIds = new[] { "neotrix_enabled" },
-                Presets = new[] { new RegionPresetSpec("neotrix", "NEOTRIX preset") } },
+                Presets = new[] { new RegionPresetSpec("neotrix", "Nose preset") } },
             new RegionSpec { Name = "Lips", Focus = "Lips", Detail = "Lip width, fullness and corners.",
                 Ids = new[] { "lip_width", "lip_upper_fullness", "lip_lower_fullness", "lip_corner_lift", "philtrum_shorten" },
                 SwitchIds = new[] { "liptrix_enabled", "philtrix_enabled", "crease_enabled" },
                 Presets = new[] {
-                    new RegionPresetSpec("liptrix", "LIPTRIX preset"),
-                    new RegionPresetSpec("philtrix", "PHILTRIX preset") } },
+                    new RegionPresetSpec("liptrix", "Lip preset"),
+                    new RegionPresetSpec("philtrix", "Philtrum preset") } },
             new RegionSpec { Name = "Skin", Focus = "Skin", Detail = "Tone, evenness and face restoration.",
                 Ids = new[] { "look_brightness", "look_uniformity", "look_warmth", "look_redness", "gpen_strength" },
                 SwitchIds = new[] { "gpen_enabled" },
@@ -232,7 +232,7 @@ namespace Fluxform
                 new PrismTabs.Item { Text = EditFace, Icon = FluxIcon.Camera, Description = "The face image used for transformation" },
                 new PrismTabs.Item { Text = EditRefinement, Icon = FluxIcon.Refinement, Description = "Face shape, eyes, nose, lips and skin" },
                 new PrismTabs.Item { Text = EditMakeup, Icon = FluxIcon.Makeup, Description = "Makeup presets, colors and features" },
-                new PrismTabs.Item { Text = EditHybratrix, Icon = FluxIcon.Wave, Description = "Camera & effects: software lighting" });
+                new PrismTabs.Item { Text = "Lighting", Icon = FluxIcon.Wave, Description = "HYBRATRIX software lighting for the finished frame" });
             editTabs.SelectedIndexChanged += (s, e) => Navigate(EditorPage(editTabs.SelectedText));
             editViewToggle = new FluxButton { Text = "Preview", Icon = FluxIcon.Camera, Kind = FluxButtonKind.Secondary, BackColor = Ui.Void,
                 TextAlignCenteredWithIcon = true, Visible = false, AccessibleName = "Show preview" };
@@ -360,22 +360,23 @@ namespace Fluxform
             undoButton.Enabled = undoStack.Count != 0;
             redoButton.Enabled = redoStack.Count != 0;
             int changes = undoStack.Count;
-            string editState = activeIdentity == null ? "Unsaved look" : Dirty ? "Unsaved changes" : "All changes saved";
-            editDirty.Set(editState, Dirty ? PrismTone.Busy : PrismTone.Idle);
+            string editState = activeIdentity == null ? "Not an identity yet" : Dirty ? "Unsaved identity edits" : "Identity saved";
+            editDirty.Set(editState, Dirty || activeIdentity == null ? PrismTone.Busy : PrismTone.Idle);
             editDirty.AccessibleName = activeIdentity == null ?
-                (Dirty ? "Unsaved appearance changes" : "Current look is not saved as an identity") :
-                Dirty ? "Unsaved changes to " + activeIdentity.Name : activeIdentity.Name + " is up to date";
+                "Current look is not saved as an identity" :
+                Dirty ? "Unsaved edits to identity " + activeIdentity.Name : "Identity " + activeIdentity.Name + " is saved";
             hints.SetToolTip(editDirty, activeIdentity == null ?
-                "This look is not saved as an identity yet. Use Save identity to store it." :
-                Dirty ? "These appearance edits are not saved yet. Use Save changes to write them to the active identity." :
-                "The current appearance matches the saved identity.");
-            saveIdentityButton.Text = activeIdentity != null && Dirty ? "Save changes" : "Save identity";
-            bool running = engine != null;
-            editSessionButton.Text = running ? "Stop camera" : "Start camera";
-            editSessionButton.Icon = running ? FluxIcon.Stop : FluxIcon.Play;
-            editSessionButton.Kind = running ? FluxButtonKind.Secondary : FluxButtonKind.Primary;
-            editSessionButton.Enabled = running || !querying;
-            editSessionButton.Invalidate();
+                "This look is not an identity yet. Save as new identity stores the face source, refinement, makeup and optional voice." :
+                Dirty ? "These edits are not written to the identity yet. Save identity updates " + activeIdentity.Name + " in place." :
+                "The current appearance matches the saved identity. New identity stores a separate copy.");
+            saveIdentityButton.Text = activeIdentity != null && Dirty ? "Save identity" : "New identity";
+            saveIdentityButton.AccessibleName = activeIdentity != null && Dirty ?
+                "Save identity " + activeIdentity.Name : "Save as new identity";
+            hints.SetToolTip(saveIdentityButton, activeIdentity == null ?
+                "Save the current look as a new identity. Nothing is overwritten." :
+                Dirty ? "Update the saved identity " + activeIdentity.Name + ", or save a new identity from the menu." :
+                "The identity is already saved. Open the menu to save a new identity.");
+            ApplySessionPrimary(editSessionButton);
             editViewToggle.Text = editShowsPreview ? "Controls" : "Preview";
             editViewToggle.Icon = editShowsPreview ? FluxIcon.Refinement : FluxIcon.Camera;
             editViewToggle.AccessibleName = editShowsPreview ? "Show editing controls" : "Show preview";
@@ -509,7 +510,7 @@ namespace Fluxform
         {
             InspectorTitle("Face source", "The face image FLUXFORM transforms you into. Use only images you have permission to use.");
             bool hasFace = !string.IsNullOrEmpty(avatar) && File.Exists(avatar);
-            var current = new PortraitCard { Width = Math.Min(RowWidth, Ui.S(190)), Height = Ui.S(236), Margin = new Padding(0, 0, 0, Ui.S(10)),
+            var current = new PortraitCard { Width = Math.Min(RowWidth, Ui.S(420)), Height = Ui.S(248), Margin = new Padding(0, 0, 0, Ui.S(10)),
                 BackColor = Prism.Panel, Active = hasFace, Title = hasFace ? Path.GetFileNameWithoutExtension(avatar) : "No face chosen",
                 Badge = hasFace ? (engine != null ? "In use" : "Selected") : "Choose a face to transform",
                 BadgeTone = hasFace ? PrismTone.Live : PrismTone.Warning, Initials = "?",
@@ -539,13 +540,14 @@ namespace Fluxform
             }
             var grid = new FlowLayoutPanel { Width = RowWidth, BackColor = Prism.Panel, WrapContents = true,
                 FlowDirection = FlowDirection.LeftToRight, Margin = new Padding(0) };
-            int columns = Math.Max(2, RowWidth / Ui.S(118));
-            int cardW = (RowWidth - columns * Ui.S(6)) / columns, cardH = cardW * 5 / 4 + Ui.S(40);
+            int minCard = Ui.S(176);
+            int columns = Math.Max(1, Math.Min(files.Count, Math.Max(1, RowWidth / minCard)));
+            int cardW = (RowWidth - columns * Ui.S(8)) / columns, cardH = cardW * 5 / 4 + Ui.S(48);
             foreach (string file in files)
             {
                 string local = file;
                 bool active = string.Equals(file, avatar, StringComparison.OrdinalIgnoreCase);
-                var card = new PortraitCard { Width = cardW, Height = cardH, Margin = new Padding(0, 0, Ui.S(6), Ui.S(6)),
+                var card = new PortraitCard { Width = cardW, Height = cardH, Margin = new Padding(0, 0, Ui.S(8), Ui.S(8)),
                     BackColor = Prism.Panel, Title = Path.GetFileNameWithoutExtension(file), Active = active,
                     Badge = active ? "Current" : "", BadgeTone = PrismTone.Live,
                     Initials = Path.GetFileName(file).Substring(0, 1).ToUpperInvariant(),
@@ -621,16 +623,18 @@ namespace Fluxform
                 var allRegionIds = RegionAllParameterIds(region);
                 int modified = allRegionIds.Count(id => IsParameterModified(Registry.Get(id)));
                 InspectorTitle(region.Name, region.Detail + (modified == 0 ? "" : "  " + modified + " changed from neutral."));
+                DrawRegionPresetsAndSwitches(region);
+                var grid = new Panel { Width = RowWidth, BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(4)), Tag = "param_grid" };
                 foreach (string id in region.Ids)
                 {
                     ParamDef p;
                     if (!Registry.TryGet(id, out p)) continue;
                     var control = BuildParamControl(p, Live(p));
-                    control.Width = RowWidth;
                     SpectrixAttachParameter(control, p.Id);
-                    right.Controls.Add(control);
+                    grid.Controls.Add(control);
                 }
-                DrawRegionPresetsAndSwitches(region);
+                LayoutParamGrid(grid);
+                right.Controls.Add(grid);
                 if (region.Name == "Skin" && !refinementAllOpen && focus == null)
                 {
                     bool rendered = AddRefinementSection("DERMATRIX Blemish Removal",
@@ -706,7 +710,7 @@ namespace Fluxform
             if (refinementAllOpen || refinementSearch.Length != 0 || focus != null)
                 DrawRefinement(refinementFocus, true);
 
-            ToggleRow("Show anatomy", "FLUX//SPECTRIX highlights the region a control affects while the camera is off. Never part of output.",
+            ToggleRow("Show anatomy", "Highlights the region a control affects while the camera is off. SPECTRIX stays out of the output.",
                 spectrixEnabled, value => { spectrixEnabled = value; Remember(); SpectrixResolve(); }, "Show anatomy");
 
             if (restoreRefinementSearchFocus)

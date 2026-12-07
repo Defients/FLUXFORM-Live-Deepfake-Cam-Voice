@@ -14,8 +14,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
+_clip = np.core.umath.clip
+
+
+@lru_cache(maxsize=16)
+def _full_grid(h, w):
+    grid = np.mgrid[:h, :w].astype(np.float32)
+    grid.flags.writeable = False
+    return grid
 
 from dot.simswap.mediapipe.utils.mediapipe_landmarks import MediaPipeLandmarks
 from dot.fluxscope import run_stage
@@ -67,7 +77,7 @@ _PHOTO_BUDGET = 12.0
 
 
 def _smoothstep(t):
-    t = np.clip(t, 0.0, 1.0)
+    t = _clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -85,11 +95,11 @@ class PhiltrumParams:
 
     def clamped(self) -> "PhiltrumParams":
         return PhiltrumParams(
-            shorten=float(np.clip(self.shorten, 0.0, 0.20)),
-            soften=float(np.clip(self.soften, 0.0, 0.50)),
-            flatten=float(np.clip(self.flatten, 0.0, 0.40)),
-            width=float(np.clip(self.width, -0.15, 0.15)),
-            shadow_reduce=float(np.clip(self.shadow_reduce, 0.0, 0.50)),
+            shorten=float(_clip(self.shorten, 0.0, 0.20)),
+            soften=float(_clip(self.soften, 0.0, 0.50)),
+            flatten=float(_clip(self.flatten, 0.0, 0.40)),
+            width=float(_clip(self.width, -0.15, 0.15)),
+            shadow_reduce=float(_clip(self.shadow_reduce, 0.0, 0.50)),
             debug=bool(self.debug),
         )
 
@@ -213,7 +223,7 @@ def analyze_philtrum(landmarks):
         "half": half,
         "mouth_w": float(mouth_w),
         "alas": (xy[_LM_ALA_L], xy[_LM_ALA_R]),
-        "atten": float(np.clip(atten, 0.0, 1.0)),
+        "atten": float(_clip(atten, 0.0, 1.0)),
         "open_ratio": float(open_ratio),
         "confidence": float(confidence),
     }
@@ -251,8 +261,8 @@ def _column_weights(lat, ver, region):
     v_lip = float(region["v_lip"])
     span = max(v_lip - v_base, 1.0)
     t = (ver - np.float32(v_base)) / np.float32(span)
-    mid_lat = (1.0 - np.clip(t, 0.0, 1.0)) * np.float32(region["lat_base"])
-    mid_lat = mid_lat + np.clip(t, 0.0, 1.0) * np.float32(region["lat_lip"])
+    mid_lat = (1.0 - _clip(t, 0.0, 1.0)) * np.float32(region["lat_base"])
+    mid_lat = mid_lat + _clip(t, 0.0, 1.0) * np.float32(region["lat_lip"])
     rel = lat - mid_lat
 
     skin_in = _smoothstep((ver - np.float32(v_base)) / np.float32(0.22 * height))
@@ -283,7 +293,7 @@ def _column_weights(lat, ver, region):
                      + (ver - np.float32(_ver(ala, region["origin"], region["down"]))) ** 2)
                    / np.float32(2.0 * sig * sig)),
         )
-    keep = 1.0 - np.clip(nostril, 0.0, 1.0)
+    keep = 1.0 - _clip(nostril, 0.0, 1.0)
     return rel, skin * keep, column * keep, groove * keep, upper * keep, keep
 
 
@@ -293,7 +303,7 @@ def geometry_displacement(h, w, region, params, pose_gate=1.0):
     ``pose_gate`` is the frontal weight from the midline pose check, in 0..1.
     """
     params = params.clamped()
-    pose = float(np.clip(pose_gate, 0.0, 1.0))
+    pose = float(_clip(pose_gate, 0.0, 1.0))
     atten = region["atten"] * pose
     if abs(params.shorten) < 1e-6 and abs(params.width) < 1e-6:
         return None
@@ -397,7 +407,7 @@ def apply_photometric(image, region, params):
         # nostril edges are not filled in. Only the soft under-nose shadow
         # remains, and only inside the upper-philtrum mask.
         broad = cv2.GaussianBlur(L, (0, 0), sig_shade * 1.6)
-        raw = np.clip(broad - L, 0.0, 18.0)
+        raw = _clip(broad - L, 0.0, 18.0)
         deficit = cv2.GaussianBlur(raw, (0, 0), max(height * 0.12, 1.2))
         delta += deficit * np.float32(params.shadow_reduce * 0.70 * atten) * upper
 
@@ -416,7 +426,7 @@ def apply_photometric(image, region, params):
         return image, 0.0
     # Write only the pixels we actually corrected. A full LAB round-trip
     # would shift nostril and lip colors that the mask meant to leave alone.
-    lab[:, :, 0] = np.clip(L + delta, 0, 255).astype(np.uint8)
+    lab[:, :, 0] = _clip(L + delta, 0, 255).astype(np.uint8)
     converted = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
     out = image.copy()
     roi_out = out[y0:y1, x0:x1]
@@ -434,7 +444,7 @@ def _debug_view(before, after, region, info):
     a = before[y0:y1, x0:x1]
     b = after[y0:y1, x0:x1]
     tint = a.copy()
-    tint[:, :, 1] = np.clip(tint[:, :, 1].astype(np.int16) + (skin * 80).astype(np.int16), 0, 255).astype(np.uint8)
+    tint[:, :, 1] = _clip(tint[:, :, 1].astype(np.int16) + (skin * 80).astype(np.int16), 0, 255).astype(np.uint8)
     pair = np.concatenate([tint, b], axis=1)
     return {
         "preview": pair,
@@ -456,7 +466,7 @@ def _emit(image, disp, landmarks, lip, pose_gate, instrument_scope=None):
         return image
     dx, dy = disp
     h, w = image.shape[:2]
-    full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
+    full_y, full_x = _full_grid(h, w)
     return run_stage(
         instrument_scope, "mouth_shared_remap", cv2.remap,
         image, full_x + dx, full_y + dy,

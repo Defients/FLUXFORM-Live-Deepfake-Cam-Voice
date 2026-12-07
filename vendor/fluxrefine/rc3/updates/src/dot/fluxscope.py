@@ -73,7 +73,7 @@ class FluxScope:
         if not self.sample:
             return function(*args, **kwargs)
         events = None
-        if self.cuda and name in ("simswap", "composite", "composite.upload", "composite.parsing", "composite.mask_prep", "composite.mask_warp", "composite.mask_finish", "composite.warp", "composite.blend", "composite.download", "gpen_forward", "gpen_upload", "gpen_download", "gpen_resident_prepare", "gpen_resident_blend", "gpen_resident_finish", "gpen_resident_download", "mouth_host_download", "mouth_reupload", "mouth_upload", "fluxdetail.detail", "fluxblend.boundary") and len(self.pending) < 64:
+        if self.cuda and name in ("simswap", "simswap_ahead", "composite", "composite.upload", "composite.parsing", "composite.mask_prep", "composite.mask_warp", "composite.mask_finish", "composite.warp", "composite.blend", "composite.download", "gpen_forward", "gpen_upload", "gpen_download", "gpen_resident_prepare", "gpen_resident_blend", "gpen_resident_finish", "gpen_resident_download", "mouth_host_download", "mouth_reupload", "mouth_upload", "fluxdetail.detail", "fluxblend.boundary") and len(self.pending) < 64:
             events = [torch.cuda.Event(enable_timing=True) for _ in range(2)]
             events[0].record()
         then = perf_counter()

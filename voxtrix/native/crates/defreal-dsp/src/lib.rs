@@ -6,6 +6,7 @@
 pub mod ambience;
 pub mod biquad;
 pub mod chain;
+pub mod contract;
 pub mod dog;
 pub mod delay;
 pub mod dynamics;

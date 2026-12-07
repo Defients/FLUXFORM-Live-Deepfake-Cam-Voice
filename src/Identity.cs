@@ -63,6 +63,45 @@ namespace Fluxform
         }
     }
 
+    // Optional acoustic snapshot. Absence means the identity does not manage
+    // acoustics, so applying it leaves the current chain alone.
+    internal sealed class IdentityAcoustics
+    {
+        public int Contract = 1;
+        public string Mode = "legacy";
+        public string Preset;
+        public Dictionary<string, object> Chain;
+
+        public IdentityAcoustics Clone()
+        {
+            return new IdentityAcoustics {
+                Contract = Contract,
+                Mode = Mode,
+                Preset = Preset,
+                Chain = Chain == null ? null : DeepCopy(Chain)
+            };
+        }
+
+        public bool Same(IdentityAcoustics other)
+        {
+            if (other == null || Contract != other.Contract || Mode != other.Mode || Preset != other.Preset) return false;
+            return string.Equals(Canonical(Chain), Canonical(other.Chain), StringComparison.Ordinal);
+        }
+
+        private static Dictionary<string, object> DeepCopy(Dictionary<string, object> value)
+        {
+            var wrapped = new Dictionary<string, object> { { "chain", value } };
+            var parsed = Profiles.StrictJsonObject(IdentityStore.RenderJson(wrapped), "an acoustic chain");
+            return (Dictionary<string, object>)parsed["chain"];
+        }
+
+        private static string Canonical(Dictionary<string, object> value)
+        {
+            if (value == null) return "";
+            return IdentityStore.RenderJson(new Dictionary<string, object> { { "chain", value } });
+        }
+    }
+
     internal sealed class IdentityRecord
     {
         public string Id;
@@ -75,6 +114,7 @@ namespace Fluxform
         public int? PreferredWidth, PreferredHeight, PreferredFps;
         public Dictionary<string, object> Appearance = Profiles.Neutral();
         public IdentityVoice Voice;
+        public IdentityAcoustics Acoustics;
 
         public IdentityRecord Clone()
         {
@@ -90,7 +130,8 @@ namespace Fluxform
                 PreferredHeight = PreferredHeight,
                 PreferredFps = PreferredFps,
                 Appearance = Profiles.Clone(Appearance),
-                Voice = Voice == null ? null : Voice.Clone()
+                Voice = Voice == null ? null : Voice.Clone(),
+                Acoustics = Acoustics == null ? null : Acoustics.Clone()
             };
         }
     }
@@ -222,7 +263,7 @@ namespace Fluxform
     // portability, compatibility and stable identity identifiers.
     internal static class IdentityStore
     {
-        public const int SchemaVersion = 2;
+        public const int SchemaVersion = 3;
         public const int MinimumReadableSchemaVersion = 1;
         public const string Kind = "fluxform-identity";
         public const long MaxDocumentBytes = 32L * 1024 * 1024;
@@ -441,14 +482,219 @@ namespace Fluxform
                     throw new FormatException(context + " contains unsupported member '" + key + "'.");
         }
 
+        private static IdentityAcoustics ParseAcoustics(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "Identity acoustics", "contract", "mode", "preset", "chain");
+            object contract;
+            if (!doc.TryGetValue("contract", out contract) || !(contract is int) || (int)contract != 1)
+                throw new FormatException("acoustics.contract must be 1.");
+            string mode = StringMember(doc, "mode", true, 32);
+            if (mode != "legacy" && mode != "acoustic" && mode != "conversion" && mode != "resonance")
+                throw new FormatException("acoustics.mode must be legacy, acoustic, conversion, or resonance.");
+            string preset = StringMember(doc, "preset", false, 80);
+            if (preset != null && (preset.IndexOfAny(new[] { '/', '\\', ':' }) >= 0 || preset.IndexOf("..", StringComparison.Ordinal) >= 0))
+                throw new FormatException("acoustics.preset must be a name, not a path.");
+            var chain = ObjectMember(doc, "chain", true);
+            ValidateAcousticChain(chain);
+            return new IdentityAcoustics { Contract = 1, Mode = mode, Preset = preset, Chain = chain };
+        }
+
+        private static void ValidateAcousticChain(Dictionary<string, object> chain)
+        {
+            RejectUnknown(chain, "Acoustic chain", "input_gain_db", "output_gain_db", "master_amount", "realism", "bypass",
+                "program_bypass", "noise_suppress", "echo_cancel", "output_delay_ms", "output_mute",
+                "micprint", "humanize", "proximity", "roomspace", "ambience", "motion", "sonitrix");
+            AcousticNumber(chain, "input_gain_db", -30, 30);
+            AcousticNumber(chain, "output_gain_db", -30, 12);
+            AcousticNumber(chain, "master_amount", 0, 1);
+            AcousticNumber(chain, "realism", 0, 1);
+            AcousticNumber(chain, "output_delay_ms", 0, 2000);
+            AcousticFlag(chain, "bypass");
+            AcousticFlag(chain, "noise_suppress");
+            AcousticFlag(chain, "echo_cancel");
+            AcousticFlag(chain, "output_mute");
+            object rawBypass;
+            if (chain.TryGetValue("program_bypass", out rawBypass))
+            {
+                if (!(rawBypass is bool)) throw new FormatException("program_bypass must be a boolean.");
+                if ((bool)rawBypass) throw new FormatException("program_bypass cannot be enabled in an identity.");
+            }
+            AcousticObject(chain, "micprint", ValidateMicprint);
+            AcousticObject(chain, "humanize", ValidateHumanize);
+            AcousticObject(chain, "proximity", ValidateProximity);
+            AcousticObject(chain, "roomspace", ValidateRoomspace);
+            AcousticObject(chain, "ambience", ValidateAmbience);
+            AcousticObject(chain, "motion", ValidateMotion);
+            AcousticObject(chain, "sonitrix", ValidateSonitrix);
+        }
+
+        private static void ValidateMicprint(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "micprint", "enabled", "profile", "hp_hz", "lp_hz", "presence_db", "proximity_db", "saturation", "compression", "color_amount", "trim_db");
+            AcousticFlag(doc, "enabled");
+            AcousticChoice(doc, "profile", "neutral", "clean-desk-mic", "casual-headset", "webcam-mic", "warm-broadcast");
+            AcousticNumber(doc, "hp_hz", 20, 800);
+            AcousticNumber(doc, "lp_hz", 2000, 20000);
+            AcousticNumber(doc, "presence_db", -12, 12);
+            AcousticNumber(doc, "proximity_db", -6, 9);
+            AcousticNumber(doc, "saturation", 0, 1);
+            AcousticNumber(doc, "compression", 0, 1);
+            AcousticNumber(doc, "color_amount", 0, 1);
+            AcousticNumber(doc, "trim_db", -18, 12);
+        }
+
+        private static void ValidateHumanize(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "humanize", "enabled", "compression", "attack_ms", "release_ms", "expander", "wander", "saturation");
+            AcousticFlag(doc, "enabled");
+            AcousticNumber(doc, "compression", 0, 1);
+            AcousticNumber(doc, "attack_ms", 1, 200);
+            AcousticNumber(doc, "release_ms", 20, 2000);
+            AcousticNumber(doc, "expander", 0, 1);
+            AcousticNumber(doc, "wander", 0, 1);
+            AcousticNumber(doc, "saturation", 0, 1);
+        }
+
+        private static void ValidateProximity(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "proximity", "enabled", "mode", "manual_distance_m", "manual_angle_deg", "direct_trim_db", "room_coupling");
+            AcousticFlag(doc, "enabled");
+            AcousticChoice(doc, "mode", "auto", "manual");
+            AcousticNumber(doc, "manual_distance_m", 0.1, 3);
+            AcousticNumber(doc, "manual_angle_deg", -90, 90);
+            AcousticNumber(doc, "direct_trim_db", -18, 12);
+            AcousticNumber(doc, "room_coupling", 0, 1);
+        }
+
+        private static void ValidateRoomspace(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "roomspace", "enabled", "room", "level", "size", "decay_scale", "er_level", "tail_level", "damping_hz");
+            AcousticFlag(doc, "enabled");
+            AcousticChoice(doc, "room", "bedroom", "home-office", "treated-studio", "small-living-room");
+            AcousticNumber(doc, "level", 0, 1);
+            AcousticNumber(doc, "size", 0.5, 1.6);
+            AcousticNumber(doc, "decay_scale", 0.5, 2);
+            AcousticNumber(doc, "er_level", 0, 1);
+            AcousticNumber(doc, "tail_level", 0, 1);
+            AcousticNumber(doc, "damping_hz", 800, 16000);
+        }
+
+        private static void ValidateAmbience(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "ambience", "enabled", "texture", "level_db", "brightness", "seed");
+            AcousticFlag(doc, "enabled");
+            AcousticChoice(doc, "texture", "none", "room-tone", "computer-fan", "ventilation", "electric-hum");
+            AcousticNumber(doc, "level_db", -80, -6);
+            AcousticNumber(doc, "brightness", 0, 1);
+            AcousticNumber(doc, "seed", 0, 9007199254740991);
+        }
+
+        private static void ValidateMotion(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "motion", "enabled", "activity", "range", "speed", "speech_aware", "seed");
+            AcousticFlag(doc, "enabled");
+            AcousticFlag(doc, "speech_aware");
+            AcousticNumber(doc, "activity", 0, 1);
+            AcousticNumber(doc, "range", 0, 1);
+            AcousticNumber(doc, "speed", 0.5, 2);
+            AcousticNumber(doc, "seed", 0, 9007199254740991);
+        }
+
+        private static void ValidateSonitrix(Dictionary<string, object> doc)
+        {
+            RejectUnknown(doc, "sonitrix", "enabled", "bypass", "intensity", "profile", "input_db", "output_db", "eq", "compressor", "deesser", "protection", "ceiling_db");
+            AcousticFlag(doc, "enabled");
+            AcousticFlag(doc, "bypass");
+            AcousticFlag(doc, "protection");
+            AcousticChoice(doc, "profile", "preserve", "balance", "resilient");
+            AcousticNumber(doc, "intensity", 0, 1);
+            AcousticNumber(doc, "input_db", -18, 9);
+            AcousticNumber(doc, "output_db", -12, 6);
+            AcousticNumber(doc, "ceiling_db", -12, -0.1);
+            object eq;
+            if (doc.TryGetValue("eq", out eq))
+            {
+                var bands = eq as System.Collections.IList;
+                if (bands == null || bands.Count != 6) throw new FormatException("sonitrix.eq must contain six bands.");
+                for (int i = 0; i < bands.Count; i++)
+                {
+                    var band = bands[i] as Dictionary<string, object>;
+                    if (band == null) throw new FormatException("sonitrix.eq bands must be objects.");
+                    RejectUnknown(band, "sonitrix.eq", "enabled", "hz", "q", "db");
+                    AcousticFlag(band, "enabled");
+                    AcousticNumber(band, "hz", 40, 20000);
+                    AcousticNumber(band, "q", 0.3, 4);
+                    AcousticNumber(band, "db", -6, 6);
+                }
+            }
+            AcousticObject(doc, "compressor", delegate(Dictionary<string, object> c) {
+                RejectUnknown(c, "sonitrix.compressor", "enabled", "threshold_db", "ratio", "knee_db", "attack_ms", "release_ms", "max_db");
+                AcousticFlag(c, "enabled");
+                AcousticNumber(c, "threshold_db", -48, -3);
+                AcousticNumber(c, "ratio", 1, 3);
+                AcousticNumber(c, "knee_db", 0, 12);
+                AcousticNumber(c, "attack_ms", 1, 60);
+                AcousticNumber(c, "release_ms", 30, 500);
+                AcousticNumber(c, "max_db", 0, 6);
+            });
+            AcousticObject(doc, "deesser", delegate(Dictionary<string, object> d) {
+                RejectUnknown(d, "sonitrix.deesser", "enabled", "hz", "sensitivity_db", "attack_ms", "release_ms", "max_db");
+                AcousticFlag(d, "enabled");
+                AcousticNumber(d, "hz", 4500, 9000);
+                AcousticNumber(d, "sensitivity_db", -24, 0);
+                AcousticNumber(d, "attack_ms", 0.5, 30);
+                AcousticNumber(d, "release_ms", 20, 250);
+                AcousticNumber(d, "max_db", 0, 5);
+            });
+        }
+
+        private static void AcousticObject(Dictionary<string, object> doc, string key, Action<Dictionary<string, object>> validate)
+        {
+            object value;
+            if (!doc.TryGetValue(key, out value)) return;
+            var child = value as Dictionary<string, object>;
+            if (child == null) throw new FormatException(key + " must be an object.");
+            validate(child);
+        }
+
+        private static void AcousticFlag(Dictionary<string, object> doc, string key)
+        {
+            object value;
+            if (!doc.TryGetValue(key, out value)) return;
+            if (!(value is bool)) throw new FormatException(key + " must be a boolean.");
+        }
+
+        private static void AcousticChoice(Dictionary<string, object> doc, string key, params string[] choices)
+        {
+            object value;
+            if (!doc.TryGetValue(key, out value)) return;
+            string text = value as string;
+            if (text == null || Array.IndexOf(choices, text) < 0)
+                throw new FormatException(key + " has an unsupported value.");
+        }
+
+        private static void AcousticNumber(Dictionary<string, object> doc, string key, double min, double max)
+        {
+            object value;
+            if (!doc.TryGetValue(key, out value) || value == null) return;
+            double number;
+            if (value is int) number = (int)value;
+            else if (value is long) number = (long)value;
+            else if (value is double) number = (double)value;
+            else if (value is decimal) number = (double)(decimal)value;
+            else throw new FormatException(key + " must be a number.");
+            if (double.IsNaN(number) || double.IsInfinity(number) || number < min || number > max)
+                throw new FormatException(key + " is outside " + min.ToString(CultureInfo.InvariantCulture) + ".." + max.ToString(CultureInfo.InvariantCulture) + ".");
+        }
+
         private static IdentityRecord FromDocument(Dictionary<string, object> doc)
         {
             RejectUnknown(doc, "Identity document", "schema_version", "kind", "id", "name", "created_utc", "modified_utc",
-                "compatibility", "face", "appearance", "makeup", "performance", "preview", "voice", "notes");
+                "compatibility", "face", "appearance", "makeup", "performance", "preview", "voice", "acoustics", "notes");
             object version;
             if (!doc.TryGetValue("schema_version", out version) || !(version is int) ||
                 (int)version < MinimumReadableSchemaVersion || (int)version > SchemaVersion)
-                throw new FormatException("Unsupported identity schema version. Expected integer 1 or " + SchemaVersion + ".");
+                throw new FormatException("Unsupported identity schema version. Expected an integer from 1 through " + SchemaVersion + ".");
             int documentVersion = (int)version;
             if (StringMember(doc, "kind", true, 64) != Kind)
                 throw new FormatException("This file is not a FLUXFORM identity.");
@@ -543,6 +789,14 @@ namespace Fluxform
                 };
                 ValidateVoice(record.Voice);
             }
+
+            var acoustics = ObjectMember(doc, "acoustics", false);
+            if (acoustics != null)
+            {
+                if (documentVersion < 3)
+                    throw new FormatException("Acoustic identity state requires schema version 3.");
+                record.Acoustics = ParseAcoustics(acoustics);
+            }
             return record;
         }
 
@@ -635,14 +889,14 @@ namespace Fluxform
                 output.Append(' ', indent).Append('}');
                 return;
             }
-            var array = value as object[];
-            if (array != null)
+            var list = value as System.Collections.IList;
+            if (list != null)
             {
                 output.Append('[');
-                for (int i = 0; i < array.Length; i++)
+                for (int i = 0; i < list.Count; i++)
                 {
                     if (i != 0) output.Append(", ");
-                    WriteJson(array[i], output, indent);
+                    WriteJson(list[i], output, indent);
                 }
                 output.Append(']');
                 return;
@@ -661,7 +915,9 @@ namespace Fluxform
         private static Dictionary<string, object> BaseDocument(IdentityRecord record)
         {
             var document = new Dictionary<string, object>(StringComparer.Ordinal);
-            document["schema_version"] = record.Voice == null ? MinimumReadableSchemaVersion : SchemaVersion;
+            int schema = record.Voice == null ? MinimumReadableSchemaVersion : 2;
+            if (record.Acoustics != null) schema = SchemaVersion;
+            document["schema_version"] = schema;
             document["kind"] = Kind;
             document["id"] = record.Id;
             document["name"] = record.Name;
@@ -714,6 +970,16 @@ namespace Fluxform
                 if (!string.IsNullOrEmpty(record.Voice.IndexReference)) voice["index_path"] = record.Voice.IndexReference;
                 document["voice"] = voice;
             }
+            if (record.Acoustics != null)
+            {
+                var acoustics = new Dictionary<string, object> {
+                    { "contract", record.Acoustics.Contract },
+                    { "mode", record.Acoustics.Mode },
+                    { "chain", record.Acoustics.Chain }
+                };
+                if (!string.IsNullOrEmpty(record.Acoustics.Preset)) acoustics["preset"] = record.Acoustics.Preset;
+                document["acoustics"] = acoustics;
+            }
             return document;
         }
 
@@ -747,6 +1013,14 @@ namespace Fluxform
             ValidateReference(record.AvatarReference, "face.avatar_path");
             ValidateReference(record.PreviewReference, "preview.file");
             ValidateVoice(record.Voice);
+            if (record.Acoustics != null)
+            {
+                if (record.Acoustics.Contract != 1)
+                    throw new FormatException("acoustics.contract must be 1.");
+                if (record.Acoustics.Chain == null)
+                    throw new FormatException("acoustics.chain is required.");
+                ValidateAcousticChain(record.Acoustics.Chain);
+            }
             record.Appearance = Profiles.CoerceValueTable(record.Appearance, false);
             record.ModifiedUtc = UtcNow();
             string path = PathFor(root, record.Id);

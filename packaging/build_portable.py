@@ -576,7 +576,7 @@ def main():
         # The app staging directory is also a development-run directory. Mutable
         # user state must never cross into a release candidate, even when this
         # workspace is the only available checkout.
-        for rel in ('identities','faces','profiles','recordings','settings'):
+        for rel in ('identities','faces','profiles','recordings','settings','diagnostics'):
             shutil.rmtree(str(dest/rel),ignore_errors=True)
             (dest/rel).mkdir(exist_ok=True)
             (dest/rel/'README.txt').write_text('This folder is generated locally by FLUXFORM for user-controlled data. It is intentionally empty in release archives.\r\n',encoding='utf-8')

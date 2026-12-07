@@ -843,6 +843,8 @@ pub struct Pump {
     output_channels: usize,
     last_tick: Option<Instant>,
     program_bypass: SmoothedParam,
+    output_mute: SmoothedParam,
+    mute_tails_cleared: bool,
     preview: Option<Preview>,
     preview_config: PreviewConfig,
     monitor_last: [f32; 2],
@@ -936,6 +938,8 @@ impl Pump {
             output_channels: 2,
             last_tick: None,
             program_bypass: SmoothedParam::new(0.0, 10.0, INTERNAL_RATE as f32),
+            output_mute: SmoothedParam::new(0.0, 5.0, INTERNAL_RATE as f32),
+            mute_tails_cleared: false,
             preview: None,
             preview_config: PreviewConfig::default(),
             monitor_last: [0.0; 2],
@@ -1244,8 +1248,10 @@ impl Pump {
             // engine actually hears it, before conditioning/conversion. This is
             // the diagnostic that separates "mic dead" from "conversion dead".
             let mut in_ss = 0.0f32;
+            let mut in_peak = 0.0f32;
             for &x in self.res48[..n].iter() {
                 in_ss += x * x;
+                in_peak = in_peak.max(x.abs());
             }
             let in_rms_db = 20.0 * (in_ss / n.max(1) as f32).sqrt().max(1e-8).log10();
             let t0 = Instant::now();
@@ -1300,6 +1306,14 @@ impl Pump {
             } else {
                 &self.cond2_buf[..n]
             };
+            if p.output_mute {
+                if self.output_mute.is_settled() && !self.mute_tails_cleared {
+                    self.chain.clear_output_tails();
+                    self.mute_tails_cleared = true;
+                }
+            } else {
+                self.mute_tails_cleared = false;
+            }
             self.chain.process(voice, &mut self.interleaved[..n * 2], &p);
             let proc_us = elapsed_us(t0);
             self.telemetry.truth.timings[truth::ACOUSTIC_DSP].add(nominal_us(
@@ -1367,7 +1381,12 @@ impl Pump {
             self.dog.sync_room(&p.roomspace);
             let output_delay_ms = p.output_delay_ms;
             let echo_enabled = p.echo_cancel;
+            let output_mute = p.output_mute;
             drop(p);
+            let mute_target = if output_mute { 1.0 } else { 0.0 };
+            if (self.output_mute.target() - mute_target).abs() > f32::EPSILON {
+                self.output_mute.set(mute_target);
+            }
             self.sync_delay.set_delay_ms(output_delay_ms.clamp(0.0, 2000.0));
             self.telemetry
                 .output_delay_ms
@@ -1396,6 +1415,7 @@ impl Pump {
             let mut main_drops = 0;
             let mut monitor_drops = 0;
             let mut out_ss = 0.0f32;
+            let mut out_peak = 0.0f32;
             for i in 0..n {
                 let dl = self.dog_buf[i * 2];
                 let dr = self.dog_buf[i * 2 + 1];
@@ -1427,12 +1447,15 @@ impl Pump {
                 // upstream of the delay so the user slider shifts the click.
                 let clicked = self.click.apply(main, self.internal_position + i as u64);
                 let delayed = self.sync_delay.process_frame(clicked);
+                let mute = self.output_mute.next();
+                let delayed = [delayed[0] * (1.0 - mute), delayed[1] * (1.0 - mute)];
                 main_drops += u64::from(!stage_frame(&mut self.mid_l, &mut self.mid_r, delayed));
                 // AEC reference: the signal actually rendered to the main
                 // output, post user-delay — this is what physically plays,
                 // so the adaptive filter only absorbs device/acoustic latency.
                 self.aec_ref_scratch[i] = (delayed[0] + delayed[1]) * 0.5;
                 out_ss += delayed[0] * delayed[0] + delayed[1] * delayed[1];
+                out_peak = out_peak.max(delayed[0].abs()).max(delayed[1].abs());
                 let position = self.internal_position + i as u64;
                 match capture_tap {
                     Some(Tap::Baseline) => self.export_tap(position, base),
@@ -1468,6 +1491,7 @@ impl Pump {
                         bypass,
                     );
                     let frame = self.monitor_frame(direct, dry, base, main, remote);
+                    let frame = [frame[0] * (1.0 - mute), frame[1] * (1.0 - mute)];
                     let m = self.mon.as_mut().unwrap();
                     monitor_drops += u64::from(!stage_frame(&mut m.mid_l, &mut m.mid_r, frame));
                 }
@@ -1514,7 +1538,12 @@ impl Pump {
                 proc_us as f32,
             );
             let out_rms_db = 20.0 * (out_ss / (2 * n.max(1)) as f32).sqrt().max(1e-8).log10();
-            self.telemetry.publish_io_levels(in_rms_db, out_rms_db);
+            self.telemetry.publish_io_levels(
+                in_rms_db,
+                out_rms_db,
+                defreal_dsp::envelope::to_db(in_peak),
+                defreal_dsp::envelope::to_db(out_peak),
+            );
             {
                 let (dr, dp) = self.dog.take_levels();
                 let dd = self.dog.debug();

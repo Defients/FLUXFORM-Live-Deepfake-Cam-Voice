@@ -37,7 +37,8 @@ namespace Fluxform
                     int.TryParse(parts[0], out requestedWidth);
                     int.TryParse(parts[1], out requestedHeight);
                 }
-                ClientSize = new Size(Math.Max(1100, requestedWidth), Math.Max(700, requestedHeight));
+                PlaceOnPrimary(Math.Max(1100, requestedWidth), Math.Max(700, requestedHeight));
+                await Task.Delay(200);
                 spectrixEnabled = true;
                 spectrixVisualLiveRequested = false;
                 SpectrixCatalog.Validate();
@@ -55,11 +56,7 @@ namespace Fluxform
 
                 Func<string, string> capture = label => {
                     string file = Path.Combine(outputFolder, "spectrix-" + label + ".png");
-                    using (var bitmap = new Bitmap(ClientSize.Width, ClientSize.Height))
-                    {
-                        DrawToBitmap(bitmap, new Rectangle(0, 0, bitmap.Width, bitmap.Height));
-                        bitmap.Save(file, ImageFormat.Png);
-                    }
+                    CaptureHandle(Handle, file);
                     return file;
                 };
                 var files = new Dictionary<string, object>();

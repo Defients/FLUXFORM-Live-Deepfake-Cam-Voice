@@ -20,6 +20,7 @@ namespace Fluxform
             var star = new FluxButton { Icon = FluxIcon.Star, IconOnly = true,
                 Kind = FluxButtonKind.Ghost, Width = 20, Height = 20,
                 ForeColor = favoriteParams.Contains(p.Id) ? Ui.Gold : Ui.Faint,
+                HoverForeColor = Ui.GoldDim,
                 BackColor = Ui.Obsidian, AccessibleName = "Toggle favorite for " + p.Label };
             hints.SetToolTip(star, "Add or remove " + p.Label + " in Favorites.");
             star.Click += (s, e) => {
@@ -47,10 +48,12 @@ namespace Fluxform
         {
             var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 48,
                 BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, 3) };
-            var label = new Label { Text = p.Label, Font = Ui.Body, ForeColor = Ui.Spectral,
+            var label = new Label { Text = FunctionalLabel(p), Font = Ui.Body, ForeColor = Ui.Spectral,
                 Left = 2, Top = 12, Width = panel.Width - 104, Height = 23, UseMnemonic = false, AutoEllipsis = true };
             var toggle = new FluxToggle { Left = panel.Width - 43, Top = 13, Checked = Profiles.GetBool(geometry, p.Id),
-                Enabled = enabled, AccessibleName = p.Label };
+                Enabled = enabled, AccessibleName = FunctionalLabel(p) };
+            if (!string.Equals(FunctionalLabel(p), p.Label, StringComparison.Ordinal))
+                hints.SetToolTip(label, p.Label);
             var reset = BuildSmallResetButton(p);
             var star = BuildSmallFavoriteButton(p);
             reset.Enabled = enabled;
@@ -169,6 +172,25 @@ namespace Fluxform
             return panel;
         }
 
+        // User-facing names for execution switches.  Persisted ids and registry
+        // labels stay unchanged so search, presets and the engine keep working.
+        private static string FunctionalLabel(ParamDef p)
+        {
+            switch (p.Id)
+            {
+                case "neotrix_enabled": return "Face shape";
+                case "refinement_enabled": return "Anatomical refinement";
+                case "midline_enabled": return "Center line";
+                case "oculatrix_enabled": return "Eye adjustments";
+                case "liptrix_enabled": return "Lip shape";
+                case "philtrix_enabled": return "Philtrum";
+                case "crease_enabled": return "Smile lines";
+                case "gpen_enabled": return "Face restoration";
+                case "hybratrix_lighting_enabled": return "Lighting";
+                default: return p.Label;
+            }
+        }
+
         private Control BuildParamControl(ParamDef p, bool enabled)
         {
             Control inner;
@@ -176,7 +198,7 @@ namespace Fluxform
             {
                 double neutral = Convert.ToDouble(p.Neutral, CultureInfo.InvariantCulture);
                 double value = p.Type == "int" ? Profiles.GetInt(geometry, p.Id) : Profiles.GetDouble(geometry, p.Id);
-                var precision = new PrecisionControl(p.Id, p.Label, p.Min, p.Max, value, neutral,
+                var precision = new PrecisionControl(p.Id, FunctionalLabel(p), p.Min, p.Max, value, neutral,
                     p.Type == "int" ? 0 : Math.Max(1, p.Precision), p.Description) {
                     Width = Math.Max(250, RowWidth - 24)
                 };
@@ -429,7 +451,7 @@ namespace Fluxform
             right.Controls.Add(modes);
 
             if (!embedded) DrawRefinementContext();
-            TextBlock("Gold labels mark values different from neutral. Click a number to type an exact value; double-click a slider to return it to neutral.", Ui.Muted, 8);
+            TextBlock("Gold labels mark values different from neutral. Click a number to type an exact value.", Ui.Muted, 8);
 
             int contentBefore = right.Controls.Count;
             if (focus == "Appearance" || focus == null)

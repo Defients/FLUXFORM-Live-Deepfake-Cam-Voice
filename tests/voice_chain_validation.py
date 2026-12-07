@@ -122,10 +122,15 @@ def payload_probe(root):
         "model_security": payload / "worker" / "model_security.py",
         "hubert": payload / "worker" / "rvc_core" / "assets" / "hubert_base" / "pytorch_model.bin",
         "rmvpe": payload / "worker" / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt",
+        "default_voice_model": payload / "voices" / "deffy" / "deffy.pth",
+        "default_voice_index": payload / "voices" / "deffy" / "deffy.index",
         "addon": payload / "addon.json",
     }
-    missing = [name for name, path in paths.items() if not path.exists()]
-    result = {"paths": {name: str(path) for name, path in paths.items()}, "missing": missing}
+    optional = {"default_voice_model", "default_voice_index"}
+    missing = [name for name, path in paths.items() if name not in optional and not path.exists()]
+    result = {"paths": {name: str(path) for name, path in paths.items()}, "missing": missing,
+              "default_voice": {"model": paths["default_voice_model"].is_file(),
+                                 "index": paths["default_voice_index"].is_file()}}
     if missing:
         result["error"] = "incomplete VOXTRIX add-on payload: " + ", ".join(missing)
         return result
@@ -298,32 +303,44 @@ def run_failure_recovery(root, paths, model):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tree", required=True, type=Path, help="extracted tree root containing FLUXFORM/")
-    parser.add_argument("--model", required=True, type=Path, help="authorized user-supplied RVC .pth model")
-    parser.add_argument("--index", type=Path, default=None, help="matching user-supplied .index for valid-index case")
+    parser.add_argument("--model", type=Path, default=None,
+                        help="authorized RVC .pth model (default: packaged voices/deffy/deffy.pth)")
+    parser.add_argument("--index", type=Path, default=None,
+                        help="matching .index for valid-index case (default: bundled deffy index when using the bundled model)")
     parser.add_argument("--json", required=True, type=Path)
     parser.add_argument("--case-seconds", type=float, default=20.0)
     parser.add_argument("--cases", default="no-index,missing-index,valid-index")
     args = parser.parse_args()
     root = args.tree.resolve()
     probe = payload_probe(root)
+    model = args.model
+    index = args.index
+    bundled_index = probe["paths"].get("default_voice_index")
+    if model is None and probe["paths"].get("default_voice_model"):
+        model = Path(probe["paths"]["default_voice_model"])
+    if (index is None and args.model is None and bundled_index is not None and
+            Path(bundled_index).is_file()):
+        index = Path(bundled_index)
     result = {"schema_version": 1, "generated_utc": utcnow(), "target_tree": str(root),
-              "model": {"path": str(args.model), "sha256": sha256(args.model), "bytes": args.model.stat().st_size},
-              "index": None if not args.index else {"path": str(args.index), "sha256": sha256(args.index), "bytes": args.index.stat().st_size},
+              "model": None if model is None or not model.is_file() else
+                       {"path": str(model), "sha256": sha256(model), "bytes": model.stat().st_size},
+              "index": None if index is None or not index.is_file() else
+                       {"path": str(index), "sha256": sha256(index), "bytes": index.stat().st_size},
               "payload_probe": probe, "cases": []}
     if probe.get("error"):
         result.update(status="failed", error=probe["error"])
-    elif not args.model.is_file():
-        result.update(status="failed", error="voice model missing: " + str(args.model))
+    elif model is None or not model.is_file():
+        result.update(status="failed", error="voice model missing: " + str(model))
     else:
         cases = [x.strip() for x in args.cases.split(",") if x.strip()]
         for case in cases:
-            if case == "valid-index" and (args.index is None or not args.index.is_file()):
+            if case == "valid-index" and (index is None or not index.is_file()):
                 result["cases"].append({"case": case, "status": "failed", "error": "valid index input missing"})
                 continue
-            result["cases"].append(run_case(root, probe["paths"], args.model.resolve(), args.index,
+            result["cases"].append(run_case(root, probe["paths"], model.resolve(), index,
                                             case, args.case_seconds))
         total_delta = sum(case.get("converted_block_delta", 0) for case in result["cases"])
-        result["cases"].append(run_failure_recovery(root, probe["paths"], args.model.resolve()))
+        result["cases"].append(run_failure_recovery(root, probe["paths"], model.resolve()))
         result["total_converted_block_delta"] = total_delta
         result["total_case_seconds_requested"] = sum(case.get("seconds_requested", 0) for case in result["cases"] if case.get("status") == "passed")
         failures = [case["case"] for case in result["cases"] if case.get("status") != "passed"]

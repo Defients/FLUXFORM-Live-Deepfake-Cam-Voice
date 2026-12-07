@@ -89,6 +89,7 @@ def component_inventory():
         {"component": "transformers", "source": "voice Python site-packages", "license_or_grant": "Apache-2.0", "disposition": "eligible with obligations", "notice": "include license and NOTICE"},
         {"component": "soundfile / bundled libsndfile", "source": "voice Python site-packages", "license_or_grant": "BSD-3-Clause / LGPL-2.1 dynamic binary", "disposition": "eligible only with LGPL obligations satisfied", "notice": "include LGPL notice and preserve relinkability"},
         {"component": "faiss-cpu, numpy, scipy, librosa, torchaudio, torchfcpe", "source": "voice Python site-packages", "license_or_grant": "permissive licenses recorded in docs/voxtrix/LICENSE-AUDIT.md", "disposition": "eligible with obligations pending final SBOM", "notice": "aggregate attribution required"},
+        {"component": "deffy starter voice model and retrieval index", "source": "voxtrix/voices/deffy", "license_or_grant": "owner-designated bundled voice asset; provenance/terms require release-owner attestation", "disposition": "bundled with the VOXTRIX add-on", "notice": "verify voice/weights rights and required attribution before public redistribution"},
         {"component": "user RVC voice models and indexes", "source": "user-supplied at runtime", "license_or_grant": "rights remain with model authors/users", "disposition": "not shipped", "notice": "must remain outside both archives"},
     ]
 

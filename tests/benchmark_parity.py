@@ -33,7 +33,7 @@ ROOT = HERE.parent
 # Audited reference DOT checkout; FLUXFORM_DOT_ROOT overrides the vendored copy.
 DOT_ROOT = Path(os.environ.get("FLUXFORM_DOT_ROOT") or (ROOT / "vendor" / "dot"))
 SOURCE_MANIFEST = "2d6ab40a99c1c02a39e42608bc65b1456074c6dbdeae8c2e8b1f611460f37c9f"
-UPDATE_MANIFEST = "8d71e97f15e80b2b391043cfa18f9954828767deb89180ea703c38cbb65d2e10"
+UPDATE_MANIFEST = "0023039b67defda226cc12c906112c867ab9f08df6a3d6acee1c7fb1d0900207"
 GPEN_SOURCE_MANIFEST = "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857"
 
 
@@ -264,6 +264,8 @@ def run_worker(config):
                            priority=config.get("priority", "normal"),
                            affinity=config.get("affinity", "os"),
                            composite=config.get("composite", "full"),
+                           overlap=config.get("overlap", "off"),
+                           gpen_ahead=config.get("gpen_ahead", "on"),
                            fluxscope=config.get("fluxscope", "sampled"),
                            benchmark_raw_stages=bool(config.get("benchmark_raw_stages")),
                            session_dir=None, shm_slot_bytes=None)

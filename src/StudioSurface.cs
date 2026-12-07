@@ -34,6 +34,7 @@ namespace Fluxform
     {
         private const int DirectorCueCount = 8;
         private PrismPanel lookPanel, studioBar;
+        private Label lookSheetTitle;
         private Panel previewHeader, previewBody;
         private PrismPanel cueDeck;
         private Label cueDeckTitle;
@@ -50,9 +51,10 @@ namespace Fluxform
         private LookPillar faceRow, refineRow, makeupRow;
         private FluxButton editLookButton;
         private PrismSelect cameraSelect, identitySelect;
-        private FluxButton outputButton, outputMenuButton, sessionButton, lookButton;
+        private FluxButton outputButton, outputMenuButton, sessionButton, lookButton, lookClose;
         private Label studioMeta;
         private Rectangle studioMetaBounds;
+        private TransformPaceAssessment transformPace;
         private Pen metaPen;
         private Pen pen2Fix() { return metaPen ?? (metaPen = new Pen(Prism.Edge)); }
         private string presentationKey;
@@ -136,11 +138,14 @@ namespace Fluxform
             previewBody.Resize += (s, e) => PlaceStandbyActions();
             standbyActions.SizeChanged += (s, e) => PlaceStandbyActions();
             preview.VisibleChanged += (s, e) => RefreshSessionPresentation();
+            preview.SplitPositionChanged += position => {
+                splitComparePosition = position;
+                if (output != null) output.SetSplitPosition(position);
+            };
             preview.MouseUp += (s, e) => {
                 if (e.Button == MouseButtons.Left && preview.SplitDragInProgress)
                 {
                     splitComparePosition = preview.SplitPosition;
-                    if (output != null) output.SetSplitPosition(splitComparePosition);
                     Remember();
                 }
             };
@@ -193,15 +198,15 @@ namespace Fluxform
         private void PlaceStandbyActions()
         {
             if (standbyActions == null || previewBody == null) return;
-            int y = previewBody.Height / 2 + Ui.S(98);
+            int y = previewBody.Height / 2 + Ui.S(118);
             standbyActions.Location = new Point(Math.Max(0, (previewBody.Width - standbyActions.Width) / 2),
-                Math.Min(Math.Max(0, previewBody.Height - standbyActions.Height - Ui.S(10)), y));
+                Math.Min(Math.Max(Ui.S(24), previewBody.Height - standbyActions.Height - Ui.S(16)), y));
         }
 
         private void BuildDirectorPanel()
         {
             cueDeck = new PrismPanel { Seed = 71, AccessibleName = "FLUX//DIRECTOR cue deck" };
-            cueDeckTitle = new Label { Text = "DIRECTOR CUES", Font = Ui.SmallStrong, ForeColor = Ui.Muted, BackColor = Prism.Panel,
+            cueDeckTitle = new Label { Text = "Cues", Font = Ui.SmallStrong, ForeColor = Ui.Muted, BackColor = Prism.Panel,
                 UseMnemonic = false, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
             cueDeck.Controls.Add(cueDeckTitle);
             for (int cueIndex = 0; cueIndex < DirectorCueCount; cueIndex++)
@@ -222,7 +227,12 @@ namespace Fluxform
         {
             lookPanel = new PrismPanel { Seed = 67 };
             var title = new Label { Text = "Your look", Font = Prism.Display, ForeColor = Prism.Text, BackColor = Prism.Panel,
-                UseMnemonic = false, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft };
+                UseMnemonic = false, AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, Anchor = AnchorStyles.None };
+            lookSheetTitle = title;
+            lookClose = new FluxButton { Text = "Close", Kind = FluxButtonKind.Ghost, BackColor = Prism.Panel,
+                AccessibleName = "Close your look", Visible = false, Anchor = AnchorStyles.None };
+            lookClose.Click += (s, e) => { if (sheetOpen) ToggleSheet(); };
+            hints.SetToolTip(lookClose, "Close this sheet. Nothing is saved or discarded; the session keeps the current look.");
             identityPlate = new IdentityPlate { AccessibleName = "Active identity" };
             identityPlate.Activated += (s, e) => ShowIdentityMenu(identityPlate, new Point(0, identityPlate.Height));
             hints.SetToolTip(identityPlate, "Switch to a saved identity, or save this look. Management lives in Identities.");
@@ -254,7 +264,7 @@ namespace Fluxform
             hints.SetToolTip(makeupRow, "Makeup presets, colors and features. Opens Edit look › Makeup.");
             hybratrixRow = new LookPillar(true, LookPillarKind.Hybratrix) { Icon = FluxIcon.Wave };
             hybratrixRow.Activated += (s, e) => Navigate(EditHybratrix);
-            hybratrixRow.Toggle.AccessibleName = "HYBRATRIX lighting on or off";
+            hybratrixRow.Toggle.AccessibleName = "Lighting on or off";
             hybratrixRow.Toggle.CheckedChanged += (s, e) => {
                 if (updatingLookToggles) return;
                 ParamChanged("hybratrix_lighting_enabled", hybratrixRow.Toggle.Checked);
@@ -266,11 +276,11 @@ namespace Fluxform
                 BackColor = Prism.Panel, Font = Prism.Tab, TextAlignCenteredWithIcon = true, AccessibleName = "Edit look (Ctrl+E)" };
             editLookButton.Click += (s, e) => Navigate(editor == null ? "Refinement" : EditorPage(editor));
             hints.SetToolTip(editLookButton, "Open face source, refinement and makeup editors beside the live preview (Ctrl+E).");
-            foreach (Control c in new Control[] { title, identityPlate, faceRow, refineRow, makeupRow, hybratrixRow, editLookButton })
+            foreach (Control c in new Control[] { title, lookClose, identityPlate, faceRow, refineRow, makeupRow, hybratrixRow, editLookButton })
                 lookPanel.Controls.Add(c);
             lookPanel.Resize += (s, e) => {
+                LayoutLookSheetHeader();
                 int pad = Ui.S(16), w = lookPanel.Width - pad * 2;
-                title.SetBounds(pad, Ui.S(14), w, Ui.S(40));
                 int buttonH = Ui.S(46);
                 editLookButton.SetBounds(pad, lookPanel.Height - pad - buttonH, w, buttonH);
                 // Tight inspectors give up identity-plate height before the
@@ -314,6 +324,25 @@ namespace Fluxform
             body.Controls.Add(lookPanel);
         }
 
+        // The sheet title is absolutely positioned. A Top|Left anchor was
+        // letting the layout engine keep an earlier full-width label, which
+        // then sat under the dismiss control.
+        private void LayoutLookSheetHeader()
+        {
+            if (lookPanel == null || lookSheetTitle == null) return;
+            int pad = Ui.S(16);
+            int inner = Math.Max(0, lookPanel.ClientSize.Width - pad * 2);
+            Rectangle dismiss;
+            int reserved = TrySheetDismissBounds(lookClose, lookPanel, out dismiss)
+                ? Math.Max(0, lookPanel.ClientSize.Width - dismiss.Left - pad + Ui.S(8)) : 0;
+            PlaceSheetDismiss(lookClose, lookPanel);
+            int titleW = inner - reserved;
+            if (titleW < 1) titleW = Math.Max(1, inner);
+            var bounds = new Rectangle(pad, Ui.S(14), titleW, Ui.S(40));
+            if (lookSheetTitle.Anchor != AnchorStyles.None) lookSheetTitle.Anchor = AnchorStyles.None;
+            if (lookSheetTitle.Bounds != bounds) lookSheetTitle.Bounds = bounds;
+        }
+
         private void BuildStudioBar()
         {
             studioBar = new PrismPanel { Seed = 53 };
@@ -349,29 +378,102 @@ namespace Fluxform
             studioBar.Paint += (s, e) => {
                 using (var pen = new Pen(Prism.Edge))
                     if (outputButton.Visible) e.Graphics.DrawLine(pen, outputButton.Left - Ui.S(12), Ui.S(16), outputButton.Left - Ui.S(12), studioBar.Height - Ui.S(16));
-                if (studioMetaBounds.Width > Ui.S(90))
+                PaintStudioMeta(e.Graphics);
+            };
+            body.Controls.Add(studioBar);
+        }
+
+        private static bool TransformPaceActive(TransformPaceAssessment assessment)
+        {
+            return assessment != null && (assessment.State == TransformPaceState.Steady ||
+                assessment.State == TransformPaceState.Uneven || assessment.State == TransformPaceState.Underperforming);
+        }
+
+        private static Color TransformPaceColor(TransformPaceAssessment assessment)
+        {
+            if (assessment == null) return Ui.Muted;
+            if (assessment.State == TransformPaceState.Steady) return Ui.Success;
+            if (assessment.State == TransformPaceState.Uneven) return Ui.Warning;
+            if (assessment.State == TransformPaceState.Underperforming) return Ui.Error;
+            return Ui.Muted;
+        }
+
+        private bool TransformMetaStalled()
+        {
+            return studioMeta != null && studioMeta.Text != null &&
+                studioMeta.Text.IndexOf("Transform stalled", StringComparison.Ordinal) >= 0;
+        }
+
+        private bool TransformMetaUnknown()
+        {
+            return studioMeta != null && studioMeta.Text != null &&
+                studioMeta.Text.IndexOf("Transform —", StringComparison.Ordinal) >= 0;
+        }
+
+        private string TransformPaceAccessibility()
+        {
+            if (TransformMetaStalled()) return ". Transform rate is stalled.";
+            if (TransformMetaUnknown()) return "";
+            if (!TransformPaceActive(transformPace)) return "";
+            string target = transformPace.TargetFps > 0 ?
+                " its " + transformPace.TargetFps.ToString("0.##", CultureInfo.InvariantCulture) + " fps target" : " target";
+            if (transformPace.State == TransformPaceState.Steady)
+                return ". Transform rate is steady near" + target + ".";
+            if (transformPace.State == TransformPaceState.Uneven)
+                return ". Transform rate is uneven or below" + target + ".";
+            return ". Transform rate is persistently below" + target + ".";
+        }
+
+        private void PaintStudioMeta(Graphics graphics)
+        {
+            if (studioMetaBounds.Width <= Ui.S(90)) return;
+            var parts = (studioMeta.Text ?? "").Split('|');
+            int x = studioMetaBounds.Right;
+            for (int i = parts.Length - 1; i >= 0; i--)
+            {
+                string part = parts[i].Trim();
+                Size measured = TextRenderer.MeasureText(part, Ui.Small);
+                int w = measured.Width;
+                if (x - w < studioMetaBounds.Left) break;
+                bool live = part.IndexOf("live", StringComparison.Ordinal) >= 0;
+                bool transformPart = part.StartsWith("Transform ", StringComparison.Ordinal);
+                bool transformStalled = part.Equals("Transform stalled", StringComparison.Ordinal);
+                bool transformUnknown = part.Equals("Transform —", StringComparison.Ordinal);
+                Color paceColor = transformStalled ? Ui.Error :
+                    transformUnknown ? Ui.Muted : TransformPaceColor(transformPace);
+                Color color = i == parts.Length - 1 && live ? Ui.Cyan :
+                    transformPart ? paceColor : Ui.Muted;
+                TextRenderer.DrawText(graphics, part, Ui.Small, new Rectangle(x - w, 0, w, studioBar.Height),
+                    color, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                if (transformPart && !transformUnknown && (transformStalled || TransformPaceActive(transformPace)))
                 {
-                    var parts = (studioMeta.Text ?? "").Split('|');
-                    int x = studioMetaBounds.Right;
-                    for (int i = parts.Length - 1; i >= 0; i--)
+                    int markWidth = Math.Min(Ui.S(20), Math.Max(Ui.S(10), w / 3));
+                    int markX = x - w + Math.Max(0, (w - markWidth) / 2);
+                    int markY = Math.Min(studioBar.Height - Ui.S(5), (studioBar.Height + measured.Height) / 2 + Ui.S(2));
+                    using (var pen = new Pen(Ui.Blend(Prism.Panel, color, .72), Math.Max(1, Ui.S(1))))
                     {
-                        string part = parts[i].Trim();
-                        int w = TextRenderer.MeasureText(part, Ui.Small).Width;
-                        if (x - w < studioMetaBounds.Left) break;
-                        bool live = part.IndexOf("live", StringComparison.Ordinal) >= 0;
-                        TextRenderer.DrawText(e.Graphics, part, Ui.Small, new Rectangle(x - w, 0, w, studioBar.Height),
-                            i == parts.Length - 1 && live ? Ui.Cyan : Ui.Muted, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-                        x -= w;
-                        if (i > 0)
+                        if (!transformStalled && transformPace != null && transformPace.State == TransformPaceState.Uneven)
                         {
-                            x -= Ui.S(14);
-                            e.Graphics.DrawLine(pen2Fix(), x, Ui.S(24), x, studioBar.Height - Ui.S(24));
-                            x -= Ui.S(14);
+                            int endX = markX + markWidth, segment = Ui.S(4), gap = Ui.S(3);
+                            for (int segmentX = markX; segmentX < endX; segmentX += segment + gap)
+                                graphics.DrawLine(pen, segmentX, markY, Math.Min(segmentX + segment, endX), markY);
+                        }
+                        else
+                        {
+                            graphics.DrawLine(pen, markX, markY, markX + markWidth, markY);
+                            if (transformStalled || (transformPace != null && transformPace.State == TransformPaceState.Underperforming))
+                                graphics.DrawLine(pen, markX, markY + Ui.S(2), markX + markWidth, markY + Ui.S(2));
                         }
                     }
                 }
-            };
-            body.Controls.Add(studioBar);
+                x -= w;
+                if (i > 0)
+                {
+                    x -= Ui.S(14);
+                    graphics.DrawLine(pen2Fix(), x, Ui.S(24), x, studioBar.Height - Ui.S(24));
+                    x -= Ui.S(14);
+                }
+            }
         }
 
         private void UpdateDirectorCueToggle()
@@ -456,6 +558,13 @@ namespace Fluxform
             outputMenuButton.SetBounds(outputButton.Right + Ui.S(2), y, menuW, ch);
             x = outputMenuButton.Right + trailingGap;
             sessionButton.SetBounds(x, y, sessionW, ch);
+            cameraSelect.TabIndex = 20;
+            identitySelect.TabIndex = 21;
+            cueDeckToggle.TabIndex = 22;
+            outputButton.TabIndex = 23;
+            outputMenuButton.TabIndex = 24;
+            sessionButton.TabIndex = 25;
+            lookButton.TabIndex = 26;
             x = sessionButton.Right + trailingGap;
             if (compact)
             {
@@ -463,17 +572,105 @@ namespace Fluxform
                 x = lookButton.Right + trailingGap;
             }
             studioMetaBounds = new Rectangle(x, 0, Math.Max(0, studioBar.Width - pad - x), h);
-            studioBar.AccessibleName = "Studio actions. " + studioMeta.Text;
+            studioBar.AccessibleName = "Studio actions. " + studioMeta.Text + TransformPaceAccessibility();
             UpdateDirectorCueToggle();
             studioBar.Invalidate();
         }
 
         // ---------------- actions ----------------
 
+        private enum SessionPrimaryKind { Stop, Finding, Runtime, Camera, Face, Start }
+
+        // The transport button names the single thing that can happen next.
+        // Ctrl+Enter uses the same route.  A disabled or rejected session is
+        // never labelled as if transformation had started.
+        private SessionPrimaryKind SessionPrimary()
+        {
+            if (engine != null) return SessionPrimaryKind.Stop;
+            if (querying) return SessionPrimaryKind.Finding;
+            if (!VisualDependenciesReady()) return SessionPrimaryKind.Runtime;
+            if (camera == null) return SessionPrimaryKind.Camera;
+            if (string.IsNullOrEmpty(avatar) || !File.Exists(avatar)) return SessionPrimaryKind.Face;
+            return SessionPrimaryKind.Start;
+        }
+
+        private void ApplySessionPrimary(FluxButton button)
+        {
+            if (button == null) return;
+            string text, tip;
+            FluxIcon icon;
+            FluxButtonKind style;
+            bool enabled = true;
+            switch (SessionPrimary())
+            {
+                case SessionPrimaryKind.Stop:
+                    text = "Stop camera";
+                    tip = "Stops the camera. Preview and clean output turn black; your look is kept.";
+                    icon = FluxIcon.Stop;
+                    style = FluxButtonKind.Secondary;
+                    break;
+                case SessionPrimaryKind.Finding:
+                    text = FindingCamerasLabel("Finding cameras");
+                    tip = "Looking for cameras.";
+                    icon = FluxIcon.Camera;
+                    style = FluxButtonKind.Secondary;
+                    enabled = false;
+                    break;
+                case SessionPrimaryKind.Runtime:
+                    text = "Open runtime";
+                    tip = "Model files are not installed. Open Settings › Runtime to review and import them. This is a local dependency, not a camera failure.";
+                    icon = FluxIcon.Warning;
+                    style = FluxButtonKind.Outline;
+                    break;
+                case SessionPrimaryKind.Camera:
+                    text = "Choose camera";
+                    tip = "A camera is required before transformation can start.";
+                    icon = FluxIcon.Camera;
+                    style = FluxButtonKind.Primary;
+                    break;
+                case SessionPrimaryKind.Face:
+                    text = "Choose face";
+                    tip = "A face source you have permission to use is required before transformation can start.";
+                    icon = FluxIcon.Avatars;
+                    style = FluxButtonKind.Primary;
+                    break;
+                default:
+                    text = "Start camera";
+                    tip = "Starts " + camera.Name + " with your current look.";
+                    icon = FluxIcon.Play;
+                    style = FluxButtonKind.Primary;
+                    break;
+            }
+            button.Text = text;
+            button.Icon = icon;
+            button.Kind = style;
+            button.Enabled = enabled;
+            button.AccessibleName = text + " (Ctrl+Enter)";
+            hints.SetToolTip(button, tip + " Ctrl+Enter does the same thing.");
+            button.Invalidate();
+        }
+
+        private void InvokeSessionPrimary()
+        {
+            switch (SessionPrimary())
+            {
+                case SessionPrimaryKind.Stop: UserStopCamera(); break;
+                case SessionPrimaryKind.Finding: break;
+                case SessionPrimaryKind.Runtime: Navigate("Advanced"); break;
+                case SessionPrimaryKind.Camera: ShowCameraMenu(); break;
+                case SessionPrimaryKind.Face: Navigate("Avatars"); break;
+                default: Start(false); break;
+            }
+        }
+
         private void ToggleCamera()
         {
-            if (engine != null) UserStopCamera();
-            else if (!querying) UserStartCamera();
+            InvokeSessionPrimary();
+        }
+
+        private bool PreviewFramesFresh()
+        {
+            return preview != null && preview.Frame != null && Stopwatch.GetTimestamp() < preview.FrameUntil;
         }
 
         private void ToggleTransformationBypass()
@@ -824,16 +1021,18 @@ namespace Fluxform
                 bool missingReference = occupied && entry == null;
                 bool missingAssets = entry != null && DirectorCueMissingAssets(entry);
                 bool active = occupied && activeIdentity != null && string.Equals(id, activeIdentity.Id, StringComparison.OrdinalIgnoreCase);
-                string title = !occupied ? "Empty" : entry != null ? entry.Record.Name : "Missing";
-                string detail = !occupied ? "Assign" : missingReference ? "No identity file" :
-                    missingAssets ? "Files missing" : active ? "Active" : entry.Record.Voice != null ? "Voice + look" : "Look";
+            string title = !occupied ? "" : entry != null ? entry.Record.Name : "Missing";
+            string detail = !occupied ? "" : missingReference ? "No identity file" :
+                missingAssets ? "Files missing" : active ? "Active" : entry.Record.Voice != null ? "Voice + look" : "Look";
                 string shortcut = "Ctrl+Shift+" + (i + 1).ToString(CultureInfo.InvariantCulture);
                 cueTiles[i].SetCue(i + 1, title, detail, shortcut,
                     occupied, active, missingReference || missingAssets, entry != null && entry.Record.Voice != null, active && pending);
-                hints.SetToolTip(cueTiles[i], "Director cue " + (i + 1).ToString(CultureInfo.InvariantCulture) + " — " + title +
-                    "\n" + detail + ". " + shortcut + " fires the cue through the verified wardrobe transition.\nRight-click for assignment, editing or clearing.");
+                string tipName = occupied ? title : "Available";
+                string tipDetail = occupied ? detail : "Assign a saved identity from its Identities card menu.";
+                hints.SetToolTip(cueTiles[i], "Director cue " + (i + 1).ToString(CultureInfo.InvariantCulture) + " — " + tipName +
+                    "\n" + tipDetail + ". " + shortcut + " fires the cue through the verified wardrobe transition.\nRight-click for assignment, editing or clearing.");
             }
-            cueDeckTitle.Text = "DIRECTOR CUES";
+            cueDeckTitle.Text = "Cues";
             cueDeck.AccessibleDescription = anyAssigned ?
                 "Eight live identity cues. Ctrl+Shift+1 through Ctrl+Shift+8 apply assigned identities." :
                 "Empty cue deck. Assign identities from the Identities card menu.";
@@ -988,8 +1187,8 @@ namespace Fluxform
             bool hasFace = hasFaceSelection && File.Exists(avatar);
             string identityName = activeIdentity != null ? activeIdentity.Name : "Unsaved look";
             string sub = IdentityOperationInProgress() ? "Applying…" :
-                activeIdentity != null ? (Dirty ? "Unsaved changes" : "Saved identity") :
-                Dirty ? "Not saved as an identity" : "Choose or save an identity";
+                activeIdentity != null ? (Dirty ? "Unsaved identity edits" : "Identity saved") :
+                Dirty ? "Not an identity yet" : "Choose or save an identity";
             identityPlate.Set(identityName, sub, Dirty || IdentityOperationInProgress() ? Ui.Gold : Ui.Muted,
                 hasFace ? avatar : null, this);
 
@@ -1002,11 +1201,11 @@ namespace Fluxform
 
             int modified = ModifiedRefinementCount();
             bool refineOn = Profiles.GetBool(geometry, "neotrix_enabled") && Profiles.GetBool(geometry, "refinement_enabled");
-            string refineValue = !refineOn ? "Off" : modified == 0 ? "Neutral" :
-                modified + (modified == 1 ? " adjustment" : " adjustments");
+            string refineValue = !refineOn ? "Off" : modified == 0 ? "On · neutral" :
+                "Shaping · " + modified;
             refineRow.SetContent("Refinement", refineValue,
-                !refineOn ? "Values retained" : "Facial sculpting",
-                !refineOn || modified == 0 ? Ui.Faint : Ui.Muted, Ui.Faint, refineOn);
+                !refineOn ? "Values retained" : modified == 0 ? "Enabled, no visible change" : "Facial sculpting",
+                !refineOn ? Ui.Faint : modified == 0 ? Ui.Muted : Ui.Gold, Ui.Faint, refineOn && modified != 0);
 
             bool makeupOn = Profiles.GetBool(geometry, "cosmetrix_enabled");
             bool cameraOnly = makeupOn && !Profiles.GetBool(geometry, "cosmetrix_identity_swap");
@@ -1083,14 +1282,8 @@ namespace Fluxform
             identitySelect.Attention = avatar == null;
             identitySelect.Invalidate();
             bool running = engine != null;
-            sessionButton.Text = running ? "Stop camera" : querying ? FindingCamerasLabel("Finding cameras") : "Start camera";
-            sessionButton.Icon = running ? FluxIcon.Stop : FluxIcon.Play;
-            sessionButton.Kind = running ? FluxButtonKind.Secondary : FluxButtonKind.Primary;
-            sessionButton.Enabled = running || !querying;
-            sessionButton.AccessibleName = (running ? "Stop camera" : "Start camera") + " (Ctrl+Enter)";
-            hints.SetToolTip(sessionButton, running ? "Stops the camera. Preview and clean output turn black; your look is kept." :
-                camera == null ? "Choose a camera first." : "Starts " + camera.Name + " with your current look.");
-            sessionButton.Invalidate();
+            transformPace = running ? TransformPaceAnalyzer.Analyze(metricHistory, fps) : null;
+            ApplySessionPrimary(sessionButton);
             bool open = output != null && output.IsOpen;
             outputButton.Kind = open ? FluxButtonKind.Secondary : FluxButtonKind.Outline;
             outputButton.Invalidate();
@@ -1101,8 +1294,13 @@ namespace Fluxform
                     TextMetric("capture_height") + "p" : height + "p requested";
                 string capture = Metric("capture");
                 string transform = TransformFpsMetric();
-                mode = resolution + "   |   Capture " + (capture == "—" ? "—" : capture + " fps") +
-                    "   |   Transform " + (transform == "—" ? "—" : transform + " fps");
+                // A requested or last-known rate must not keep reading as live
+                // throughput after frames have stopped arriving.
+                bool fresh = PreviewFramesFresh();
+                bool stalled = sessionHadFrame && !fresh;
+                string captureText = stalled ? "Capture stalled" : capture == "—" ? "Capture —" : "Capture " + capture + " fps";
+                string transformText = stalled ? "Transform stalled" : transform == "—" ? "Transform —" : "Transform " + transform + " fps";
+                mode = resolution + "   |   " + captureText + "   |   " + transformText;
             }
             else
                 mode = height + "p · " + fps + " fps requested";
@@ -1312,6 +1510,11 @@ namespace Fluxform
         {
             if (!shellBuilt || previewChip == null) return;
             var view = EvaluateSession();
+            if (brandMark != null)
+                brandMark.SetFluxState(view.Phase == SessionPhase.Live ? FluxBrandState.Live :
+                    view.Phase == SessionPhase.Starting || view.Phase == SessionPhase.Switching ||
+                    view.Phase == SessionPhase.Applying || view.Phase == SessionPhase.Waiting ?
+                    FluxBrandState.Initializing : FluxBrandState.Standby);
             string key = view.Key();
             if (key == presentationKey) return;
             presentationKey = key;
@@ -1329,8 +1532,9 @@ namespace Fluxform
             foreach (var action in view.Actions)
             {
                 var act = action.Value;
-                var button = new FluxButton { Text = action.Key, Kind = first ? FluxButtonKind.Outline : FluxButtonKind.Secondary,
+                var button = new FluxButton { Text = action.Key, Kind = first ? FluxButtonKind.Primary : FluxButtonKind.Secondary,
                     BackColor = Color.Black, Height = Ui.S(38), Margin = new Padding(Ui.S(5), 0, Ui.S(5), 0),
+                    TabIndex = first ? 1 : 2,
                     Width = TextRenderer.MeasureText(action.Key, Ui.Button).Width + Ui.S(40) };
                 button.Click += (s, e) => act();
                 standbyActions.Controls.Add(button);
@@ -1425,6 +1629,7 @@ namespace Fluxform
             facePath = face;
             owner = host;
             AccessibleName = "Identity: " + name + ", " + sub + ". Opens the identity switcher.";
+            OverflowTip.Set(this, string.IsNullOrEmpty(sub) ? name : name + "\n" + sub);
             Invalidate();
         }
 

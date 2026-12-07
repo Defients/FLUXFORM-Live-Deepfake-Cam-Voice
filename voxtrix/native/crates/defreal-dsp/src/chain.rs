@@ -52,6 +52,10 @@ pub struct ChainParams {
     /// Additional main-output alignment delay in ms (voice/video lip-sync).
     /// Applies only to the main branch, never the monitor. 0 = bit-transparent.
     pub output_delay_ms: f32,
+    /// Silence the transmit and monitor program after processing. Distinct from
+    /// acoustic `bypass` (dry post-conversion chain) and from `program_bypass`
+    /// (raw microphone blend, which the host contract refuses to set).
+    pub output_mute: bool,
     pub micprint: MicprintParams,
     pub humanize: HumanizeParams,
     pub proximity: ProximityParams,
@@ -73,6 +77,7 @@ impl Default for ChainParams {
             noise_suppress: false,
             echo_cancel: false,
             output_delay_ms: 0.0,
+            output_mute: false,
             micprint: MicprintParams::default(),
             humanize: HumanizeParams::default(),
             proximity: ProximityParams::default(),
@@ -341,6 +346,14 @@ impl DspChain {
 
     pub fn processed_samples(&self) -> u64 {
         self.processed
+    }
+
+    /// Drop room-tail and limiter memory so a settled mute or stop cannot
+    /// release old reflections on the next audible block.
+    pub fn clear_output_tails(&mut self) {
+        self.roomspace.reset();
+        self.limiter_l.reset();
+        self.limiter_r.reset();
     }
 
     /// Full state reset (keeps seed).

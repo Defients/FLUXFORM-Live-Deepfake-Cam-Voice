@@ -26,6 +26,7 @@ namespace Fluxform
         private static readonly object Sync = new object();
         private static readonly List<MotionChannel> channels = new List<MotionChannel>();
         private static readonly List<WeakReference> atmosphereConsumers = new List<WeakReference>();
+        private static readonly List<WeakReference> watchedForms = new List<WeakReference>();
         private static Timer clock;
         private static long lastTickQpc;
         private static double atmospherePhase;
@@ -94,30 +95,41 @@ namespace Fluxform
                 }
                 if (AtmosphereEnabled && atmosphereConsumers.Count != 0)
                 {
-                    atmospherePhase = (atmospherePhase + elapsed / AtmospherePeriodMs) % 1.0;
-                    // Atmosphere repaints at ~12 fps — slow cycles need no more.
-                    atmosphereDivider++;
-                    if (atmosphereDivider >= 3)
+                    bool anyVisible = false;
+                    for (int i = atmosphereConsumers.Count - 1; i >= 0; i--)
                     {
-                        atmosphereDivider = 0;
-                        bool anyVisible = false;
-                        for (int i = atmosphereConsumers.Count - 1; i >= 0; i--)
+                        var control = atmosphereConsumers[i].Target as Control;
+                        if (control == null || control.IsDisposed || !control.IsHandleCreated)
                         {
-                            var control = atmosphereConsumers[i].Target as Control;
-                            if (control == null || control.IsDisposed || !control.IsHandleCreated)
-                            {
-                                atmosphereConsumers.RemoveAt(i);
-                                continue;
-                            }
-                            if (!control.Visible) continue;
-                            var form = control.FindForm();
-                            if (form != null && form.WindowState == FormWindowState.Minimized) continue;
-                            anyVisible = true;
-                            control.Invalidate();
+                            atmosphereConsumers.RemoveAt(i);
+                            continue;
                         }
-                        if (!anyVisible && atmosphereConsumers.Count == 0) { }
+                        if (!control.Visible) continue;
+                        var form = control.FindForm();
+                        if (form != null && (!form.Visible || form.WindowState == FormWindowState.Minimized)) continue;
+                        anyVisible = true;
                     }
-                    anyActive = true; // keep the clock alive for atmosphere
+                    // Hidden, minimized and fully covered-away consumers do not
+                    // keep the decorative clock alive.  A later paint or a
+                    // restore of the owner window restarts it.
+                    if (anyVisible)
+                    {
+                        atmospherePhase = (atmospherePhase + elapsed / AtmospherePeriodMs) % 1.0;
+                        atmosphereDivider++;
+                        if (atmosphereDivider >= 3)
+                        {
+                            atmosphereDivider = 0;
+                            for (int i = atmosphereConsumers.Count - 1; i >= 0; i--)
+                            {
+                                var control = atmosphereConsumers[i].Target as Control;
+                                if (control == null || control.IsDisposed || !control.Visible) continue;
+                                var form = control.FindForm();
+                                if (form != null && (!form.Visible || form.WindowState == FormWindowState.Minimized)) continue;
+                                control.Invalidate();
+                            }
+                        }
+                        anyActive = true;
+                    }
                 }
                 else if (atmosphereConsumers.Count != 0 && !AtmosphereEnabled)
                 {
@@ -150,6 +162,7 @@ namespace Fluxform
         public static void RegisterAtmosphere(Control control)
         {
             if (!AtmosphereEnabled || control == null) return;
+            WatchOwner(control);
             lock (Sync)
             {
                 foreach (var existing in atmosphereConsumers)
@@ -164,6 +177,41 @@ namespace Fluxform
             }
         }
 
+        private static void WatchOwner(Control control)
+        {
+            Form form = control.FindForm();
+            if (form == null) return;
+            lock (Sync)
+            {
+                for (int i = watchedForms.Count - 1; i >= 0; i--)
+                {
+                    var existing = watchedForms[i].Target as Form;
+                    if (existing == null) { watchedForms.RemoveAt(i); continue; }
+                    if (existing == form) return;
+                }
+                watchedForms.Add(new WeakReference(form));
+            }
+            form.Resize += AtmosphereHostChanged;
+            form.VisibleChanged += AtmosphereHostChanged;
+        }
+
+        private static void AtmosphereHostChanged(object sender, EventArgs e)
+        {
+            var form = sender as Form;
+            if (form == null || !AtmosphereEnabled) return;
+            if (!form.Visible || form.WindowState == FormWindowState.Minimized) return;
+            lock (Sync)
+            {
+                if (atmosphereConsumers.Count == 0) return;
+                EnsureClock();
+                if (clock != null && !clock.Enabled)
+                {
+                    lastTickQpc = Stopwatch.GetTimestamp();
+                    clock.Start();
+                }
+            }
+        }
+
         // Mode transitions snap everything in flight to completion so no
         // channel is stranded mid-value; repaints happen naturally afterwards.
         public static void ApplyMode(MotionMode mode)
@@ -171,6 +219,7 @@ namespace Fluxform
             Mode = mode;
             lock (Sync)
             {
+                for (int i = 0; i < channels.Count; i++) channels[i].Complete();
                 channels.Clear();
                 if (!AtmosphereEnabled) atmosphereConsumers.Clear();
             }
@@ -191,15 +240,37 @@ namespace Fluxform
             return t < .5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
         }
 
-        // Recommended interaction durations (directive timing table).
-        public const int HoverMs = 130;
-        public const int PressMs = 90;
-        public const int ToggleMs = 150;
-        public const int WorkspaceFadeMs = 190;
+        // Motion hierarchy.  Level 0 is immediate: stop, failure, and direct
+        // drags do not wait on a clock.  Level 1 is hover, press, focus and
+        // toggle.  Level 2 is destination, sheet and disclosure changes.
+        // Level 3 is the wordmark activation only.  Nothing in level 2 or 3
+        // is allowed to delay the state it represents.
+        public const int Level0ImmediateMs = 0;
+        public const int PressMs = 70;
+        public const int ToggleMs = 120;
+        public const int HoverMs = 150;
+        public const int Level1MicroMs = HoverMs;
+        public const int ExpandMs = 180;
+        public const int WorkspaceFadeMs = 220;
         public const int AppFadeMs = 260;
-        public const int ExpandMs = 210;
-        public const int DialogMs = 190;
+        public const int DialogMs = 180;
+        public const int Level2ContextMs = WorkspaceFadeMs;
+        public const int AnatomicalMs = 280;
         public const int SelectPulseMs = 320;
+        public const int Level3SignatureMs = 420;
+
+        public static long LastDissolveMilliseconds;
+        public static long LastDissolvePixels;
+        public static bool LastDissolveSkipped;
+        public static string LastDissolveReason = "";
+
+        public static void NoteDissolve(long milliseconds, long pixels, bool skipped, string reason)
+        {
+            LastDissolveMilliseconds = milliseconds;
+            LastDissolvePixels = pixels;
+            LastDissolveSkipped = skipped;
+            LastDissolveReason = reason ?? "";
+        }
     }
 
     // One animated scalar owned by a control.  Target-driven: the control
@@ -246,6 +317,15 @@ namespace Fluxform
             durationMs = durationMilliseconds;
             easingInOut = inOut;
             Motion.Enroll(this);
+        }
+
+        internal void Complete()
+        {
+            if (durationMs <= 0) return;
+            current = target;
+            elapsedMs = durationMs;
+            durationMs = 0;
+            if (owner != null && owner.IsHandleCreated && !owner.IsDisposed) owner.Invalidate();
         }
 
         // Returns true while still animating.  Called exclusively by the

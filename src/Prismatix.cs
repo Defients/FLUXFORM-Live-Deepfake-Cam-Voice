@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Fluxform
@@ -34,7 +36,7 @@ namespace Fluxform
         public static readonly Font Tab = Ui.DisplayFont("Segoe UI", 10.5f, FontStyle.Regular);
         public static readonly Font TabStrong = Ui.DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
         public static readonly Font Wordmark = Ui.DisplayFont("Segoe UI Semibold", 13f, FontStyle.Regular);
-        public static readonly Font WordmarkSub = Ui.DisplayFont("Segoe UI", 6.8f, FontStyle.Regular);
+        public static readonly Font WordmarkSub = Ui.DisplayFont("Segoe UI", 8f, FontStyle.Regular);
         public static readonly Font Name = Font("Segoe UI Semibold", 12.7f, FontStyle.Regular);
 
         private static Font Font(string family, float points, FontStyle style)
@@ -529,6 +531,8 @@ namespace Fluxform
         private PrismTone tone;
         private double progress = -1;
         private double spinnerAngle;
+        private double resonanceActivity;
+        private readonly MotionChannel resonanceChannel;
         private System.Windows.Forms.Timer spinnerClock;
         public bool Framed = true;
 
@@ -538,6 +542,7 @@ namespace Fluxform
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Ui.Void;
             Font = Ui.BodyStrong;
+            resonanceChannel = new MotionChannel(this);
             AccessibleRole = AccessibleRole.StaticText;
         }
 
@@ -561,6 +566,27 @@ namespace Fluxform
             }
         }
 
+        // Optional state-driven resonance layer.  Zero is the default for every
+        // status chip; only the Voice studio opts in.  Presence transitions
+        // take three seconds, while stage-to-stage intensity changes stay quick.
+        public double ResonanceActivity
+        {
+            get { return resonanceActivity; }
+            set
+            {
+                double next = VocalResonance.ClampActivity(value);
+                if (resonanceActivity == next) return;
+                bool wasPresent = resonanceActivity > 0;
+                resonanceActivity = next;
+                int duration = next <= 0 || !wasPresent ? VocalResonance.FadeMilliseconds : Motion.SelectPulseMs;
+                resonanceChannel.To(next, duration, true);
+                SyncSpinner();
+                Invalidate();
+            }
+        }
+
+        public double ResonanceRenderedActivity { get { return resonanceChannel.Value; } }
+
         public void Set(string text, PrismTone value)
         {
             if (Text == text && tone == value) return;
@@ -572,15 +598,27 @@ namespace Fluxform
             Invalidate();
         }
 
-        // The busy spinner only turns while the chip is visible and continuous
-        // motion is allowed; reduced/static motion draws a still arc.
+        // The decoration clock serves the busy spinner and any opted-in
+        // resonance layer.  It runs only while the chip is visible and
+        // continuous atmosphere motion is allowed; reduced/static motion draws
+        // the same composition frozen.
         private void SyncSpinner()
         {
-            bool run = tone == PrismTone.Busy && Visible && Motion.AtmosphereEnabled && !IsDisposed;
+            bool run = (tone == PrismTone.Busy || resonanceActivity > 0 || resonanceChannel.Value > 0) &&
+                Visible && Motion.AtmosphereEnabled && !IsDisposed;
             if (run && spinnerClock == null)
             {
                 spinnerClock = new System.Windows.Forms.Timer { Interval = 40 };
-                spinnerClock.Tick += (s, e) => { spinnerAngle = (spinnerAngle + 12) % 360; Invalidate(); };
+                spinnerClock.Tick += (s, e) => {
+                    if (!Motion.AtmosphereEnabled || !Visible)
+                    {
+                        spinnerClock.Enabled = false;
+                        Invalidate();
+                        return;
+                    }
+                    spinnerAngle = (spinnerAngle + 12) % 360;
+                    Invalidate();
+                };
             }
             if (spinnerClock != null) spinnerClock.Enabled = run;
         }
@@ -631,6 +669,8 @@ namespace Fluxform
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            SyncSpinner();
+            double resonance = resonanceChannel.Value;
             var g = e.Graphics;
             using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -640,6 +680,8 @@ namespace Fluxform
                 using (var path = Ui.Rounded(frame, Math.Max(4, Height / 3)))
                 {
                     Ui.FillPath(g, path, Ui.Blend(Ui.Ink, color, tone == PrismTone.Idle ? .04 : .09));
+                    if (resonance > .001)
+                        VocalResonance.PaintChip(g, frame, resonance, VocalResonance.Phase(), color);
                     Ui.StrokePath(g, path, Ui.Blend(Prism.Edge, color, tone == PrismTone.Idle ? .1 : .35), 1);
                 }
             int dot = Ui.S(9);
@@ -744,6 +786,10 @@ namespace Fluxform
             DetailColor = detailColor;
             Emphasized = emphasized;
             UpdateAccessibleText();
+            string tip = Title;
+            if (Value.Length != 0) tip += "\n" + Value;
+            if (Detail.Length != 0) tip += "\n" + Detail;
+            OverflowTip.Set(this, tip);
             Invalidate();
         }
 
@@ -1306,10 +1352,11 @@ namespace Fluxform
             using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var frame = new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
-            Color fill = !Occupied ? Ui.Blend(Prism.Panel, Ui.Carbon, .45) :
+            Color fill = !Occupied ? Ui.Blend(Prism.Panel, Ui.Ink, .35) :
                 Active ? Ui.Blend(Prism.PanelRaised, Ui.Cyan, .10) :
                 Missing ? Ui.Blend(Prism.PanelRaised, Ui.Warning, .08) : Prism.PanelRaised;
-            Color edge = Active ? Ui.Cyan : Missing ? Ui.Warning : hover || Focused ? Ui.Blend(Prism.Edge, Ui.Gold, .45) : Prism.Edge;
+            Color edge = Active ? Ui.Cyan : Missing ? Ui.Warning : hover || Focused ? Ui.Blend(Prism.Edge, Ui.Gold, .45) :
+                Occupied ? Prism.Edge : Ui.Blend(Prism.Edge, Prism.Panel, .55);
             if (pressed) fill = Ui.Blend(fill, Ui.Ink, .18);
             if (SystemInformation.HighContrast)
             {
@@ -1319,7 +1366,11 @@ namespace Fluxform
             using (var path = Ui.Rounded(frame, Ui.S(8)))
             {
                 Ui.FillPath(g, path, fill);
-                Ui.StrokePath(g, path, edge, Active ? 1.6f : 1f);
+                using (var pen = new Pen(edge, Active ? 1.6f : 1f))
+                {
+                    if (!Occupied && !hover && !Focused) pen.DashStyle = DashStyle.Dash;
+                    g.DrawPath(pen, path);
+                }
             }
             if (Active)
                 using (var brush = new SolidBrush(Ui.Cyan))
@@ -1359,6 +1410,21 @@ namespace Fluxform
         }
     }
 
+    // Hover inspection for values the layout cannot fully paint.  The accessible
+    // name remains the authoritative full string; the tip is the pointer path.
+    internal static class OverflowTip
+    {
+        private static ToolTip tip;
+
+        public static void Set(Control control, string text)
+        {
+            if (control == null) return;
+            if (tip == null)
+                tip = new ToolTip { ShowAlways = true, InitialDelay = 480, AutoPopDelay = 8000, ReshowDelay = 200 };
+            tip.SetToolTip(control, string.IsNullOrWhiteSpace(text) ? null : text);
+        }
+    }
+
     // ---------------- portrait card ----------------
 
     // Owner-drawn identity card.  Images are borrowed from an owner-managed
@@ -1391,7 +1457,8 @@ namespace Fluxform
         private Rectangle MenuBounds()
         {
             int size = Ui.S(30);
-            return new Rectangle(Width - size - Ui.S(10), Height - Ui.S(46) + (Ui.S(46) - size) / 2 - Ui.S(2), size, size);
+            int footer = Ui.S(62);
+            return new Rectangle(Width - size - Ui.S(10), Height - footer + (footer - size) / 2 - Ui.S(2), size, size);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1447,20 +1514,23 @@ namespace Fluxform
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             int radius = Ui.S(12);
             var frame = new Rectangle(Ui.S(3), Ui.S(3), Width - Ui.S(7), Height - Ui.S(7));
-            int footer = Ui.S(46);
+            int footer = Ui.S(62);
             using (var path = Ui.Rounded(frame, radius))
             {
                 Ui.FillPath(g, path, Prism.Panel);
                 var state = g.Save();
                 g.SetClip(path);
-                var art = new Rectangle(frame.X, frame.Y, frame.Width, frame.Height - footer);
+                var art = new Rectangle(frame.X, frame.Y, frame.Width, frame.Height);
                 Image image = ImageProvider == null ? null : ImageProvider(art.Size);
                 if (image != null)
                 {
-                    // Portrait crop: fill the art area, favour the upper face.
+                    // Cover crop biased to the facial mass.  A square headshot
+                    // keeps forehead through chin; the lower scrim carries the name.
                     double scale = Math.Max(art.Width / (double)image.Width, art.Height / (double)image.Height);
                     int w = (int)Math.Ceiling(image.Width * scale), h = (int)Math.Ceiling(image.Height * scale);
-                    int x = art.X + (art.Width - w) / 2, y = art.Y + Math.Min(0, (art.Height - h) / 3);
+                    int overflowY = Math.Max(0, h - art.Height);
+                    int x = art.X + (art.Width - w) / 2;
+                    int y = art.Y - (int)Math.Round(overflowY * 0.36);
                     g.DrawImage(image, new Rectangle(x, y, w, h));
                 }
                 else
@@ -1479,10 +1549,10 @@ namespace Fluxform
                     TextRenderer.DrawText(g, Initials, Prism.Title, new Rectangle(art.X, headRect.Bottom + head, art.Width, Ui.S(26)),
                         Ui.Faint, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 }
-                var foot = new Rectangle(frame.X, frame.Bottom - footer, frame.Width, footer);
-                using (var brush = new LinearGradientBrush(new Rectangle(foot.X, foot.Y - Ui.S(20), foot.Width, footer + Ui.S(20)),
-                    Color.FromArgb(0, Prism.Panel), Color.FromArgb(242, Prism.Panel), 90f))
-                    g.FillRectangle(brush, new Rectangle(foot.X, foot.Y - Ui.S(20), foot.Width, footer + Ui.S(20)));
+                int scrim = Math.Min(art.Height * 2 / 5, Ui.S(92));
+                var foot = new Rectangle(frame.X, frame.Bottom - scrim, frame.Width, scrim);
+                using (var brush = new LinearGradientBrush(foot, Color.FromArgb(0, Prism.Panel), Color.FromArgb(236, Prism.Panel), 90f))
+                    g.FillRectangle(brush, foot);
                 g.Restore(state);
                 Color stroke = Active ? Ui.Blend(Ui.GoldDim, Ui.Gold, .72) : Chosen ? Ui.Blend(Ui.Gold, Prism.Text, .35) : hover ? Ui.Blend(Prism.Edge, Prism.Text, .25) : Prism.Edge;
                 Ui.StrokePath(g, path, stroke, Active ? Math.Max(1.3f, Ui.S(1.3f)) : Chosen ? Math.Max(1.2f, Ui.S(1.2f)) : 1f);
@@ -1504,14 +1574,27 @@ namespace Fluxform
             int textLeft = frame.X + Ui.S(14);
             int textRight = MenuBounds().Left - Ui.S(4);
             bool hasBadge = !string.IsNullOrEmpty(Badge);
-            int nameTop = frame.Bottom - footer + (hasBadge ? Ui.S(3) : Ui.S(10));
-            TextRenderer.DrawText(g, Title, Prism.Name, new Rectangle(textLeft, nameTop, Math.Max(1, textRight - textLeft), Ui.S(24)),
-                Invalid ? Ui.Error : Prism.Text, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            int nameTop = frame.Bottom - footer + Ui.S(2);
+            int nameWidth = Math.Max(1, textRight - textLeft);
+            string shown = Title ?? "";
+            Font nameFont = Prism.Name;
+            if (TextRenderer.MeasureText(shown, nameFont).Width > nameWidth)
+            {
+                int dash = shown.LastIndexOf('-');
+                if (dash > 0 && dash < shown.Length - 1)
+                    shown = shown.Substring(dash + 1);
+            }
+            TextRenderer.DrawText(g, shown, nameFont, new Rectangle(textLeft, nameTop, nameWidth, Ui.S(34)),
+                Invalid ? Ui.Error : Prism.Text,
+                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            if (!string.Equals(shown, Title, StringComparison.Ordinal) && !string.IsNullOrEmpty(Title))
+                AccessibleName = string.IsNullOrEmpty(AccessibleName) || AccessibleName.IndexOf(Title, StringComparison.Ordinal) < 0
+                    ? Title + (string.IsNullOrEmpty(AccessibleName) ? "" : ", " + AccessibleName) : AccessibleName;
             if (hasBadge)
             {
                 Color tone = StatusChip.ToneColor(BadgeTone);
                 int dot = Ui.S(8);
-                int by = nameTop + Ui.S(26);
+                int by = nameTop + Ui.S(34);
                 using (var brush = new SolidBrush(tone))
                 {
                     if (BadgeTone == PrismTone.Live) g.FillEllipse(brush, textLeft, by + Ui.S(4), dot, dot);
@@ -1536,13 +1619,18 @@ namespace Fluxform
     // Two measured RMS envelopes (microphone and converted voice) on a dBFS
     // graticule.  Telemetry provides per-block RMS levels only, so this is a
     // level history — never a synthesized waveform.  Silence renders as a
-    // floor line; an idle engine renders an explicit idle state.
+    // floor line; an idle engine renders an explicit idle state.  The optional
+    // resonance layer is radial state ornamentation beneath those measurements,
+    // not signal data.
     internal sealed class LevelHistory : Control
     {
         private const double FloorDb = -60.0;
         private readonly double[] input, output;
         private int head, count;
         private bool active;
+        private double resonanceActivity;
+        private readonly MotionChannel resonanceChannel;
+        private System.Windows.Forms.Timer resonanceClock;
         public string IdleText = "Conversion stopped — no signal is measured";
 
         public LevelHistory(int capacity)
@@ -1554,6 +1642,56 @@ namespace Fluxform
             BackColor = Ui.Ink;
             AccessibleRole = AccessibleRole.Graphic;
             AccessibleName = "Microphone and converted voice level history";
+            resonanceChannel = new MotionChannel(this);
+        }
+
+        // Optional voice-state resonance.  The default zero keeps this control
+        // purely instrumental for any other consumer; presence transitions use
+        // the same three-second fade as the coordinated header chip.
+        public double ResonanceActivity
+        {
+            get { return resonanceActivity; }
+            set
+            {
+                double next = VocalResonance.ClampActivity(value);
+                if (resonanceActivity == next) return;
+                bool wasPresent = resonanceActivity > 0;
+                resonanceActivity = next;
+                int duration = next <= 0 || !wasPresent ? VocalResonance.FadeMilliseconds : Motion.SelectPulseMs;
+                resonanceChannel.To(next, duration, true);
+                SyncResonanceClock();
+                Invalidate();
+            }
+        }
+
+        public double ResonanceRenderedActivity { get { return resonanceChannel.Value; } }
+
+        private void SyncResonanceClock()
+        {
+            bool run = (resonanceActivity > 0 || resonanceChannel.Value > 0) &&
+                Visible && Motion.AtmosphereEnabled && !IsDisposed;
+            if (run && resonanceClock == null)
+            {
+                resonanceClock = new System.Windows.Forms.Timer { Interval = 50 };
+                resonanceClock.Tick += (s, e) => {
+                    if (!Motion.AtmosphereEnabled || !Visible)
+                    {
+                        resonanceClock.Enabled = false;
+                        Invalidate();
+                        return;
+                    }
+                    Invalidate();
+                };
+            }
+            if (resonanceClock != null) resonanceClock.Enabled = run;
+        }
+
+        protected override void OnVisibleChanged(EventArgs e) { SyncResonanceClock(); base.OnVisibleChanged(e); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && resonanceClock != null) resonanceClock.Dispose();
+            base.Dispose(disposing);
         }
 
         public void Push(double inputDb, double outputDb)
@@ -1582,6 +1720,8 @@ namespace Fluxform
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            SyncResonanceClock();
+            double resonance = resonanceChannel.Value;
             var g = e.Graphics;
             using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -1602,9 +1742,11 @@ namespace Fluxform
             int legendY = Ui.S(8);
             DrawLegend(g, Ui.S(14), legendY, Ui.Cyan, "Microphone");
             DrawLegend(g, Ui.S(14) + Ui.S(150), legendY, Ui.Rupture, "Converted voice");
+            if (resonance > .001)
+                VocalResonance.PaintWide(g, plot, resonance, VocalResonance.Phase());
             if (!active || count < 2)
             {
-                TextRenderer.DrawText(g, active ? "Waiting for the first measured block…" : IdleText, Ui.Small, plot, Ui.Faint,
+                TextRenderer.DrawText(g, active ? "Waiting for the first measured block…" : IdleText, Ui.Subhead, plot, Ui.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
                 return;
             }
@@ -1727,10 +1869,29 @@ namespace Fluxform
 
     // Emblem + letterspaced wordmark, rendered once per size into a cached
     // bitmap; the header never re-measures glyphs on repaint.
+    internal enum FluxBrandState { Standby, Initializing, Live }
+
     internal sealed class BrandMark : Control
     {
-        private Bitmap cache;
+        private const string Word = "FLUXFORM";
+        private const int XIndex = 3;
+        private const double BreathPeriodMs = 6000.0;
+        private const double ShimmerDurationMs = 820.0;
+        private static readonly TextFormatFlags MeasureFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+        private static readonly TextFormatFlags DrawFlags = MeasureFlags | TextFormatFlags.VerticalCenter;
+
+        private Bitmap cache, xBody, xBloom, xShimmer;
+        private GraphicsPath xPath;
+        private Region xClipRegion;
+        private Rectangle xAssetBounds;
         private string subline = "REAL-TIME IDENTITY STUDIO";
+        private bool compact;
+        private FluxBrandState fluxState = FluxBrandState.Standby;
+        private readonly MotionChannel activation, hover;
+        private readonly ColorMatrix drawMatrix = new ColorMatrix();
+        private readonly ImageAttributes drawAttributes = new ImageAttributes();
+        private double activationShimmerMs = -1, nextShimmerMs = -1, shimmerIntervalMs = 15000.0;
+        private int shimmerCycle;
 
         public BrandMark()
         {
@@ -1739,6 +1900,10 @@ namespace Fluxform
             BackColor = Ui.Void;
             AccessibleRole = AccessibleRole.Graphic;
             AccessibleName = "FLUXFORM";
+            activation = new MotionChannel(this);
+            hover = new MotionChannel(this);
+            activation.Snap(0);
+            hover.Snap(0);
         }
 
         public string Subline
@@ -1747,48 +1912,454 @@ namespace Fluxform
             set { if (subline != value) { subline = value; Drop(); Invalidate(); } }
         }
 
-        public bool Compact;
+        public bool Compact
+        {
+            get { return compact; }
+            set { if (compact != value) { compact = value; Drop(); Invalidate(); } }
+        }
+
+        internal bool ChromaticAssetsReady
+        {
+            get
+            {
+                EnsureCache();
+                return xBody != null && xBloom != null && xPath != null && xClipRegion != null;
+            }
+        }
+
+        internal Rectangle ChromaticAssetBounds
+        {
+            get { EnsureCache(); return xAssetBounds; }
+        }
+
+        internal double ActivationEnergy { get { return activation.Value; } }
+
+        internal void SetFluxState(FluxBrandState state)
+        {
+            if (fluxState == state) return;
+            FluxBrandState previous = fluxState;
+            fluxState = state;
+            double target = state == FluxBrandState.Live ? 1.0 : state == FluxBrandState.Initializing ? .55 : 0.0;
+            activation.To(target, Motion.AtmosphereEnabled ? 420 : 0, true);
+            if (state == FluxBrandState.Live && previous != FluxBrandState.Live && Motion.AtmosphereEnabled)
+                activationShimmerMs = NowMilliseconds();
+            Invalidate();
+        }
 
         public int PreferredWidth()
         {
             int mark = Ui.S(40);
             if (Compact) return mark + Ui.S(10);
-            int word = DisplayText.Measure("FLUXFORM", Prism.Wordmark, Ui.S(5));
+            int word = DisplayText.Measure(Word, Prism.Wordmark, Ui.S(5));
             int sub = DisplayText.Measure(subline, Prism.WordmarkSub, Ui.S(2));
             return mark + Ui.S(26) + Math.Max(word, sub) + Ui.S(12);
         }
 
-        private void Drop() { if (cache != null) { cache.Dispose(); cache = null; } }
+        private void Drop()
+        {
+            if (cache != null) { cache.Dispose(); cache = null; }
+            if (xBody != null) { xBody.Dispose(); xBody = null; }
+            if (xBloom != null) { xBloom.Dispose(); xBloom = null; }
+            if (xShimmer != null) { xShimmer.Dispose(); xShimmer = null; }
+            if (xPath != null) { xPath.Dispose(); xPath = null; }
+            if (xClipRegion != null) { xClipRegion.Dispose(); xClipRegion = null; }
+            xAssetBounds = Rectangle.Empty;
+        }
 
         protected override void OnResize(EventArgs e) { Drop(); base.OnResize(e); }
 
-        protected override void Dispose(bool disposing) { if (disposing) Drop(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Drop();
+                drawAttributes.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible) Motion.RegisterAtmosphere(this);
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            hover.To(1.0, Motion.AtmosphereEnabled ? 180 : 0);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            hover.To(0.0, Motion.AtmosphereEnabled ? 180 : 0);
+        }
+
+        private static double NowMilliseconds()
+        {
+            return Stopwatch.GetTimestamp() * 1000.0 / Stopwatch.Frequency;
+        }
+
+        private static void SetBitmapResolution(Bitmap bitmap)
+        {
+            float dpi = 96f * Ui.DeviceScale;
+            bitmap.SetResolution(dpi, dpi);
+        }
+
+        private static int MeasureGlyph(char glyph)
+        {
+            return TextRenderer.MeasureText(glyph.ToString(), Prism.Wordmark, new Size(200, 200), MeasureFlags).Width;
+        }
+
+        private void EnsureCache()
+        {
+            if (cache != null || Width <= 0 || Height <= 0) return;
+            cache = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+            SetBitmapResolution(cache);
+            Rectangle xCell = Rectangle.Empty;
+            using (var g = Graphics.FromImage(cache))
+            {
+                g.Clear(BackColor);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                int mark = Ui.S(38);
+                BrandAssets.DrawLogo(g, new Rectangle(Ui.S(6), (Height - mark) / 2, mark, mark));
+                if (!Compact)
+                {
+                    int x = Ui.S(6) + mark + Ui.S(12);
+                    using (var pen = new Pen(Prism.Edge, 1))
+                        g.DrawLine(pen, x, Height / 2 - Ui.S(15), x, Height / 2 + Ui.S(15));
+                    x += Ui.S(14);
+                    var wordBounds = new Rectangle(x, Height / 2 - Ui.S(19), Width - x, Ui.S(24));
+                    int cursor = wordBounds.Left;
+                    int tracking = Ui.S(5);
+                    for (int i = 0; i < Word.Length; i++)
+                    {
+                        string glyph = Word[i].ToString();
+                        int gw = MeasureGlyph(Word[i]);
+                        if (cursor + gw > wordBounds.Right) break;
+                        var cell = new Rectangle(cursor, wordBounds.Top, gw + 8, wordBounds.Height);
+                        if (i == XIndex) xCell = cell;
+                        else TextRenderer.DrawText(g, glyph, Prism.Wordmark, cell, Prism.Warm, DrawFlags);
+                        cursor += gw + tracking;
+                    }
+                    DisplayText.Draw(g, subline, Prism.WordmarkSub, new Rectangle(x + 1, Height / 2 + Ui.S(5), Width - x, Ui.S(14)), Ui.Muted, Ui.S(2), false);
+                }
+            }
+            if (!Compact && xCell.Width > 0) BuildXAssets(xCell);
+        }
+
+        private static Rectangle MeasureTextInk(Rectangle cell)
+        {
+            int pad = 6;
+            using (var probe = new Bitmap(cell.Width + pad * 2, cell.Height + pad * 2, PixelFormat.Format32bppArgb))
+            {
+                SetBitmapResolution(probe);
+                using (var g = Graphics.FromImage(probe))
+                {
+                    g.Clear(Color.Black);
+                    TextRenderer.DrawText(g, "X", Prism.Wordmark, new Rectangle(pad, pad, cell.Width, cell.Height), Color.White, DrawFlags);
+                }
+                int minX = probe.Width, minY = probe.Height, maxX = -1, maxY = -1;
+                for (int y = 0; y < probe.Height; y++)
+                    for (int x = 0; x < probe.Width; x++)
+                    {
+                        Color pixel = probe.GetPixel(x, y);
+                        if (pixel.R <= 18 && pixel.G <= 18 && pixel.B <= 18) continue;
+                        if (x < minX) minX = x;
+                        if (y < minY) minY = y;
+                        if (x > maxX) maxX = x;
+                        if (y > maxY) maxY = y;
+                    }
+                if (maxX < minX || maxY < minY)
+                    return new Rectangle(cell.Width / 2, cell.Height / 2, 1, 1);
+                return new Rectangle(minX - pad, minY - pad, maxX - minX + 1, maxY - minY + 1);
+            }
+        }
+
+        private static GraphicsPath CreateXPath(Rectangle desiredInk)
+        {
+            var path = new GraphicsPath();
+            float dpi = 96f * Ui.DeviceScale;
+            float emSize = Prism.Wordmark.Size * dpi / 72f;
+            using (var format = (StringFormat)StringFormat.GenericTypographic.Clone())
+            {
+                format.Alignment = StringAlignment.Near;
+                format.LineAlignment = StringAlignment.Near;
+                path.AddString("X", Prism.Wordmark.FontFamily, (int)Prism.Wordmark.Style, emSize, PointF.Empty, format);
+            }
+            RectangleF raw = path.GetBounds();
+            if (raw.Width <= .01f || raw.Height <= .01f || desiredInk.Width <= 0 || desiredInk.Height <= 0)
+            {
+                path.Dispose();
+                return null;
+            }
+            float sx = desiredInk.Width / raw.Width;
+            float sy = desiredInk.Height / raw.Height;
+            if (float.IsNaN(sx) || float.IsInfinity(sx) || sx < .55f || sx > 1.8f) sx = 1f;
+            if (float.IsNaN(sy) || float.IsInfinity(sy) || sy < .55f || sy > 1.8f) sy = 1f;
+            float tx = desiredInk.X - raw.X * sx;
+            float ty = desiredInk.Y - raw.Y * sy;
+            using (var matrix = new Matrix(sx, 0f, 0f, sy, tx, ty))
+                path.Transform(matrix);
+            return path;
+        }
+
+        private void BuildXAssets(Rectangle cell)
+        {
+            int padX = Math.Max(6, Ui.S(7));
+            int padY = Math.Max(5, Ui.S(6));
+            xAssetBounds = new Rectangle(cell.X - padX, cell.Y - padY, cell.Width + padX * 2, cell.Height + padY * 2);
+            Rectangle ink = MeasureTextInk(cell);
+            var desiredInk = new Rectangle(ink.X + padX, ink.Y + padY, ink.Width, ink.Height);
+            xPath = CreateXPath(desiredInk);
+            if (xPath == null) return;
+            xClipRegion = new Region(xPath);
+            xClipRegion.Translate(xAssetBounds.Left, xAssetBounds.Top);
+            BuildXBody();
+            BuildXBloom();
+            BuildXShimmer();
+        }
+
+        private void BuildXBody()
+        {
+            xBody = new Bitmap(xAssetBounds.Width, xAssetBounds.Height, PixelFormat.Format32bppPArgb);
+            SetBitmapResolution(xBody);
+            using (var g = Graphics.FromImage(xBody))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                RectangleF bounds = xPath.GetBounds();
+                RectangleF gradientBounds = bounds;
+                gradientBounds.Inflate(1.5f, 1.5f);
+                using (var gradient = new LinearGradientBrush(gradientBounds, Ui.FluxHighlight, Ui.FluxDepth, 135f))
+                {
+                    gradient.InterpolationColors = new ColorBlend(3) {
+                        Colors = new[] { Ui.FluxHighlight, Ui.FluxViolet, Ui.FluxDepth },
+                        Positions = new[] { 0f, .45f, 1f } };
+                    g.FillPath(gradient, xPath);
+                }
+
+                var clip = g.Save();
+                g.SetClip(xPath, CombineMode.Intersect);
+                g.TranslateTransform(bounds.Left + bounds.Width * .34f, bounds.Top + bounds.Height * .20f);
+                g.RotateTransform(-28f);
+                float thickness = Math.Max(2.2f, Ui.S(2.8f));
+                var band = new RectangleF(-bounds.Width * 2f, -thickness / 2f, bounds.Width * 4f, thickness);
+                using (var sheen = new LinearGradientBrush(band, Color.FromArgb(0, Ui.FluxHighlight), Color.FromArgb(0, Ui.FluxHighlight), 90f))
+                {
+                    sheen.InterpolationColors = new ColorBlend(3) {
+                        Colors = new[] { Color.FromArgb(0, Ui.FluxHighlight), Color.FromArgb(42, Ui.FluxHighlight), Color.FromArgb(0, Ui.FluxHighlight) },
+                        Positions = new[] { 0f, .5f, 1f } };
+                    g.FillRectangle(sheen, band);
+                }
+                g.Restore(clip);
+            }
+        }
+
+        private void BuildXBloom()
+        {
+            using (var mask = new Bitmap(xAssetBounds.Width, xAssetBounds.Height, PixelFormat.Format32bppArgb))
+            {
+                SetBitmapResolution(mask);
+                using (var g = Graphics.FromImage(mask))
+                {
+                    g.Clear(Color.Transparent);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (var brush = new SolidBrush(Color.White))
+                        g.FillPath(brush, xPath);
+                }
+                int radius = Math.Max(3, (int)Math.Round(Ui.S(4.2f)));
+                xBloom = BuildBloom(mask, radius, Ui.FluxBloom);
+            }
+        }
+
+        private void BuildXShimmer()
+        {
+            int width = Math.Max(12, xAssetBounds.Width * 3);
+            int height = Math.Max(4, xAssetBounds.Height);
+            xShimmer = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            SetBitmapResolution(xShimmer);
+            using (var g = Graphics.FromImage(xShimmer))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.TranslateTransform(width / 2f, height / 2f);
+                g.RotateTransform(-24f);
+                float thickness = Math.Max(3f, Ui.S(4f));
+                var band = new RectangleF(-width, -thickness / 2f, width * 2f, thickness);
+                Color specular = Ui.Blend(Ui.FluxHighlight, Color.White, .28);
+                using (var brush = new LinearGradientBrush(band, Color.FromArgb(0, specular), Color.FromArgb(0, specular), 90f))
+                {
+                    brush.InterpolationColors = new ColorBlend(3) {
+                        Colors = new[] { Color.FromArgb(0, specular), Color.FromArgb(220, specular), Color.FromArgb(0, specular) },
+                        Positions = new[] { 0f, .5f, 1f } };
+                    g.FillRectangle(brush, band);
+                }
+            }
+        }
+
+        private static byte[] ReadAlphaChannel(Bitmap bitmap)
+        {
+            int width = bitmap.Width, height = bitmap.Height;
+            var area = new Rectangle(0, 0, width, height);
+            BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                byte[] scan = new byte[stride * height];
+                Marshal.Copy(data.Scan0, scan, 0, scan.Length);
+                byte[] alpha = new byte[width * height];
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                        alpha[y * width + x] = scan[y * stride + x * 4 + 3];
+                return alpha;
+            }
+            finally { bitmap.UnlockBits(data); }
+        }
+
+        private static void BoxBlurAlpha(byte[] source, byte[] destination, int width, int height, int radius, bool horizontal)
+        {
+            int divisor = radius * 2 + 1;
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    int sum = 0;
+                    for (int k = -radius; k <= radius; k++)
+                    {
+                        if (horizontal)
+                        {
+                            int xx = x + k;
+                            if (xx >= 0 && xx < width) sum += source[y * width + xx];
+                        }
+                        else
+                        {
+                            int yy = y + k;
+                            if (yy >= 0 && yy < height) sum += source[yy * width + x];
+                        }
+                    }
+                    destination[y * width + x] = (byte)(sum / divisor);
+                }
+        }
+
+        private static Bitmap BuildBloom(Bitmap mask, int radius, Color color)
+        {
+            int width = mask.Width, height = mask.Height;
+            byte[] current = ReadAlphaChannel(mask);
+            for (int iteration = 0; iteration < 2; iteration++)
+            {
+                byte[] horizontal = new byte[current.Length];
+                byte[] vertical = new byte[current.Length];
+                BoxBlurAlpha(current, horizontal, width, height, radius, true);
+                BoxBlurAlpha(horizontal, vertical, width, height, radius, false);
+                current = vertical;
+            }
+            var bloom = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            SetBitmapResolution(bloom);
+            var area = new Rectangle(0, 0, width, height);
+            BitmapData data = bloom.LockBits(area, ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
+            try
+            {
+                int stride = Math.Abs(data.Stride);
+                byte[] scan = new byte[stride * height];
+                for (int y = 0; y < height; y++)
+                    for (int x = 0; x < width; x++)
+                    {
+                        int alpha = Math.Min(255, (int)Math.Round(current[y * width + x] * 1.55));
+                        int offset = y * stride + x * 4;
+                        scan[offset] = color.B;
+                        scan[offset + 1] = color.G;
+                        scan[offset + 2] = color.R;
+                        scan[offset + 3] = (byte)alpha;
+                    }
+                Marshal.Copy(scan, 0, data.Scan0, scan.Length);
+            }
+            finally { bloom.UnlockBits(data); }
+            return bloom;
+        }
+
+        private void DrawImageAdjusted(Graphics graphics, Bitmap image, Rectangle destination, float alpha, float brightness)
+        {
+            if (image == null || destination.Width <= 0 || destination.Height <= 0 || alpha <= .001f) return;
+            drawMatrix.Matrix00 = brightness;
+            drawMatrix.Matrix11 = brightness;
+            drawMatrix.Matrix22 = brightness;
+            drawMatrix.Matrix33 = alpha;
+            drawAttributes.SetColorMatrix(drawMatrix, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+            graphics.DrawImage(image, destination, 0, 0, image.Width, image.Height, GraphicsUnit.Pixel, drawAttributes);
+        }
+
+        private double ShimmerProgress(double now)
+        {
+            if (!Motion.AtmosphereEnabled) return -1;
+            if (activationShimmerMs >= 0)
+            {
+                double activationProgress = (now - activationShimmerMs) / 920.0;
+                if (activationProgress <= 1.0) return activationProgress;
+                activationShimmerMs = -1;
+            }
+            if (nextShimmerMs < 0)
+            {
+                nextShimmerMs = now + 6800.0;
+                shimmerIntervalMs = 15000.0;
+            }
+            if (now < nextShimmerMs) return -1;
+            double progress = (now - nextShimmerMs) / ShimmerDurationMs;
+            if (progress <= 1.0) return progress;
+            do
+            {
+                shimmerCycle++;
+                shimmerIntervalMs = 12000.0 + (shimmerCycle % 6) * 1000.0;
+                nextShimmerMs += shimmerIntervalMs;
+            }
+            while (nextShimmerMs + ShimmerDurationMs < now);
+            return -1;
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             if (Width <= 0 || Height <= 0) return;
-            if (cache == null)
+            EnsureCache();
+            if (cache == null) return;
+            if (Motion.AtmosphereEnabled) Motion.RegisterAtmosphere(this);
+            e.Graphics.DrawImage(cache, 0, 0, cache.Width, cache.Height);
+            if (Compact || xBody == null || xBloom == null) return;
+
+            double now = NowMilliseconds();
+            double activationAmount = activation.Value;
+            double hoverAmount = hover.Value;
+            // The glyph breathes on the shared atmosphere clock.  Reduced and
+            // Static modes hold a still violet X; the surrounding wordmark does not move.
+            double breath = Motion.AtmosphereEnabled ? Motion.Breath() : .5;
+            double signedBreath = (breath - .5) * 2.0;
+            double breathAmplitude = .035 + .085 * activationAmount;
+            double breathOffset = signedBreath * breathAmplitude;
+            double bloomAmount = .34 + .30 * activationAmount + .08 * hoverAmount + breathOffset;
+            bloomAmount = Math.Max(.20, Math.Min(.88, bloomAmount));
+            float brightness = (float)Math.Max(.96, Math.Min(1.12,
+                1.0 + .035 * activationAmount + .025 * hoverAmount + breathOffset * .35));
+
+            DrawImageAdjusted(e.Graphics, xBloom, xAssetBounds, (float)bloomAmount, 1f);
+            DrawImageAdjusted(e.Graphics, xBody, xAssetBounds, 1f, brightness);
+
+            double shimmer = ShimmerProgress(now);
+            if (shimmer >= 0.0 && xShimmer != null && xClipRegion != null)
             {
-                cache = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-                using (var g = Graphics.FromImage(cache))
+                double envelope = Math.Sin(Math.Max(0.0, Math.Min(1.0, shimmer)) * Math.PI);
+                float shimmerAlpha = (float)((.26 + .42 * activationAmount + .06 * hoverAmount) * envelope);
+                if (shimmerAlpha > .003f)
                 {
-                    g.Clear(BackColor);
-                    g.SmoothingMode = SmoothingMode.AntiAlias;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    int mark = Ui.S(38);
-                    BrandAssets.DrawLogo(g, new Rectangle(Ui.S(6), (Height - mark) / 2, mark, mark));
-                    if (!Compact)
-                    {
-                        int x = Ui.S(6) + mark + Ui.S(12);
-                        using (var pen = new Pen(Prism.Edge, 1))
-                            g.DrawLine(pen, x, Height / 2 - Ui.S(15), x, Height / 2 + Ui.S(15));
-                        x += Ui.S(14);
-                        DisplayText.Draw(g, "FLUXFORM", Prism.Wordmark, new Rectangle(x, Height / 2 - Ui.S(19), Width - x, Ui.S(24)), Prism.Warm, Ui.S(5), false);
-                        DisplayText.Draw(g, subline, Prism.WordmarkSub, new Rectangle(x + 1, Height / 2 + Ui.S(5), Width - x, Ui.S(14)), Ui.Muted, Ui.S(2), false);
-                    }
+                    float travel = xAssetBounds.Width * 2f;
+                    float localX = -xShimmer.Width / 2f - xAssetBounds.Width / 2f + (float)shimmer * travel;
+                    var state = e.Graphics.Save();
+                    e.Graphics.SetClip(xClipRegion, CombineMode.Intersect);
+                    DrawImageAdjusted(e.Graphics, xShimmer,
+                        new Rectangle((int)Math.Round(xAssetBounds.Left + localX), xAssetBounds.Top, xShimmer.Width, xShimmer.Height),
+                        shimmerAlpha, 1f);
+                    e.Graphics.Restore(state);
                 }
             }
-            e.Graphics.DrawImageUnscaled(cache, 0, 0);
         }
     }
 }

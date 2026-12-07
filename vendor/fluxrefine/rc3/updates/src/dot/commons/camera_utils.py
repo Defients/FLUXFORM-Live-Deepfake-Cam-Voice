@@ -668,6 +668,32 @@ class _LiveLoopProbe:
             self.info["residency"] = resident.report()
 
 
+
+def _fluxcore_launch_ahead(opt, worker, cap):
+    """Take the next detection packet early and dispatch its GPU front while
+    the current frame's host refinement runs.  The packet is always stashed
+    for the main loop even when ineligible or undispatchable, so packet
+    accounting is unchanged; only the GPU dispatch is conditional."""
+    if worker is None or opt is None:
+        return
+    if getattr(opt, "_fluxcore_overlap", "off") != "ahead":
+        return
+    if getattr(opt, "_ahead_inflight", None) is not None:
+        return
+    if getattr(opt, "_ahead_pending_packet", None) is not None:
+        return
+    packet = worker.take(timeout=0)
+    if packet is None:
+        return
+    opt._ahead_pending_packet = packet
+    if not opt._ahead_eligible_packet(packet):
+        return
+    try:
+        opt._ahead_inflight = opt.prepare_ahead(packet)
+    except Exception:
+        opt._ahead_inflight = None
+
+
 def _ahead_incompatibility(opt):
     """Do not silently change a preset or invoke a different swap engine."""
     if not hasattr(opt, "_residency") or not hasattr(opt, "detect_model"):
@@ -795,6 +821,13 @@ def camera_pipeline(
                                     opt.crop_size, build_crops=not opt.matrix_only_target)
             probe.info["concurrency_effective"] = "ahead"
             print("[FLUXCORE 07] Detector worker started; one-frame-ahead; GPU/UI stay on main thread", flush=True)
+            opt._fluxcore_overlap = os.environ.get("DOT_FLUXCORE_OVERLAP", "off")
+            opt._fluxcore_gpen_ahead = os.environ.get("DOT_FLUXCORE_GPEN_AHEAD", "on")
+            if opt._fluxcore_overlap == "ahead":
+                opt._ahead_inflight = None
+                opt._ahead_pending_packet = None
+                opt._ahead_launch = lambda: _fluxcore_launch_ahead(opt, worker, cap)
+                print("[FLUXCORE 08] Launch-ahead overlap active: next-frame GPU front dispatches during host refinement", flush=True)
         if locked:
             print("[FLUXCORE 06] Benchmark locked: Q exits; all other controls disabled")
         else:
@@ -928,7 +961,11 @@ def camera_pipeline(
             phase = probe.clock()
             packet = None
             if worker is not None:
-                packet = worker.take(timeout=.015)
+                packet = getattr(opt, "_ahead_pending_packet", None)
+                if packet is not None:
+                    opt._ahead_pending_packet = None
+                else:
+                    packet = worker.take(timeout=.015)
                 ret = packet is not None
                 if ret:
                     frame, sequence, captured = packet.frame, packet.sequence, packet.captured

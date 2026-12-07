@@ -51,7 +51,7 @@ def cosmetrix_states():
     check("fully ineffective cosmetic is pixel identical", np.array_equal(out, frame))
 
     calls = Counter()
-    for name in ("_complexion", "_creative", "_eyes", "_lips", "_lip_geometry"):
+    for name in ("_complexion", "_creative", "_eyes", "_lips", "_lip_geometry", "_facial_hair"):
         original = getattr(engine, name)
         def counted(*args, _name=name, _original=original, **kwargs):
             calls[_name] += 1
@@ -64,6 +64,46 @@ def cosmetrix_states():
     engine = cosmetrix.CosmetrixEngine()
     engine.configure(dict(base, complexion_foundation_intensity=1))
     check("one-percent foundation reactivates execution", engine.cosmetic_effective and engine.execution_active)
+
+    # Stubble follows the same configured/effective separation: the toggle is
+    # part of the configured cosmetic state, but zero follicle density or zero
+    # opacity cannot contribute pixels and must stay fully ineffective.
+    stubble_zero = {
+        "cosmetrix_enabled": True,
+        "facial_hair_stubble_enabled": True,
+        "facial_hair_stubble_density": 0,
+        "facial_hair_stubble_opacity": 55,
+    }
+    engine = cosmetrix.CosmetrixEngine()
+    engine.configure(stubble_zero)
+    check("zero-density stubble remains configured", engine.active and engine.cosmetic_active)
+    check("zero-density stubble is ineffective", not engine.cosmetic_effective and not engine.execution_active)
+    exact_input = frame.copy()
+    out = engine.apply(exact_input, points, True)
+    check("zero-density stubble returns exact input object", out is exact_input)
+    engine.configure(dict(stubble_zero, facial_hair_stubble_density=55, facial_hair_stubble_opacity=0))
+    check("zero-opacity stubble is ineffective", not engine.cosmetic_effective and not engine.execution_active)
+    engine.configure(dict(stubble_zero, facial_hair_stubble_density=1))
+    check("one-percent stubble reactivates execution", engine.cosmetic_effective and engine.execution_active)
+    check("stubble toggle never selects camera route", not engine.camera_route_active)
+    # Removal defaults must not make an add-mode look effective, and add-mode
+    # density must not be required once the operator switches to remove.
+    engine.configure(dict(stubble_zero, facial_hair_stubble_mode="add",
+                          facial_hair_stubble_removal_strength=100,
+                          facial_hair_stubble_removal_shadow=100))
+    check("add mode ignores removal strength", not engine.cosmetic_effective and not engine.execution_active)
+    engine.configure(dict(stubble_zero, facial_hair_stubble_mode="remove",
+                          facial_hair_stubble_removal_strength=0,
+                          facial_hair_stubble_removal_shadow=0))
+    check("zero-strength removal is ineffective", not engine.cosmetic_effective and not engine.execution_active)
+    engine.configure(dict(stubble_zero, facial_hair_stubble_mode="remove",
+                          facial_hair_stubble_removal_strength=1,
+                          facial_hair_stubble_removal_shadow=0))
+    check("one-percent removal reactivates execution", engine.cosmetic_effective and engine.execution_active)
+    engine.configure(dict(stubble_zero, facial_hair_stubble_mode="remove",
+                          facial_hair_stubble_removal_strength=0,
+                          facial_hair_stubble_removal_shadow=1))
+    check("one-percent shadow lift reactivates execution", engine.cosmetic_effective and engine.execution_active)
 
     engine.configure({
         "cosmetrix_enabled": True,

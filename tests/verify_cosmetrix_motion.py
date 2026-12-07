@@ -24,7 +24,8 @@ import verify_cosmetrix as vc
 CFG = {"cosmetrix_enabled": True, "complexion_foundation_enabled": True,
        "complexion_blush_enabled": True, "lip_color_enabled": True,
        "lip_color_opacity": 70, "eyeshadow_enabled": True,
-       "eyebrow_enabled": True}
+       "eyebrow_enabled": True, "facial_hair_stubble_enabled": True,
+       "facial_hair_stubble_density": 55, "facial_hair_stubble_opacity": 65}
 
 # The explicit protection-mask oracle uses complexion only. Eye makeup can
 # feather near the aperture and is not part of the protection restoration

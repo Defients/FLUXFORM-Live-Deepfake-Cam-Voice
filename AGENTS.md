@@ -55,13 +55,29 @@ PRISMATIX IV evidence harnesses (same eight-argument form unless noted):
 - `--voice-test <model-path-or-empty> <result-json>`: voice chain validation;
   set `FLUXFORM_VOXTRIX_ROOT` to the add-on tree when running from a build
   without the optional voice runtime.
+- `--resonance-test <result-json>`: acoustic-contract and voice-surface check.
+  It round-trips schema v1/v3 identities in an isolated state root, rejects raw
+  program bypass, and when `voxtrix-host.exe` is built runs an acoustic-only
+  synthetic session (no Python worker, no microphone, no remote client).
+  Screenshots beside the JSON are in-process `DrawToBitmap` evidence.
 
 Protocol/unit validation:
 
 ```bash
 PYTHONPATH=engine ./runtime/python.exe tests/verify_shm_protocol.py \
   --json tests/generated/verify-shm-protocol.json
+
+./runtime/python.exe -B tests/verify_inference_stamp.py
 ```
+
+`verify_inference_stamp.py` uses a synthetic tree to pin artifact-bound
+inference-evidence behavior: schema v1 build-only stamps are invalid in
+packaged trees, while development staging without package provenance keeps the
+legacy lightweight behavior; executables, runtime/python.exe, direct engine
+payloads or the packaged file manifest changing after validation must force a
+fresh probe. It also pins the
+release-builder invariant that inherited diagnostics are stripped before the
+release diagnostics folder is recreated.
 
 Lightweight deterministic GUI validation (no camera, engine, GPU or replay
 fixtures; runs in seconds):
@@ -76,8 +92,14 @@ machine in-process: the atomic refinement master switch (both masters move as
 one undoable edit), subsystem preset apply/detect/Custom degradation with
 single-step undo, scalar fluxshadow/color-match presets, the COSMETRIX
 saved-look library round trip in `settings/looks`, the floating notice overlay's
-no-reflow/no-control-overlap Studio geometry, split-comparison pairing,
-compositing, drag bounds, mirror behavior and stale-reference rejection, and
+no-reflow/no-control-overlap Studio geometry, compact sheet Close controls inset
+from the rounded corner with a caption that fits, split-comparison pairing,
+compositing, live drag propagation, drag bounds, mirror behavior and
+stale-reference rejection, interface-motion mode-completion behavior, the
+voice-model library (MRU ordering/dedupe/cap, strict `voice_model_history`
+preference round trip and legacy seeding, five-row picker geometry with the
+non-committing gear accessory, and the guarded real `.pth` rename with
+identity-reference migration), and
 FLUX//DIRECTOR cue
 assignment/preference persistence/activation refusal behavior without a camera
 or engine. Director coverage includes the collapsed-by-default cue rail's
@@ -161,6 +183,19 @@ DERMATRIX validation uses the deterministic renderer test plus the real-pipeline
 - `tests/benchmark_parity.py` resolves DOT via `FLUXFORM_DOT_ROOT` or the vendored tree — never hardcode machine paths in tests (export rewriting turns them into non-functional placeholders).
 - csc.exe output is not byte-deterministic (PE MVID); reproducible-build evidence is size + behavior, not hash equality. Current export builds: 8,013,824 bytes.
 - VOXTRIX artifact identity is proven: `rmvpe.pt` is byte-identical to the upstream lj1995 mirror; `hubert_base/pytorch_model.bin` is a tensor-identical (213/213) transformers conversion of ContentVec `checkpoint_best_legacy_500.pt`. License questions remain license-only; see `docs/voxtrix/LICENSE-AUDIT.md`.
+- The sole bundled starter voice lives at `voxtrix/voices/deffy/{deffy.pth,deffy.index}`. `packaging/build_voxtrix_addon.py` copies only that explicit allowlist into `voxtrix/voices/deffy/`; the GUI selects it only while `voice_model` is unset, and publication/source exports must continue to exclude the binary payload.
 - Core candidate validation: `tests/validate_release.py --candidate <tree> --core --skip-voice` when the tree carries the voice payload but no authorized voice fixture. Core candidate `core-win64-20261206T235440Z` passed 10/10; it is NOT promoted — finalization requires explicit maintainer authorization.
 - GENESIS per-portrait real-pipeline qualification passed for all four portraits (2026-12-06); repeated "No face detected" lines in heartlink logs are expected occlusion-phase noise, not failures — verdict is the final JSON transcript plus absence of traceback.
 - `FLUX-LIBERATION-II-REPORT.md` at the root is the consolidated release-readiness report and ships in the export.
+
+## FLUX//NULLTRIX V additions (2026-12-07)
+
+- Benchmark driver `tests/benchmark_nulltrix5.py`; variants `baseline`/`current`/`alias:base@spec_key=value` (e.g. `cur_ahead:current@overlap=ahead`). Frozen pre-V variant in `artifacts/nulltrix5/variants/baseline/`.
+- **Only interleaved same-session A/B benchmark comparisons are valid on this machine** — background GPU load swings absolute fps up to 4x between sessions.
+- Overlay line-ending trap: `option.py`/`fluxscope.py` are CRLF, `camera_utils.py` is LF; patch scripts must auto-detect. Never let `__pycache__` into `vendor/fluxrefine/rc3/updates/` — it corrupts the manifest.
+- `DOT_FLUXCORE_OVERLAP=ahead` enables launch-ahead pipelining (worker spec `overlap`, `--overlap` CLI). `FLUXFORM_TEST_OVERLAP=ahead` enables it in verify_heartlink.
+- mesofar-class profiles with `color_match != off` use the host GPEN route by design (`host_color_match` residency fallback), not a bug.
+- SCH-02 GPEN launch-ahead: worker spec `gpen_ahead` (default `on` when overlap active) gates the speculative residency GPU front; validated exact within the intrinsic nondeterminism floor; +19.3%/+7.4% v2-over-v1 on ether/refinement at 1080p.
+- `tests/verify_overlap_parity.py` is the exactness harness: replayed-packet serial/overlap/control comparison; strict byte equality is unachievable in this pipeline even serial-vs-serial (MediaPipe threading/CUDA atomics) — verdict is overlap-divergence <= control noise floor. rc=1 means "mismatch verdict", read the diff stats.
+- Benchmark soaks require an exclusive machine — concurrent GPU work starves per-second telemetry rows and fails the active-row gate environmentally.
+- Full report: `audits/NULLTRIX-V/REPORT.md`; state: `audits/NULLTRIX-V/CONTINUATION.md`.

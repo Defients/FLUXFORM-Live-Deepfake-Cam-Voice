@@ -42,6 +42,9 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 3. **User voice models** (`model.pth` + Faiss index) — user-supplied local artifacts.
    Redistribution rights belong to model authors; product must treat them as user data,
    never bundle them, and the security boundary must treat them as untrusted input.
+   The separately designated `voxtrix/voices/deffy` starter voice is the only bundled
+   voice payload; its provenance/terms still require release-owner attestation before
+   public redistribution.
 4. **libsndfile binary** inside soundfile wheels is LGPL-2.1 — dynamic linking is compliant
    but notices and relinkability must be preserved in packaging.
 

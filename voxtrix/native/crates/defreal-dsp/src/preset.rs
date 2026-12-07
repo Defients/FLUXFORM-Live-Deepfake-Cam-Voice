@@ -68,49 +68,57 @@ impl Preset {
         if self.name.trim().is_empty() {
             return Err(PresetError::Invalid("empty name".into()));
         }
-        let c = &mut self.params;
-        c.sonitrix = c.sonitrix.validated();
-        clamp(&mut c.input_gain_db, -30.0, 30.0);
-        clamp(&mut c.output_gain_db, -30.0, 12.0);
-        clamp(&mut c.master_amount, 0.0, 1.0);
-        clamp(&mut c.realism, 0.0, 1.0);
-
-        clamp(&mut c.micprint.hp_hz, 20.0, 800.0);
-        clamp(&mut c.micprint.lp_hz, 2000.0, 20000.0);
-        clamp(&mut c.micprint.presence_db, -12.0, 12.0);
-        clamp(&mut c.micprint.proximity_db, -6.0, 9.0);
-        clamp(&mut c.micprint.saturation, 0.0, 1.0);
-        clamp(&mut c.micprint.compression, 0.0, 1.0);
-        clamp(&mut c.micprint.color_amount, 0.0, 1.0);
-        clamp(&mut c.micprint.trim_db, -18.0, 12.0);
-
-        clamp(&mut c.humanize.compression, 0.0, 1.0);
-        clamp(&mut c.humanize.attack_ms, 1.0, 200.0);
-        clamp(&mut c.humanize.release_ms, 20.0, 2000.0);
-        clamp(&mut c.humanize.expander, 0.0, 1.0);
-        clamp(&mut c.humanize.wander, 0.0, 1.0);
-        clamp(&mut c.humanize.saturation, 0.0, 1.0);
-
-        clamp(&mut c.proximity.manual_distance_m, 0.1, 3.0);
-        clamp(&mut c.proximity.manual_angle_deg, -90.0, 90.0);
-        clamp(&mut c.proximity.direct_trim_db, -18.0, 12.0);
-        clamp(&mut c.proximity.room_coupling, 0.0, 1.0);
-
-        clamp(&mut c.roomspace.level, 0.0, 1.0);
-        clamp(&mut c.roomspace.size, 0.5, 1.6);
-        clamp(&mut c.roomspace.decay_scale, 0.5, 2.0);
-        clamp(&mut c.roomspace.er_level, 0.0, 1.0);
-        clamp(&mut c.roomspace.tail_level, 0.0, 1.0);
-        clamp(&mut c.roomspace.damping_hz, 800.0, 16000.0);
-
-        clamp(&mut c.ambience.level_db, -80.0, -6.0);
-        clamp(&mut c.ambience.brightness, 0.0, 1.0);
-
-        clamp(&mut c.motion.activity, 0.0, 1.0);
-        clamp(&mut c.motion.range, 0.0, 1.0);
-        clamp(&mut c.motion.speed, 0.5, 2.0);
+        clamp_chain(&mut self.params);
         Ok(())
     }
+}
+
+/// Clamp chain numbers into the ranges the factory presets and the acoustic
+/// contract share. Non-finite values fall back to the low bound. Booleans are
+/// left untouched. `program_bypass` is forced off: it is not a user control.
+pub fn clamp_chain(c: &mut ChainParams) {
+    c.program_bypass = false;
+    c.sonitrix = c.sonitrix.validated();
+    clamp(&mut c.input_gain_db, -30.0, 30.0);
+    clamp(&mut c.output_gain_db, -30.0, 12.0);
+    clamp(&mut c.master_amount, 0.0, 1.0);
+    clamp(&mut c.realism, 0.0, 1.0);
+    clamp(&mut c.output_delay_ms, 0.0, 2000.0);
+
+    clamp(&mut c.micprint.hp_hz, 20.0, 800.0);
+    clamp(&mut c.micprint.lp_hz, 2000.0, 20000.0);
+    clamp(&mut c.micprint.presence_db, -12.0, 12.0);
+    clamp(&mut c.micprint.proximity_db, -6.0, 9.0);
+    clamp(&mut c.micprint.saturation, 0.0, 1.0);
+    clamp(&mut c.micprint.compression, 0.0, 1.0);
+    clamp(&mut c.micprint.color_amount, 0.0, 1.0);
+    clamp(&mut c.micprint.trim_db, -18.0, 12.0);
+
+    clamp(&mut c.humanize.compression, 0.0, 1.0);
+    clamp(&mut c.humanize.attack_ms, 1.0, 200.0);
+    clamp(&mut c.humanize.release_ms, 20.0, 2000.0);
+    clamp(&mut c.humanize.expander, 0.0, 1.0);
+    clamp(&mut c.humanize.wander, 0.0, 1.0);
+    clamp(&mut c.humanize.saturation, 0.0, 1.0);
+
+    clamp(&mut c.proximity.manual_distance_m, 0.1, 3.0);
+    clamp(&mut c.proximity.manual_angle_deg, -90.0, 90.0);
+    clamp(&mut c.proximity.direct_trim_db, -18.0, 12.0);
+    clamp(&mut c.proximity.room_coupling, 0.0, 1.0);
+
+    clamp(&mut c.roomspace.level, 0.0, 1.0);
+    clamp(&mut c.roomspace.size, 0.5, 1.6);
+    clamp(&mut c.roomspace.decay_scale, 0.5, 2.0);
+    clamp(&mut c.roomspace.er_level, 0.0, 1.0);
+    clamp(&mut c.roomspace.tail_level, 0.0, 1.0);
+    clamp(&mut c.roomspace.damping_hz, 800.0, 16000.0);
+
+    clamp(&mut c.ambience.level_db, -80.0, -6.0);
+    clamp(&mut c.ambience.brightness, 0.0, 1.0);
+
+    clamp(&mut c.motion.activity, 0.0, 1.0);
+    clamp(&mut c.motion.range, 0.0, 1.0);
+    clamp(&mut c.motion.speed, 0.5, 2.0);
 }
 
 fn clamp(v: &mut f32, lo: f32, hi: f32) {

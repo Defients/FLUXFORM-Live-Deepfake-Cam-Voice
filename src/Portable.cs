@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -116,17 +117,38 @@ namespace Fluxform
             return text.ToString();
         }
 
+        private static string Sha256File(string path)
+        {
+            using (var hash = SHA256.Create())
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                byte[] bytes = hash.ComputeHash(stream);
+                return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
         private void WriteInferenceStamp(Dictionary<string, object> report, Dictionary<string, object> probeData)
         {
             try
             {
                 string folder = Path.Combine(root, "diagnostics");
                 Directory.CreateDirectory(folder);
+                var artifact = new Dictionary<string, object> { { "tree", root } };
+                string inputManifest = Path.Combine(root, "engine", "build-input-manifest.json");
+                string fileManifest = Path.Combine(root, "engine", "file-manifest.json");
+                if (File.Exists(inputManifest)) artifact["build_input_manifest_sha256"] = Sha256File(inputManifest);
+                if (File.Exists(fileManifest)) artifact["file_manifest_sha256"] = Sha256File(fileManifest);
                 var values = new Dictionary<string, object> {
+                    { "schema_version", 2 },
                     { "build_id", Field(report, "build_id") },
                     { "validated_utc", DateTime.UtcNow.ToString("o") },
                     { "device", Field(probeData, "device") },
-                    { "gpen_route", Field(probeData, "gpen_route") }
+                    { "gpen_route", Field(probeData, "gpen_route") },
+                    { "verifier", new Dictionary<string, object> {
+                        { "script", "FLUXFORM.exe portable probe" },
+                        { "kind", "gui-startup-probe" }
+                    } },
+                    { "artifact", artifact }
                 };
                 File.WriteAllText(Path.Combine(folder, "inference-healthy.json"), new JavaScriptSerializer().Serialize(values));
             }

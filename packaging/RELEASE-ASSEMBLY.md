@@ -21,4 +21,4 @@ GitHub Releases limits each uploaded asset to 2 GiB. FLUXFORM release archives l
 
 4. Extract the base archive first. If using VOXTRIX, extract the matching add-on archive into the same directory so its payload lands in `FLUXFORM\voxtrix`.
 
-The base application remains independently usable. The VOXTRIX archive is optional and is never required for video-only operation.
+The base application remains independently usable. The VOXTRIX archive is optional and is never required for video-only operation. When installed, it includes the `deffy` starter voice, which FLUXFORM selects only while no user voice model is configured.

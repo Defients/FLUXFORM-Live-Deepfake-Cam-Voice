@@ -837,6 +837,7 @@ namespace Fluxform
             }
             if (engine != null) engine.AttachCleanOutput(output);
             output.Show();
+            output.SetSplitPosition(splitComparePosition);
             ShowFirstTip("clean_output", "In OBS add a Window Capture source and choose FLUXFORM Clean Output. It shows verified transformed frames or black, with no controls or watermark.", outputButton);
             if (Stopwatch.GetTimestamp() < frameUntil && preview.Frame != null)
             {

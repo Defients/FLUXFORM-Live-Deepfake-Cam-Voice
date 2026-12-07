@@ -42,6 +42,7 @@ Notes:
 |---|---|---|---|---|
 | `hubert_base/pytorch_model.bin` (189,206,711 B) | `cc8c20f4…2ef5` | Source repo tagged MIT; underlying fairseq HuBERT checkpoint widely believed CC-BY-NC — repo-level tag does not necessarily clear embedded weights | **user-acquired / unverified** | Never shipped until written confirmation or substitution (LA-1). |
 | `rmvpe/rmvpe.pt` (181,184,272 B) | `6d62215f…c193` | DiffSinger-community MIT code; weight-level license unverified | **user-acquired / unverified** | Never shipped until confirmation (LA-2). |
+| `voxtrix/voices/deffy/deffy.pth` (57,577,722 B) + `deffy.index` (352,278,219 B) | `c8db495c…38f3` / `9acfeadd…6397` | Owner-designated starter-voice bundle; provenance/terms require release-owner attestation | **release input / unverified** | Copied into the VOXTRIX add-on payload; not source-exported and not cleared for public redistribution without attestation. |
 | User voice models (`model.pth` + Faiss `.index`) | user-specific | Rights belong to model authors | **user data** | Treated as private local user data; never bundled, referenced by path only. |
 
 ## Vendored source code

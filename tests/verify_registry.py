@@ -6,7 +6,11 @@ appearance, PHILTRIX/LIPTRIX params+presets+clamps, color-match modes and
 non-zero neutrals. Also proves the constrained YAML subset used by the C#
 importer parses the real UNLEASHED configs and rejects unsafe constructs.
 
-Usage: python tests/verify_registry.py <dot_src> [registry_json]
+Usage: python tests/verify_registry.py [dot_src] [registry_json]
+
+Without arguments the audited vendored DOT tree is preferred; the historical
+portable staging tree remains only a compatibility fallback for older dev
+checkouts.  Explicit paths always win.
 """
 import ast
 import json
@@ -27,8 +31,10 @@ def check(name, condition, detail=""):
 
 
 def main():
-    dot_src = Path(sys.argv[1]) if len(sys.argv) > 1 else \
-        ROOT / "dist" / "PORTABLE" / "FLUXFORM" / "vendor" / "dot" / "src" / "dot"
+    vendored_dot = ROOT / "vendor" / "dot" / "src" / "dot"
+    portable_dot = ROOT / "dist" / "PORTABLE" / "FLUXFORM" / "vendor" / "dot" / "src" / "dot"
+    default_dot = vendored_dot if vendored_dot.is_dir() else portable_dot
+    dot_src = Path(sys.argv[1]) if len(sys.argv) > 1 else default_dot
     registry_path = Path(sys.argv[2]) if len(sys.argv) > 2 else \
         ROOT / "engine" / "parameter_registry.json"
     doc = json.loads(registry_path.read_text(encoding="utf-8"))
@@ -36,7 +42,7 @@ def main():
     presets = doc["presets"]
 
     check("schema_version", doc["schema_version"] == 1)
-    check("parameter count", len(params) == 155, str(len(params)))
+    check("parameter count", len(params) == 164, str(len(params)))
     check("unique ids", len(params) == len(doc["parameters"]))
 
     # ---- OCULATRIX: import the audited ocular_settings module directly ----
@@ -241,17 +247,32 @@ def main():
           params["gpen_strength"]["precision"] == 2 and
           params["gpen_strength"]["reset_class"] == "residency_audit")
     cosmetrix = [p for p in params.values() if p["subsystem"] == "cosmetrix"]
-    check("cosmetrix count", len(cosmetrix) == 53, str(len(cosmetrix)))
+    check("cosmetrix count", len(cosmetrix) == 62, str(len(cosmetrix)))
     check("cosmetrix master", params["cosmetrix_enabled"]["neutral"] is False and
           params["cosmetrix_identity_swap"]["neutral"] is True)
     check("cosmetrix lip hole contract", params["lip_color_enabled"]["type"] == "bool" and
           params["lip_color_finish"]["options"] == ["satin", "matte", "gloss"])
+    check("cosmetrix stubble contract", params["facial_hair_stubble_enabled"]["type"] == "bool" and
+          params["facial_hair_stubble_enabled"]["group"] == "Facial Hair" and
+          params["facial_hair_stubble_enabled"]["tab"] == "Skin" and
+          params["facial_hair_stubble_color"]["type"] == "color" and
+          params["facial_hair_stubble_density"]["max"] == 100 and
+          params["facial_hair_stubble_opacity"]["max"] == 100 and
+          params["facial_hair_stubble_softness"]["max"] == 100 and
+          params["facial_hair_stubble_mode"]["options"] == ["add", "remove"] and
+          params["facial_hair_stubble_mode"]["neutral"] == "add" and
+          params["facial_hair_stubble_removal_strength"]["max"] == 100 and
+          params["facial_hair_stubble_removal_shadow"]["max"] == 100 and
+          params["facial_hair_stubble_removal_detail"]["max"] == 100)
     check("cosmetrix hot profile persistence", all(p["hot_reload"] and p["persist"] == "profile" and
           p["availability"] == "always" for p in cosmetrix))
     cosmetrix_presets = presets["cosmetrix"]
     check("cosmetrix preset order", cosmetrix_presets["order"] ==
           ["Bare", "Natural", "Soft Glam", "Full Glam", "E-Girl", "Gothic",
-           "Androgynous", "Editorial", "CosmoTech"])
+           "Androgynous", "Editorial", "Masculine Stubble", "CosmoTech"])
+    check("masculine stubble preset enabled", cosmetrix_presets["Masculine Stubble"]["cosmetrix_enabled"] is True and
+          cosmetrix_presets["Masculine Stubble"]["facial_hair_stubble_enabled"] is True and
+          cosmetrix_presets["Masculine Stubble"]["facial_hair_stubble_mode"] == "add")
     check("cosmetrix preset completeness", all(
           set(cosmetrix_presets[name]) == {p["id"] for p in cosmetrix}
           for name in cosmetrix_presets["order"]))

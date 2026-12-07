@@ -22,7 +22,7 @@ import zipfile
 SCHEMA_VERSION = 1
 GEOMETRY_HASH = "468852bb6b8b9fe6be9954f62d2097aa07d905ecee83d26988cd8a50c87c1359"
 SOURCE_MANIFEST = "2d6ab40a99c1c02a39e42608bc65b1456074c6dbdeae8c2e8b1f611460f37c9f"
-UPDATE_MANIFEST = "8d71e97f15e80b2b391043cfa18f9954828767deb89180ea703c38cbb65d2e10"
+UPDATE_MANIFEST = "0023039b67defda226cc12c906112c867ab9f08df6a3d6acee1c7fb1d0900207"
 GPEN_SOURCE_MANIFEST = "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857"
 
 MODELS = (
@@ -428,13 +428,117 @@ def check_configuration(report, dot_root, modules, checkpoint_free=False):
             "Repair or re-extract the pinned configuration.")
 
 
-def inference_probe_required(root, info):
+def inference_manifest_rows(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    rows = data.get("files") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return None
+    result = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        rel = str(row.get("path") or "").replace("\\", "/")
+        size = row.get("size")
+        expected = row.get("sha256")
+        if not rel or not isinstance(size, int) or not isinstance(expected, str):
+            return None
+        result[rel] = row
+    return result
+
+
+def inference_critical_paths(rows):
+    """Runtime-affecting files covered by a packaged file manifest.
+
+    The complete manifest is multi-GiB release evidence and is deliberately not
+    rehashed at every startup.  Inference evidence, however, is meaningless if
+    the shell executable, embedded interpreter or direct engine payload changed
+    after the probe.  Those files are small, so they are cheap to rebind here.
+    Direct engine .py/.json payloads are included without hardcoding a version-
+    specific module list; nested __pycache__ entries are intentionally excluded.
+    """
+    required = ["FLUXFORM.exe", "runtime/python.exe"]
+    for rel in sorted(rows):
+        if not rel.startswith("engine/"):
+            continue
+        tail = rel[len("engine/"):]
+        if "/" in tail or tail == "file-manifest.json":
+            continue
+        if tail.endswith(".py") or tail.endswith(".json"):
+            required.append(rel)
+    return required
+
+
+def inference_artifact_problems(root, stamp):
+    artifact = stamp.get("artifact") if isinstance(stamp, dict) else None
+    if not isinstance(artifact, dict):
+        return ["stamp has no artifact binding"]
+    recorded = artifact.get("file_manifest_sha256")
+    if not recorded:
+        return ["stamp does not record the file-manifest hash"]
+    manifest_path = root / "engine" / "file-manifest.json"
+    if not manifest_path.is_file():
+        return ["engine/file-manifest.json is missing"]
+    try:
+        if sha256(manifest_path) != recorded:
+            return ["file-manifest hash changed after validation"]
+    except OSError:
+        return ["engine/file-manifest.json is unreadable"]
+    rows = inference_manifest_rows(manifest_path)
+    if rows is None:
+        return ["engine/file-manifest.json is invalid"]
+    problems = []
+    for rel in inference_critical_paths(rows):
+        row = rows.get(rel)
+        target = root.joinpath(*rel.split("/"))
+        if row is None:
+            problems.append(rel + " missing from file manifest")
+            continue
+        if not target.is_file():
+            problems.append(rel + " missing")
+            continue
+        try:
+            if target.stat().st_size != row["size"] or sha256(target) != row["sha256"]:
+                problems.append(rel + " changed after validation")
+        except OSError:
+            problems.append(rel + " unreadable")
+    return problems
+
+
+def inference_packaged_tree(root):
+    engine = root / "engine"
+    return ((engine / "portable-build.json").is_file() or
+            (engine / "build-input-manifest.json").is_file() or
+            (engine / "file-manifest.json").is_file())
+
+
+def inference_probe_problem(root, info):
     path = root / "diagnostics" / "inference-healthy.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return not (isinstance(data, dict) and data.get("build_id") == info.get("build_id"))
     except (OSError, ValueError):
-        return True
+        return "no readable prior probe evidence"
+    if not (isinstance(data, dict) and data.get("build_id") == info.get("build_id")):
+        return "prior probe evidence describes a different build"
+    # Development staging has no packaged file manifest and uses the stable
+    # build id "development" across frequent recompiles.  Preserve the prior
+    # lightweight behavior there rather than forcing a multi-second CUDA probe
+    # after every csc invocation.  Packaged trees are identified by their build
+    # provenance/manifests and always require artifact-bound schema v2 evidence.
+    if not inference_packaged_tree(root):
+        return None
+    if data.get("schema_version") != 2:
+        return "prior probe evidence predates artifact binding"
+    problems = inference_artifact_problems(root, data)
+    if problems:
+        return "; ".join(problems[:3]) + ("; …" if len(problems) > 3 else "")
+    return None
+
+
+def inference_probe_required(root, info):
+    return inference_probe_problem(root, info) is not None
 
 
 def validate(source=None, rc3=None, root=None, repair=False):
@@ -530,14 +634,15 @@ def validate(source=None, rc3=None, root=None, repair=False):
             "Not run: this checkpoint-free public-core artifact intentionally has no bundled inference checkpoints.",
             "Import required visual dependencies through the dependency center, then run the normal inference startup probe.")
     else:
-        report["inference_probe_required"] = inference_probe_required(root, info)
+        probe_problem = inference_probe_problem(root, info)
+        report["inference_probe_required"] = probe_problem is not None
         if report["inference_probe_required"]:
             add(report, "inference-startup", "Inference startup validation", "warn",
-                "A full SimSwap/GPEN CUDA startup probe is required for this build or repair state.",
+                "A full SimSwap/GPEN CUDA startup probe is required: " + probe_problem + ".",
                 "The GUI will run the probe automatically. No camera is opened.")
         else:
             add(report, "inference-startup", "Inference startup validation", "pass",
-                "A prior model startup probe matches this immutable portable build identifier.")
+                "A prior model startup probe matches this build identifier and the current executable, runtime and engine payload hashes.")
 
     failures = sum(1 for row in report["checks"] if row["status"] == "fail")
     warnings = sum(1 for row in report["checks"] if row["status"] == "warn")

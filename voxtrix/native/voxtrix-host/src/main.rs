@@ -94,7 +94,7 @@ struct SynthDriver {
 }
 
 impl SynthDriver {
-    fn start(cfg: NeuralConfig, telemetry: Arc<SharedTelemetry>, chain: defreal_dsp::ChainParams) -> Result<Self, String> {
+    fn start(cfg: Option<NeuralConfig>, telemetry: Arc<SharedTelemetry>, chain: defreal_dsp::ChainParams) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(AtomicU64::new(0));
         let (voice_tx, voice_rx) = channel::<VoiceParams>();
@@ -113,11 +113,12 @@ impl SynthDriver {
                     Ok(p) => p,
                     Err(_) => return,
                 };
-                let link = match NeuralLink::start(cfg) {
-                    Ok(l) => l,
-                    Err(_) => return,
-                };
-                pump.attach_neural(link);
+                if let Some(cfg) = cfg {
+                    match NeuralLink::start(cfg) {
+                        Ok(link) => pump.attach_neural(link),
+                        Err(_) => pump.enable_neural_failclosed(),
+                    }
+                }
                 let chunk = 240usize;
                 let mut phase = 0.0f32;
                 let mut t = 0u64;
@@ -187,7 +188,10 @@ struct Host {
     started_at: Option<Instant>,
     synth_frames: Option<Arc<AtomicU64>>,
     chain: defreal_dsp::ChainParams,
+    resonant_mode: defreal_dsp::contract::ResonantMode,
+    chain_revision: u64,
     monitor: defreal_audio::engine::MonitorConfig,
+    preview: defreal_audio::opuscope::PreviewConfig,
     tap_capture: TapCapture,
 }
 
@@ -200,7 +204,10 @@ impl Host {
             started_at: None,
             synth_frames: None,
             chain: defreal_dsp::ChainParams::default(),
+            resonant_mode: defreal_dsp::contract::ResonantMode::Legacy,
+            chain_revision: 0,
             monitor: defreal_audio::engine::MonitorConfig::default(),
+            preview: defreal_audio::opuscope::PreviewConfig::default(),
             tap_capture: TapCapture::default(),
         }
     }
@@ -224,23 +231,68 @@ impl Host {
         self.telemetry = Arc::new(SharedTelemetry::new());
     }
 
-    fn start(&mut self, synthetic: bool, input_device: Option<String>, output_device: Option<String>) -> Result<(), String> {
+    fn published_chain(&self) -> defreal_dsp::ChainParams {
+        defreal_dsp::contract::publish_for_mode(&self.chain, self.resonant_mode)
+    }
+
+    fn push_chain(&self) {
+        let published = self.published_chain();
+        match self.mode.as_ref() {
+            Some(Mode::Real(engine)) => engine.set_params(published),
+            Some(Mode::Synth(driver)) => driver.params.store(Arc::new(published)),
+            None => {}
+        }
+    }
+
+    fn commit_chain(&mut self, params: defreal_dsp::ChainParams, mode: defreal_dsp::contract::ResonantMode) {
+        let changed = mode != self.resonant_mode
+            || serde_json::to_value(&self.chain).ok() != serde_json::to_value(&params).ok();
+        self.chain = params;
+        self.resonant_mode = mode;
+        if changed {
+            self.chain_revision = self.chain_revision.saturating_add(1);
+        }
+        self.push_chain();
+    }
+
+    fn chain_message(&self, extra: Value) -> Value {
+        let mut body = defreal_dsp::contract::state_json(&self.chain, self.resonant_mode, self.chain_revision);
+        if let (Some(obj), Some(extra)) = (body.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                obj.insert(key.clone(), value.clone());
+            }
+        }
+        body
+    }
+
+    fn start(&mut self, synthetic: bool, acoustic_only: bool, input_device: Option<String>, output_device: Option<String>) -> Result<(), String> {
         if self.mode.is_some() {
             return Err("already running; stop first".into());
         }
-        let cfg = self.config.clone().ok_or("configure required before start")?;
+        if acoustic_only {
+            self.resonant_mode = defreal_dsp::contract::ResonantMode::Acoustic;
+        }
+        let acoustic = self.resonant_mode == defreal_dsp::contract::ResonantMode::Acoustic;
+        let published = self.published_chain();
         if synthetic {
-            let driver = SynthDriver::start(cfg, self.telemetry.clone(), self.chain.clone())?;
+            let neural = if acoustic { None } else { Some(self.config.clone().ok_or("configure required before start")?) };
+            let driver = SynthDriver::start(neural, self.telemetry.clone(), published)?;
             self.synth_frames = Some(driver.frames.clone());
             self.mode = Some(Mode::Synth(driver));
         } else {
+            let neural = if acoustic {
+                None
+            } else {
+                Some(self.config.clone().ok_or("configure required before start")?)
+            };
             let mut engine = AudioEngine::new();
             self.telemetry = engine.telemetry();
-            engine.set_params(self.chain.clone());
+            engine.set_params(published);
+            engine.set_preview(self.preview);
             engine.start(EngineConfig {
                 input_device,
                 output_device,
-                neural: Some(cfg),
+                neural,
                 ..EngineConfig::default()
             }).map_err(|e| format!("engine start: {e}"))?;
             if self.monitor.enabled {
@@ -273,23 +325,90 @@ impl Host {
         }
     }
 
-    /// Partial chain-param update: only keys present in the message change.
-    /// Applies live to whichever mode is running and persists across restarts.
-    fn set_chain(&mut self, msg: &Value) {
-        if let Some(v) = msg.get("noise_suppress").and_then(|x| x.as_bool()) {
-            self.chain.noise_suppress = v;
+    /// Validated partial chain update. The caller emits the returned document,
+    /// which includes the accepted revision and the canonical state. A rejected
+    /// or empty patch returns Err and does not bump the revision.
+    fn set_chain(&mut self, msg: &Value) -> Result<Value, String> {
+        let update = defreal_dsp::contract::apply_patch(&self.chain, self.resonant_mode, msg)?;
+        self.commit_chain(update.params, update.mode);
+        Ok(self.chain_message(json!({
+            "type": "ack",
+            "cmd": "set_chain",
+            "ok": true,
+            "changed": update.changed,
+            "rejected": update.rejected,
+            "clamped": update.clamped,
+            "unsupported": update.unsupported,
+        })))
+    }
+
+    fn apply_named(&mut self, id: &str) -> Result<Value, String> {
+        let params = defreal_dsp::contract::find_profile(id)
+            .ok_or_else(|| format!("unknown acoustic profile '{id}'"))?;
+        let installed = defreal_dsp::contract::install_preset(&self.chain, params);
+        self.commit_chain(installed, self.resonant_mode);
+        Ok(self.chain_message(json!({
+            "type": "ack",
+            "cmd": "apply_profile",
+            "ok": true,
+            "changed": true,
+            "profile": id,
+        })))
+    }
+
+    fn apply_preset_document(&mut self, document: &Value) -> Result<Value, String> {
+        let unsupported = defreal_dsp::contract::unknown_preset_keys(document);
+        let preset = defreal_dsp::contract::preset_from_value(document)?;
+        let installed = defreal_dsp::contract::install_preset(&self.chain, preset.params);
+        self.commit_chain(installed, self.resonant_mode);
+        Ok(self.chain_message(json!({
+            "type": "ack",
+            "cmd": "apply_preset",
+            "ok": true,
+            "changed": true,
+            "name": preset.name,
+            "factory": preset.factory,
+            "unsupported": unsupported,
+        })))
+    }
+
+    fn reset_acoustics(&mut self) -> Value {
+        let fresh = defreal_dsp::contract::install_preset(&self.chain, defreal_dsp::ChainParams::default());
+        self.commit_chain(fresh, self.resonant_mode);
+        self.chain_message(json!({
+            "type": "ack",
+            "cmd": "reset_acoustics",
+            "ok": true,
+            "changed": true,
+        }))
+    }
+
+    fn set_preview(&mut self, msg: &Value) -> Result<(), String> {
+        let current = self.preview;
+        let bitrate = msg.get("bitrate").and_then(|v| v.as_u64()).map(|v| v as u32).unwrap_or(current.bitrate);
+        let tap = match msg.get("tap").and_then(|v| v.as_str()).unwrap_or("") {
+            "raw" => defreal_audio::opuscope::MonitorTap::Raw,
+            "baseline" => defreal_audio::opuscope::MonitorTap::Baseline,
+            "mastered" => defreal_audio::opuscope::MonitorTap::Mastered,
+            "remote" => defreal_audio::opuscope::MonitorTap::Remote,
+            "delta" => defreal_audio::opuscope::MonitorTap::Delta,
+            "direct" => defreal_audio::opuscope::MonitorTap::Direct,
+            "" => current.tap,
+            other => return Err(format!("unknown codec preview tap '{other}'")),
+        };
+        self.preview = defreal_audio::opuscope::PreviewConfig {
+            enabled: msg.get("enabled").and_then(|v| v.as_bool()).unwrap_or(current.enabled),
+            bitrate,
+            mono: msg.get("mono").and_then(|v| v.as_bool()).unwrap_or(current.mono),
+            encode_baseline: msg.get("encode_baseline").and_then(|v| v.as_bool()).unwrap_or(current.encode_baseline),
+            tap,
+            spectrum: msg.get("spectrum").and_then(|v| v.as_bool()).unwrap_or(current.spectrum),
         }
-        if let Some(v) = msg.get("echo_cancel").and_then(|x| x.as_bool()) {
-            self.chain.echo_cancel = v;
+        .validated();
+        if let Some(Mode::Real(engine)) = self.mode.as_ref() {
+            engine.set_preview(self.preview);
         }
-        if let Some(v) = msg.get("output_delay_ms").and_then(|x| x.as_f64()) {
-            self.chain.output_delay_ms = (v as f32).clamp(0.0, 2000.0);
-        }
-        match self.mode.as_ref() {
-            Some(Mode::Real(engine)) => engine.set_params(self.chain.clone()),
-            Some(Mode::Synth(driver)) => driver.params.store(Arc::new(self.chain.clone())),
-            None => {}
-        }
+        Ok(())
     }
 
     fn set_monitor(&mut self, msg: &Value) -> Result<(), String> {
@@ -401,6 +520,16 @@ impl Host {
             "output_delay_ms": f32::from_bits(tel.output_delay_ms.load(Ordering::Relaxed)),
             "noise_suppress": self.chain.noise_suppress,
             "echo_cancel": self.chain.echo_cancel,
+            "input_peak_db": tel.in_peak_db(),
+            "output_peak_db": tel.out_peak_db(),
+            "proc_avg_us": tel.proc_avg_us(),
+            "resonant_mode": self.resonant_mode.as_str(),
+            "acoustic_bypass": self.published_chain().bypass,
+            "output_mute": self.chain.output_mute,
+            "chain_revision": self.chain_revision,
+            "realism": self.chain.realism,
+            "wet": defreal_dsp::realism::wet_dry(&self.published_chain()),
+            "codec_preview": self.preview.enabled,
             "monitor": {
                 "enabled": self.monitor.enabled,
                 "muted": self.monitor.muted,
@@ -499,9 +628,10 @@ fn main() {
             }
             "start" => {
                 let synthetic = msg.get("synthetic").and_then(|x| x.as_bool()).unwrap_or(false);
+                let acoustic_only = msg.get("acoustic_only").and_then(|x| x.as_bool()).unwrap_or(false);
                 let input = msg.get("input_device").and_then(|x| x.as_str()).map(String::from);
                 let output = msg.get("output_device").and_then(|x| x.as_str()).map(String::from);
-                match host.start(synthetic, input, output) {
+                match host.start(synthetic, acoustic_only, input, output) {
                     Ok(()) => ack(&mut stdout, "start"),
                     Err(e) => err(&mut stdout, "start", e),
                 }
@@ -535,10 +665,57 @@ fn main() {
                     "outputs": outputs,
                 }));
             }
-            "set_chain" => {
-                host.set_chain(&msg);
-                ack(&mut stdout, "set_chain");
+            "set_chain" => match host.set_chain(&msg) {
+                Ok(body) => emit(&mut stdout, &body),
+                Err(e) => err(&mut stdout, "set_chain", e),
+            },
+            "get_chain" => emit(&mut stdout, &host.chain_message(json!({
+                "type": "ack",
+                "cmd": "get_chain",
+                "ok": true,
+            }))),
+            "apply_profile" => {
+                let id = msg.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                match host.apply_named(id) {
+                    Ok(body) => emit(&mut stdout, &body),
+                    Err(e) => err(&mut stdout, "apply_profile", e),
+                }
             }
+            "apply_preset" => {
+                let document = msg.get("preset").cloned().unwrap_or(Value::Null);
+                match host.apply_preset_document(&document) {
+                    Ok(body) => emit(&mut stdout, &body),
+                    Err(e) => err(&mut stdout, "apply_preset", e),
+                }
+            }
+            "validate_preset" => {
+                let document = msg.get("preset").cloned().unwrap_or(Value::Null);
+                match defreal_dsp::contract::preset_from_value(&document) {
+                    Ok(preset) => emit(&mut stdout, &json!({
+                        "type": "ack",
+                        "cmd": "validate_preset",
+                        "ok": true,
+                        "name": preset.name,
+                        "factory": preset.factory,
+                        "description": preset.description,
+                        "params": preset.params,
+                        "unsupported": defreal_dsp::contract::unknown_preset_keys(&document),
+                    })),
+                    Err(e) => err(&mut stdout, "validate_preset", e),
+                }
+            }
+            "reset_acoustics" => emit(&mut stdout, &host.reset_acoustics()),
+            "list_profiles" => emit(&mut stdout, &json!({
+                "type": "ack",
+                "cmd": "list_profiles",
+                "ok": true,
+                "factory": defreal_dsp::contract::factory_catalog(),
+                "conversation": defreal_dsp::contract::profile_catalog(),
+            })),
+            "set_preview" => match host.set_preview(&msg) {
+                Ok(()) => ack(&mut stdout, "set_preview"),
+                Err(e) => err(&mut stdout, "set_preview", e),
+            },
             "set_monitor" => {
                 match host.set_monitor(&msg) {
                     Ok(()) => ack(&mut stdout, "set_monitor"),

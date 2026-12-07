@@ -54,6 +54,11 @@ def fixture_landmarks():
     p[61] = (592, 455); p[291] = (688, 455); p[0] = (640, 438); p[17] = (640, 476)
     p[13] = (640, 450); p[14] = (640, 462)
     p[50] = (560, 405); p[280] = (720, 405); p[172] = (535, 470); p[397] = (745, 470)
+    # Nose protection group.  Without these the nose underside degenerates to
+    # the image origin, which leaves the mustache band without its anatomical
+    # upper boundary and outside the nose protection contract.
+    p[98] = (598, 404); p[97] = (619, 405); p[2] = (640, 406)
+    p[326] = (661, 405); p[327] = (682, 404); p[164] = (640, 388)
     return p
 
 
@@ -93,7 +98,7 @@ def run():
     registry = json.loads((ROOT / "engine" / "parameter_registry.json").read_text(encoding="utf8"))
     params = {row["id"]: row for row in registry["parameters"]}
     cosmetrix_rows = [row for row in registry["parameters"] if row["subsystem"] == "cosmetrix"]
-    check("registry cosmetrix count", len(cosmetrix_rows) == 53, str(len(cosmetrix_rows)))
+    check("registry cosmetrix count", len(cosmetrix_rows) == 62, str(len(cosmetrix_rows)))
     check("registry master neutral disabled", params["cosmetrix_enabled"]["neutral"] is False)
     preset = registry["presets"]["cosmetrix"]
     check("look preset completeness", all(set(preset[name]) == set(p["id"] for p in cosmetrix_rows)
@@ -300,10 +305,191 @@ def run():
         max_cavity = max(max_cavity, diff(moved[450:466, 625:655], source[450:466, 625:655]))
     check("speech mouth cavity stable", max_cavity == 0.0, "max cavity %.3f" % max_cavity)
 
+    # Five o'clock shadow: pigment reaches the jaw band, chin and philtrum
+    # while the vermilion, oral cavity, eyes and nose underside stay clean.
+    stubble_cfg = {"cosmetrix_enabled": True, "facial_hair_stubble_enabled": True,
+                   "facial_hair_stubble_density": 55, "facial_hair_stubble_opacity": 70}
+    stubble_engine = cosmetrix.CosmetrixEngine()
+    stubble_engine.configure(stubble_cfg)
+    rendered = None
+    for _ in range(90):
+        rendered = stubble_engine.apply(source.copy(), points, True)
+    chin = diff(rendered[485:512, 615:665], source[485:512, 615:665])
+    jaw = diff(rendered[425:460, 530:565], source[425:460, 530:565])
+    philtrum = diff(rendered[412:432, 625:655], source[412:432, 625:655])
+    vermilion = diff(rendered[452:464, 625:655], source[452:464, 625:655])
+    cavity = diff(rendered[450:460, 625:655], source[450:460, 625:655])
+    eye = diff(rendered[312:328, 545:585], source[312:328, 545:585])
+    nose = diff(rendered[392:402, 632:648], source[392:402, 632:648])
+    far = diff(rendered[:100, :100], source[:100, :100])
+    check("stubble changes chin", chin > 1.0, "chin %.3f" % chin)
+    check("stubble changes jaw", jaw > 1.0, "jaw %.3f" % jaw)
+    check("stubble changes philtrum", philtrum > 1.0, "philtrum %.3f" % philtrum)
+    check("stubble vermilion protected", vermilion == 0.0, "vermilion %.3f" % vermilion)
+    check("stubble mouth cavity protected", cavity == 0.0, "cavity %.3f" % cavity)
+    check("stubble eye aperture protected", eye == 0.0, "eye %.3f" % eye)
+    check("stubble nose underside protected", nose == 0.0, "nose %.3f" % nose)
+    check("stubble far field untouched", far == 0.0, "far %.3f" % far)
+    check("stubble reported no error", stubble_engine.last_error is None, str(stubble_engine.last_error))
+
+    repeat_a = stubble_engine.apply(source.copy(), points, True)
+    repeat_b = stubble_engine.apply(source.copy(), points, True)
+    check("stubble deterministic repeated render", np.array_equal(repeat_a, repeat_b),
+          "delta %.5f" % diff(repeat_a, repeat_b))
+
+    # Speech articulation must keep pigment out of the enlarging oral cavity:
+    # the lip hole is rebuilt from the articulated landmarks, so the interior
+    # remains byte-stable even though the surrounding mask moves.
+    max_cavity = 0.0
+    for step in range(7):
+        articulated = points.copy()
+        opening = step * 2.2
+        for index in (13, 14, 17):
+            articulated[index, 1] += opening
+        articulated[0, 1] -= opening * .25
+        moved = stubble_engine.apply(source.copy(), articulated, True)
+        max_cavity = max(max_cavity, diff(moved[450:466, 625:655], source[450:466, 625:655]))
+    check("stubble speech mouth cavity stable", max_cavity == 0.0, "max cavity %.3f" % max_cavity)
+
+    # Remove mode clears camera stubble inside the same zone.  The painted
+    # cast and follicles stay off the vermilion, oral cavity, nose and eyes,
+    # and off the cheek chips the clearer uses as its skin reference.
+    def luma_mean(image):
+        sample = image.astype(np.float32)
+        return float((sample[:, :, 0] * 0.114 + sample[:, :, 1] * 0.587 +
+                      sample[:, :, 2] * 0.299).mean())
+
+    def paint_camera_stubble(image):
+        frame = image.copy()
+        regions = ((478, 520, 590, 690), (428, 458, 528, 568), (414, 430, 620, 660))
+        for y0, y1, x0, x1 in regions:
+            patch = frame[y0:y1, x0:x1].astype(np.int16) - 30
+            frame[y0:y1, x0:x1] = np.clip(patch, 0, 255).astype(np.uint8)
+            frame[y0:y1:3, x0:x1:3] = (42, 34, 28)
+        return frame
+
+    stubbled = paint_camera_stubble(source)
+    clear_cfg = {"cosmetrix_enabled": True, "facial_hair_stubble_enabled": True,
+                 "facial_hair_stubble_mode": "remove",
+                 "facial_hair_stubble_removal_strength": 100,
+                 "facial_hair_stubble_removal_shadow": 100,
+                 "facial_hair_stubble_removal_detail": 40,
+                 "facial_hair_stubble_softness": 35}
+    clear_engine = cosmetrix.CosmetrixEngine()
+    clear_engine.configure(clear_cfg)
+    cleared = None
+    for _ in range(90):
+        cleared = clear_engine.apply(stubbled.copy(), points, True)
+    chin_before = luma_mean(stubbled[485:512, 615:665])
+    chin_after = luma_mean(cleared[485:512, 615:665])
+    chin_clean = luma_mean(source[485:512, 615:665])
+    jaw_before = luma_mean(stubbled[430:455, 532:562])
+    jaw_after = luma_mean(cleared[430:455, 532:562])
+    check("stubble removal lifts chin", chin_after > chin_before + 8.0,
+          "before %.2f after %.2f clean %.2f" % (chin_before, chin_after, chin_clean))
+    check("stubble removal lifts jaw", jaw_after > jaw_before + 6.0,
+          "before %.2f after %.2f" % (jaw_before, jaw_after))
+    check("stubble removal moves chin toward skin",
+          abs(chin_after - chin_clean) < abs(chin_before - chin_clean) * 0.55,
+          "remaining %.2f of %.2f" % (abs(chin_after - chin_clean), abs(chin_before - chin_clean)))
+    check("stubble removal vermilion protected",
+          np.array_equal(cleared[452:464, 625:655], stubbled[452:464, 625:655]))
+    check("stubble removal mouth cavity protected",
+          np.array_equal(cleared[450:466, 625:655], stubbled[450:466, 625:655]))
+    check("stubble removal eye aperture protected",
+          np.array_equal(cleared[312:328, 545:585], stubbled[312:328, 545:585]))
+    check("stubble removal nose underside protected",
+          np.array_equal(cleared[392:402, 632:648], stubbled[392:402, 632:648]))
+    check("stubble removal far field untouched",
+          np.array_equal(cleared[:100, :100], stubbled[:100, :100]))
+    check("stubble removal reported no error", clear_engine.last_error is None, str(clear_engine.last_error))
+    clear_a = clear_engine.apply(stubbled.copy(), points, True)
+    clear_b = clear_engine.apply(stubbled.copy(), points, True)
+    check("stubble removal deterministic", np.array_equal(clear_a, clear_b))
+    # Registry defaults, not only the ceiling settings, have to clear a real cast.
+    clear_engine.configure({"cosmetrix_enabled": True, "facial_hair_stubble_enabled": True,
+                            "facial_hair_stubble_mode": "remove"})
+    default_cleared = clear_engine.apply(stubbled.copy(), points, True)
+    default_chin = luma_mean(default_cleared[485:512, 615:665])
+    check("default removal settings lift chin", default_chin > chin_before + 8.0,
+          "before %.2f default %.2f" % (chin_before, default_chin))
+    max_cavity = 0.0
+    for step in range(7):
+        articulated = points.copy()
+        opening = step * 2.2
+        for index in (13, 14, 17):
+            articulated[index, 1] += opening
+        articulated[0, 1] -= opening * .25
+        moved = clear_engine.apply(stubbled.copy(), articulated, True)
+        max_cavity = max(max_cavity, diff(moved[450:466, 625:655], stubbled[450:466, 625:655]))
+    check("stubble removal speech mouth cavity stable", max_cavity == 0.0, "max cavity %.3f" % max_cavity)
+    clean_engine = cosmetrix.CosmetrixEngine()
+    clean_engine.configure(clear_cfg)
+    clean_out = None
+    for _ in range(30):
+        clean_out = clean_engine.apply(source.copy(), points, True)
+    clean_delta = diff(clean_out[485:512, 615:665], source[485:512, 615:665])
+    check("removal leaves clean chin textured", clean_delta < 2.5, "chin delta %.3f" % clean_delta)
+    # Add mode must keep painting.  High removal sliders do not clear.
+    paint_engine = cosmetrix.CosmetrixEngine()
+    paint_engine.configure({"cosmetrix_enabled": True, "facial_hair_stubble_enabled": True,
+                            "facial_hair_stubble_mode": "add",
+                            "facial_hair_stubble_density": 60, "facial_hair_stubble_opacity": 70,
+                            "facial_hair_stubble_removal_strength": 100,
+                            "facial_hair_stubble_removal_shadow": 100})
+    painted = None
+    for _ in range(40):
+        painted = paint_engine.apply(stubbled.copy(), points, True)
+    painted_chin = luma_mean(painted[485:512, 615:665])
+    check("add mode does not lift existing stubble", painted_chin <= chin_before + 1.0,
+          "painted %.2f stubbled %.2f" % (painted_chin, chin_before))
+
+    # Zero-amplitude stubble is configured but inert: no mask work is invoked
+    # and the pixel result is byte-identical to the disabled toggle.
+    zero_cfg = {"cosmetrix_enabled": True,
+                "facial_hair_stubble_enabled": True, "facial_hair_stubble_density": 0,
+                "complexion_blush_enabled": True, "complexion_blush_intensity": 55}
+    off_cfg = dict(zero_cfg)
+    off_cfg["facial_hair_stubble_enabled"] = False
+    zero_engine = cosmetrix.CosmetrixEngine(); zero_engine.configure(zero_cfg)
+    off_engine = cosmetrix.CosmetrixEngine(); off_engine.configure(off_cfg)
+    zero_out = off_out = None
+    for _ in range(5):
+        zero_out = zero_engine.apply(source.copy(), points, True)
+        off_out = off_engine.apply(source.copy(), points, True)
+    stubble_touches = (zero_engine._mask_cache.key_hits.get("stubble_region", 0) +
+                       zero_engine._mask_cache.key_misses.get("stubble_region", 0))
+    check("zero-density stubble skips mask", stubble_touches == 0,
+          "stubble cache touches %d" % stubble_touches)
+    check("zero-density stubble byte parity", np.array_equal(zero_out, off_out),
+          "delta %.5f" % diff(zero_out, off_out))
+    zero_opacity_cfg = dict(zero_cfg)
+    zero_opacity_cfg["facial_hair_stubble_density"] = 55
+    zero_opacity_cfg["facial_hair_stubble_opacity"] = 0
+    zero_opacity = cosmetrix.CosmetrixEngine(); zero_opacity.configure(zero_opacity_cfg)
+    zero_opacity_out = None
+    for _ in range(5):
+        zero_opacity_out = zero_opacity.apply(source.copy(), points, True)
+    opacity_touches = (zero_opacity._mask_cache.key_hits.get("stubble_region", 0) +
+                       zero_opacity._mask_cache.key_misses.get("stubble_region", 0))
+    check("zero-opacity stubble skips mask", opacity_touches == 0,
+          "stubble cache touches %d" % opacity_touches)
+    check("zero-opacity stubble byte parity", np.array_equal(zero_opacity_out, off_out),
+          "delta %.5f" % diff(zero_opacity_out, off_out))
+
+    # Master-off stubble configuration never executes, returning the exact
+    # input object like every other fully inactive cosmetic state.
+    master_off = cosmetrix.CosmetrixEngine()
+    master_off.configure({"facial_hair_stubble_enabled": True,
+                          "facial_hair_stubble_density": 60, "facial_hair_stubble_opacity": 60})
+    exact_input = source.copy()
+    master_off_out = master_off.apply(exact_input, points, True)
+    check("stubble master-off exact-input bypass", master_off_out is exact_input)
+
     cfg = {"cosmetrix_enabled": True, "complexion_foundation_enabled": True,
            "complexion_blush_enabled": True, "lip_color_enabled": True,
            "lip_color_opacity": 70, "eyeshadow_enabled": True,
-           "eyebrow_enabled": True}
+           "eyebrow_enabled": True, "facial_hair_stubble_enabled": True}
     engine.configure(cfg)
     advanced_rendered = None
     for _ in range(6):

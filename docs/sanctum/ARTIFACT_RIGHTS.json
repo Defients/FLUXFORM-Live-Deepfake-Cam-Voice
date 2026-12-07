@@ -151,6 +151,22 @@
       "replacement_qualification": "not-a-candidate"
     },
     {
+      "id": "deffy-starter-voice",
+      "kind": "model-weights+faiss-index",
+      "artifact": "voxtrix/voices/deffy/{deffy.pth,deffy.index}",
+      "sha256": "c8db495c…38f3 / 9acfeadd…6397",
+      "upstream": "owner-designated FLUXFORM starter voice",
+      "license": "owner-designated bundled artifact; authoritative grant/provenance pending",
+      "classification": "UNVERIFIED",
+      "distribution": "bundled into the VOXTRIX add-on only after release-owner attestation; not source-exported",
+      "use_rights": "unverified",
+      "redistribution_rights": "unverified",
+      "commercial_rights": "unverified",
+      "public_core_eligible": false,
+      "private_full_eligible": true,
+      "replacement_qualification": "release-attestation-required"
+    },
+    {
       "id": "gpen-implementation",
       "kind": "code",
       "artifact": "vendor/dot/src/dot/gpen/{__init__.py,__init_paths.py,align_faces.py,face_enhancement.py,face_model/}",

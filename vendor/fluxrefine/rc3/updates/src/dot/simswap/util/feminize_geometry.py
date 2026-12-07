@@ -15,8 +15,18 @@ single detection pass + one ``cv2.remap`` — no context creation overhead.
 under the nose. The nasal bridge and tip are not moved.
 """
 
+from functools import lru_cache
+
 import cv2
 import numpy as np
+_clip = np.core.umath.clip
+
+
+@lru_cache(maxsize=16)
+def _full_grid(h, w):
+    grid = np.mgrid[:h, :w].astype(np.float32)
+    grid.flags.writeable = False
+    return grid
 
 from dot.simswap.mediapipe.utils.mediapipe_landmarks import MediaPipeLandmarks
 from dot.fluxscope import run_stage
@@ -62,7 +72,7 @@ _RIGHT_EYE = MediaPipeLandmarks.RIGHT_EYE_OUTER
 
 def _smoothstep(t):
     """Hermite smoothstep: 0 at t=0, 1 at t=1, smooth in between."""
-    t = np.clip(t, 0.0, 1.0)
+    t = _clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -227,7 +237,7 @@ class FeminizeGeometryWarper:
         h_falloff = np.exp(-(dx ** 2) / (2.0 * h_sigma ** 2))
 
         # --- horizontal displacement: narrow jaw + thin neck ---------------
-        jaw_weight = np.clip(
+        jaw_weight = _clip(
             1.0 - (abs_y - chin_y) / (face_width * 0.25), 0, 1
         )
         narrow = jaw_narrow * jaw_weight + neck_thin * (1.0 - jaw_weight)
@@ -308,7 +318,7 @@ class FeminizeGeometryWarper:
         bx = np.minimum(x_grid, (sw - 1) * DS - x_grid)
         by = np.minimum(y_grid, (sh - 1) * DS - y_grid)
         border = np.minimum(bx, by) / max(0.08 * min(crop_w, crop_h), 1.0)
-        border = _smoothstep(np.clip(border, 0.0, 1.0))
+        border = _smoothstep(_clip(border, 0.0, 1.0))
         displacement_x = displacement_x * border
         displacement_y = displacement_y * border
 
@@ -325,7 +335,7 @@ class FeminizeGeometryWarper:
             displacement_y = cv2.resize(displacement_y, (crop_w, crop_h),
                                         interpolation=cv2.INTER_LINEAR)
 
-        full_y, full_x = np.mgrid[:crop_h, :crop_w].astype(np.float32)
+        full_y, full_x = _full_grid(crop_h, crop_w)
         map_x = full_x + displacement_x
         map_y = full_y + displacement_y
 
@@ -465,7 +475,7 @@ def _feature_moves(pts, origin, axis, down, eye_dist, strength, pose_gate=1.0):
     scale = float(strength)
     gap = mouth_lat - nose_lat
     nose_move = 0.0
-    mouth_move = float(np.clip(-gap * scale, -cap, cap))
+    mouth_move = float(_clip(-gap * scale, -cap, cap))
     wing = abs(
         _lat(pts[LM_NOSE_LEFT], origin, axis)
         - _lat(pts[LM_NOSE_RIGHT], origin, axis)
@@ -507,7 +517,7 @@ def _midline_displacement(h, w, geom):
     ramp — the ramp itself is never resized, which is what shifted the jaw
     warp by about (DS-1)/2 px.
     """
-    yg, xg = np.mgrid[:h, :w].astype(np.float32)
+    yg, xg = _full_grid(h, w)
     origin = geom["origin"]
     axis = geom["axis"]
     down = geom["down"]
@@ -548,7 +558,7 @@ def _midline_displacement(h, w, geom):
     bx = np.minimum(xg, (w - 1) - xg)
     by = np.minimum(yg, (h - 1) - yg)
     border = np.minimum(bx, by) / max(0.08 * min(h, w), 1.0)
-    border = _smoothstep(np.clip(border, 0.0, 1.0))
+    border = _smoothstep(_clip(border, 0.0, 1.0))
     disp_x = (disp_x * border).astype(np.float32)
     disp_y = (disp_y * border).astype(np.float32)
     return disp_x, disp_y
@@ -632,7 +642,7 @@ def align_midline(image, landmarks, strength=1.0, smoother=None, philtrum=None, 
             return image
         disp_x, disp_y = extra
         h, w = image.shape[:2]
-        full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
+        full_y, full_x = _full_grid(h, w)
         return run_stage(
             instrument_scope, "midline_remap", cv2.remap,
             image,
@@ -650,7 +660,7 @@ def align_midline(image, landmarks, strength=1.0, smoother=None, philtrum=None, 
             return image
         disp_x, disp_y = extra
         h, w = image.shape[:2]
-        full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
+        full_y, full_x = _full_grid(h, w)
         return cv2.remap(
             image,
             full_x + disp_x,

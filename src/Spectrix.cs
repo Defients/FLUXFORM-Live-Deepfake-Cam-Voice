@@ -569,6 +569,25 @@ namespace Fluxform
             Add(output, Ellipse(center, 74, 45));
         }
 
+        private static void AddStubbleZone(List<GraphicsPath> output)
+        {
+            // Mirrors the COSMETRIX stubble region: the beard follows the jaw
+            // oval from sideburn to sideburn and closes across the upper-lip
+            // contour, while the mustache band spans the nose underside to the
+            // upper lip.  The lip polygon sits entirely inside the beard
+            // polygon, so alternate fill subtracts it cleanly there; the
+            // mustache band already follows the lip contour as its lower
+            // boundary and needs no hole.
+            int[] chain = { 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+                148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 61, 37, 0, 267, 291 };
+            var beard = new GraphicsPath { FillMode = FillMode.Alternate };
+            beard.AddPolygon(LandmarkPath(chain).ToArray());
+            beard.AddPolygon(LandmarkPath(LipsOuter).ToArray());
+            Add(output, beard);
+            int[] mustache = { 61, 98, 97, 2, 326, 327, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185 };
+            Add(output, Polygon(LandmarkPath(mustache)));
+        }
+
         private static void AddEyeSystem(List<GraphicsPath> output, bool anatomicalLeft)
         {
             int[] upper = anatomicalLeft ? LeftUpperLid : RightUpperLid;
@@ -703,6 +722,7 @@ namespace Fluxform
                         Add(output, Ellipse(Offset(Point(50), -4, 7), 39, 27));
                         Add(output, Ellipse(Offset(Point(280), 4, 7), 39, 27)); break;
                     case "freckle_zone": AddFreckleZone(output); break;
+                    case "stubble_zone": AddStubbleZone(output); break;
                     case "eyeshadow_zone":
                         Add(output, Ellipse(Offset(Mid(159), -1, -13), 35, 12));
                         Add(output, Ellipse(Offset(Mid(386), 1, -13), 35, 12)); break;
@@ -730,7 +750,7 @@ namespace Fluxform
         {
             EnsureLoaded();
             if (!Available) throw new InvalidOperationException("SPECTRIX anatomy unavailable: " + loadError);
-            foreach (string region in new[] { "outer_canthus", "inner_canthus", "upper_eyelid", "lower_eyelid", "iris", "sclera", "upper_lip", "lower_lip", "philtrum", "perioral", "jawline", "chin", "cheeks" })
+            foreach (string region in new[] { "outer_canthus", "inner_canthus", "upper_eyelid", "lower_eyelid", "iris", "sclera", "upper_lip", "lower_lip", "philtrum", "perioral", "jawline", "chin", "cheeks", "stubble_zone" })
                 if (Build(new[] { region }).Count == 0)
                     throw new InvalidOperationException("SPECTRIX fixture region produced no geometry: " + region);
 
@@ -847,9 +867,9 @@ namespace Fluxform
             {
                 targetKey = nextKey;
                 visibility.Snap(0);
-                visibility.To(1, Motion.HoverMs);
+                visibility.To(1, Motion.AnatomicalMs);
             }
-            else visibility.To(1, 70);
+            else visibility.To(1, Motion.ToggleMs);
             Invalidate();
         }
 
@@ -862,7 +882,7 @@ namespace Fluxform
             title = "Anatomical awareness ready";
             explanation = "Hover a refinement control to see its anatomical influence. SPECTRIX is available while offline and never appears in live output.";
             classification = accuracy = "";
-            visibility.To(0, 105);
+            visibility.To(0, Motion.AnatomicalMs);
             Invalidate();
         }
 
@@ -943,9 +963,9 @@ namespace Fluxform
                             bounds.Height * .84f, bounds.Height * .84f);
                     using (var fill = new PathGradientBrush(face))
                     {
-                        fill.CenterPoint = center;
-                        fill.CenterColor = Color.FromArgb(112, 104, 138);
-                        fill.SurroundColors = new[] { Color.FromArgb(52, 42, 62) };
+                        fill.CenterPoint = new PointF(center.X - bounds.Width * .06f, center.Y - bounds.Height * .08f);
+                        fill.CenterColor = Color.FromArgb(168, 150, 176);
+                        fill.SurroundColors = new[] { Color.FromArgb(46, 34, 58) };
                         g.FillPath(fill, face);
                     }
 
@@ -953,19 +973,21 @@ namespace Fluxform
                     g.SetClip(face);
                     try
                     {
-                        using (var light = new SolidBrush(Color.FromArgb(12, 237, 234, 230)))
+                        using (var light = new SolidBrush(Color.FromArgb(36, 237, 234, 230)))
                         {
-                            PointF forehead = lm(10), chin = lm(152);
-                            g.FillEllipse(light, forehead.X - 64 * scale, forehead.Y - 6 * scale, 128 * scale, 53 * scale);
-                            g.FillEllipse(light, chin.X - 42 * scale, chin.Y - 20 * scale, 84 * scale, 37 * scale);
+                            PointF forehead = lm(10), chin = lm(152), bridge = lm(6);
+                            g.FillEllipse(light, forehead.X - 72 * scale, forehead.Y - 20 * scale, 144 * scale, 68 * scale);
+                            g.FillEllipse(light, bridge.X - 7 * scale, bridge.Y - 10 * scale, 14 * scale, 36 * scale);
+                            g.FillEllipse(light, chin.X - 30 * scale, chin.Y - 12 * scale, 60 * scale, 22 * scale);
                         }
-                        using (var shade = new SolidBrush(Color.FromArgb(14, 7, 7, 11)))
+                        using (var shade = new SolidBrush(Color.FromArgb(44, 7, 7, 11)))
                         {
-                            PointF rightCheek = lm(93), leftCheek = lm(323);
-                            g.FillEllipse(shade, rightCheek.X - 40 * scale, rightCheek.Y - 16 * scale, 80 * scale, 48 * scale);
-                            g.FillEllipse(shade, leftCheek.X - 40 * scale, leftCheek.Y - 16 * scale, 80 * scale, 48 * scale);
+                            PointF rightCheek = lm(93), leftCheek = lm(323), jaw = lm(152);
+                            g.FillEllipse(shade, rightCheek.X - 40 * scale, rightCheek.Y - 8 * scale, 80 * scale, 48 * scale);
+                            g.FillEllipse(shade, leftCheek.X - 40 * scale, leftCheek.Y - 8 * scale, 80 * scale, 48 * scale);
+                            g.FillEllipse(shade, jaw.X - 50 * scale, jaw.Y - 6 * scale, 100 * scale, 28 * scale);
                         }
-                        using (var nosePen = new Pen(Color.FromArgb(61, 190, 184, 201), 1.05f))
+                        using (var nosePen = new Pen(Color.FromArgb(88, 214, 206, 220), 1.15f))
                         {
                             g.DrawCurve(nosePen, new[] { lm(168), lm(197), lm(4), lm(2) }, .35f);
                             PointF nl = lm(98), nr = lm(327);
@@ -975,7 +997,7 @@ namespace Fluxform
                     }
                     finally { g.Restore(faceClipState); }
 
-                    using (var meshPen = new Pen(Color.FromArgb(17, 150, 134, 176), .55f))
+                    using (var meshPen = new Pen(Color.FromArgb(46, 186, 168, 214), .62f))
                         foreach (var edge in SpectrixGeometry.Tessellation)
                             g.DrawLine(meshPen, map(SpectrixGeometry.Point(edge[0])), map(SpectrixGeometry.Point(edge[1])));
 
@@ -1011,14 +1033,16 @@ namespace Fluxform
                             g.SetClip(apertureClip);
                             try
                             {
-                                using (var brush = new SolidBrush(Color.FromArgb(72, 53, 108, 116)))
-                                    g.FillPath(brush, iris);
                                 RectangleF ib = iris.GetBounds();
-                                using (var pupil = new SolidBrush(Color.FromArgb(170, 7, 7, 11)))
-                                    g.FillEllipse(pupil, ib.Left + ib.Width * .36f, ib.Top + ib.Height * .36f, ib.Width * .28f, ib.Height * .28f);
-                                using (var glint = new SolidBrush(Color.FromArgb(92, 237, 234, 230)))
-                                    g.FillEllipse(glint, ib.Left + ib.Width * .61f, ib.Top + ib.Height * .22f,
-                                        Math.Max(1.1f, ib.Width * .075f), Math.Max(1.1f, ib.Height * .075f));
+                                using (var brush = new SolidBrush(Color.FromArgb(210, 28, 64, 78)))
+                                    g.FillEllipse(brush, ib.Left, ib.Top, ib.Width, ib.Height);
+                                using (var brush = new SolidBrush(Color.FromArgb(180, 72, 132, 138)))
+                                    g.FillEllipse(brush, ib.Left + ib.Width * .18f, ib.Top + ib.Height * .16f, ib.Width * .64f, ib.Height * .64f);
+                                using (var pupil = new SolidBrush(Color.FromArgb(230, 6, 6, 10)))
+                                    g.FillEllipse(pupil, ib.Left + ib.Width * .36f, ib.Top + ib.Height * .34f, ib.Width * .28f, ib.Height * .30f);
+                                using (var glint = new SolidBrush(Color.FromArgb(150, 237, 234, 230)))
+                                    g.FillEllipse(glint, ib.Left + ib.Width * .58f, ib.Top + ib.Height * .24f,
+                                        Math.Max(1.2f, ib.Width * .09f), Math.Max(1.2f, ib.Height * .09f));
                             }
                             finally { g.Restore(eyeClipState); }
                         }
@@ -1044,8 +1068,20 @@ namespace Fluxform
                         }
                     }
 
-                    using (var outline = new Pen(Color.FromArgb(106, 237, 234, 230), 1.15f))
+                    using (var outline = new Pen(Color.FromArgb(150, 237, 234, 230), 1.35f))
                         g.DrawPath(outline, face);
+                    int tick = Math.Max(8, (int)(10 * Math.Min(scale, 2f)));
+                    using (var pen = new Pen(Color.FromArgb(90, 176, 146, 102), 1f))
+                    {
+                        g.DrawLine(pen, 8, 8, 8 + tick, 8);
+                        g.DrawLine(pen, 8, 8, 8, 8 + tick);
+                        g.DrawLine(pen, bounds.Width - 9, 8, bounds.Width - 9 - tick, 8);
+                        g.DrawLine(pen, bounds.Width - 9, 8, bounds.Width - 9, 8 + tick);
+                        g.DrawLine(pen, 8, bounds.Height - 9, 8 + tick, bounds.Height - 9);
+                        g.DrawLine(pen, 8, bounds.Height - 9, 8, bounds.Height - 9 - tick);
+                        g.DrawLine(pen, bounds.Width - 9, bounds.Height - 9, bounds.Width - 9 - tick, bounds.Height - 9);
+                        g.DrawLine(pen, bounds.Width - 9, bounds.Height - 9, bounds.Width - 9, bounds.Height - 9 - tick);
+                    }
                     foreach (string name in new[] { "left_eye", "right_eye", "lips" })
                     using (var pen = new Pen(Color.FromArgb(name == "lips" ? 92 : 76, 237, 234, 230), name == "lips" ? .95f : .82f))
                         foreach (var edge in SpectrixGeometry.Contour(name))
@@ -1156,19 +1192,21 @@ namespace Fluxform
             using (var pen = new Pen(Ui.StructureSoft, 1))
                 g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
-            string stateText = suspended ? "LIVE / SPECTRIX SUSPENDED" :
-                state == SpectrixPresentationState.CategoryInfluence ? "OFFLINE / CATEGORY INFLUENCE" :
-                state == SpectrixPresentationState.ParameterInfluence ? "OFFLINE / PARAMETER INFLUENCE" :
-                state == SpectrixPresentationState.GlobalControl ? "OFFLINE / GLOBAL CONTROL" :
-                state == SpectrixPresentationState.NoLocalInfluence ? "OFFLINE / NO LOCAL INFLUENCE" :
-                state == SpectrixPresentationState.ReferenceUnavailable ? "OFFLINE / REFERENCE UNAVAILABLE" :
-                "OFFLINE / READY";
+            string stateText = suspended ? "Paused while live" :
+                state == SpectrixPresentationState.CategoryInfluence ? "Region influence" :
+                state == SpectrixPresentationState.ParameterInfluence ? "Control influence" :
+                state == SpectrixPresentationState.GlobalControl ? "Whole-face control" :
+                state == SpectrixPresentationState.NoLocalInfluence ? "No local influence" :
+                state == SpectrixPresentationState.ReferenceUnavailable ? "Reference unavailable" :
+                "Ready";
+            TextRenderer.DrawText(g, "SPECTRIX", Ui.BrandSub, new Rectangle(14, 8, 120, 16),
+                Ui.Rupture, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             if (Width < 330)
-                TextRenderer.DrawText(g, stateText, Ui.BrandSub, new Rectangle(14, 28, Width - 28, 15),
-                    suspended ? Ui.Error : Ui.Gold, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, stateText, Ui.SmallStrong, new Rectangle(14, 26, Width - 28, 16),
+                    suspended ? Ui.Error : Ui.Gold, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             else
-                TextRenderer.DrawText(g, stateText, Ui.BrandSub, new Rectangle(Width - 218, 10, 202, 16),
-                    suspended ? Ui.Error : Ui.Gold, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, stateText, Ui.SmallStrong, new Rectangle(Width - 240, 8, 224, 16),
+                    suspended ? Ui.Error : Ui.Gold, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
             Rectangle bounds = AnatomyBounds();
             if (!SpectrixGeometry.Available)

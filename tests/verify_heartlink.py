@@ -1,5 +1,6 @@
 """Run the actual pinned GPU pipeline with generated input in place of a physical camera."""
 import argparse
+import os
 import contextlib
 import datetime
 import hashlib
@@ -229,7 +230,8 @@ def main():
     commands = SimpleNamespace(stop=threading.Event(), current=(1, {}))
     opts = SimpleNamespace(mode="replace", source=opt.source.resolve(), rc3=opt.rc3.resolve(),
                            avatar=avatar, device="cam-" + "0" * 24, backend="auto",
-                           width=width, height=height, fps=60, gpen=70)
+                           width=width, height=height, fps=60, gpen=70,
+                           overlap=os.environ.get("FLUXFORM_TEST_OVERLAP", "off"))
     events = []
     frames = [0]
     metric_rows = []

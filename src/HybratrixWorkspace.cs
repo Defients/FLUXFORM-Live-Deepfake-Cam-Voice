@@ -47,11 +47,13 @@ namespace Fluxform
         private void HybratrixRefreshRow()
         {
             if (hybratrixRow == null) return;
-            bool on = HybratrixEnabled() && !HybratrixNeutral();
-            string detail = !HybratrixEnabled() ? "Settings retained" :
-                HybratrixNeutral() ? "No processing cost" : "Whole frame · software";
-            hybratrixRow.SetContent("HYBRATRIX", HybratrixValue(), detail,
-                on ? Ui.Cyan : Ui.Muted, Ui.Faint, HybratrixEnabled());
+            bool enabled = HybratrixEnabled();
+            bool neutral = !enabled || HybratrixNeutral();
+            string value = !enabled ? "Off" : HybratrixNeutral() ? "On · neutral" : HybratrixValue();
+            string detail = !enabled ? "Values retained" :
+                HybratrixNeutral() ? "Enabled, no visible light" : "Lighting · whole frame";
+            hybratrixRow.SetContent("Lighting", value, detail,
+                neutral ? Ui.Muted : Ui.Cyan, Ui.Faint, enabled && !HybratrixNeutral());
             hybratrixRow.Selected = editor == EditHybratrix;
             updatingLookToggles = true;
             hybratrixRow.Toggle.Checked = HybratrixEnabled();
@@ -72,10 +74,10 @@ namespace Fluxform
         {
             hybratrixAdjusting = false;
             hybratrixRedrawPending = false;
-            InspectorTitle("HYBRATRIX", "Camera & effects. Hardware controls change your physical camera; lighting shapes the finished frame.");
-            TextBlock("CAMERA", Ui.Muted, 8);
+            InspectorTitle("Lighting", "HYBRATRIX shapes the finished frame in software. Hardware controls change the physical camera and are separate.");
+            TextBlock("Physical camera", Ui.Muted, 8);
             DrawHybratrixCamera();
-            TextBlock("LIGHTING", Ui.Muted, 8);
+            TextBlock("Software lighting", Ui.Muted, 8);
             bool on = HybratrixEnabled();
             string state = !on ? "Bypassed. Your values are kept and nothing is processed." :
                 HybratrixNeutral() ? "Neutral. Nothing is processed, so there is no processing cost." :

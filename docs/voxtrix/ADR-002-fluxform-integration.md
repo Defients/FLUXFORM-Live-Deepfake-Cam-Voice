@@ -35,8 +35,9 @@ integration and synthetic validation are the available evidence here.
    with the UX surfacing state distinctly (converting / degraded / silent-safe / error).
 5. **Identity model:** voice parameters (model reference, pitch, formant, index ratio,
    rms mix, quality profile) become part of the FLUXFORM profile/identity document so a
-   visual+vocal identity is recalled atomically. Model files remain user data — never
-   bundled, always preflighted by `model_security` inside the worker.
+   visual+vocal identity is recalled atomically. User model files remain user data;
+   the reviewed `voxtrix/voices/deffy` starter voice is the sole bundled fallback and
+   every model is still preflighted by `model_security` inside the worker.
 6. **Output boundary:** the transmission endpoint (virtual cable) is selected as the
    engine output device; monitor/headphone tap uses the existing DefReal monitor branch.
    Cable installation/routing remains a user or installer responsibility.

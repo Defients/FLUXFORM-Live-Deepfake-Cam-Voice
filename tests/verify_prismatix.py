@@ -113,6 +113,9 @@ def main():
           'Motion.ApplyMode(selectedMotion)' in settings)
     check("operating-system reduced-motion preference honored",
           "SystemParametersInfo" in motion and "OperatingSystemDefault" in portal)
+    check("motion mode transitions complete in-flight channels",
+          "internal void Complete" in motion and "channels[i].Complete()" in motion and
+          "ValidateMotionModeCompletion(cases)" in validation)
     check("destination selection uses interruptible spatial motion",
           "selectionMotion" in prism and "CurrentSelectionBounds" in prism and
           "Motion.ToggleMs" in prism)
@@ -219,9 +222,81 @@ def main():
           "ActivateDirectorCue(0)" in validation and
           "director cue recovery crossfaded" in validation)
 
+    # ---- measured Transform FPS footer pacing invariants ----
+    check("studio Transform footer uses measured pace semantics",
+          "TransformPaceAnalyzer.Analyze(metricHistory, fps)" in studio_surface and
+          "Color paceColor = transformStalled ? Ui.Error" in studio_surface and
+          "TransformPaceColor(transformPace)" in studio_surface and
+          "TransformPaceState.Steady" in studio_surface and
+          "TransformPaceState.Uneven" in studio_surface and
+          "TransformPaceState.Underperforming" in studio_surface)
+    check("studio Transform footer deterministic validation is wired",
+          "ValidateTransformPaceAuthoring(cases)" in validation and
+          "negotiated 30 fps cap" in validation and
+          "frame-pacing tail window" in validation)
+
     check("asynchronous voice endpoint notices cannot occlude foreign destinations",
           'text.StartsWith("Voice endpoints:", StringComparison.Ordinal)' in shell and
           "destination != DestVoice" in shell)
+
+    voice_workspace = read("src/VoiceWorkspace.cs")
+    tap_probe = voice_workspace.split("var status = await Task.Run(delegate", 1)[1].split("if (status.State", 1)[0] \
+        if "var status = await Task.Run(delegate" in voice_workspace else ""
+    timer_probe = voice_workspace.split("voiceTimer.Tick += delegate", 1)[1].split("voiceTimer.Start()", 1)[0] \
+        if "voiceTimer.Tick += delegate" in voice_workspace else ""
+    check("voice tap status polling serializes through the host lock",
+          "lock (voiceHostLock)" in tap_probe and "return voxtrix.GetTapStatus()" in tap_probe and
+          "Voice conversion stopped" in tap_probe)
+    check("voice telemetry timer serializes through the host lock without blocking the UI",
+          "Monitor.TryEnter(voiceHostLock)" in timer_probe and "voxtrix.RequestTelemetry()" in timer_probe and
+          "Monitor.Exit(voiceHostLock)" in timer_probe)
+    voice_studio = read("src/VoiceStudio.cs")
+    addon_builder = read("packaging/build_voxtrix_addon.py")
+    check("bundled starter voice is an explicit addon payload",
+          'DEFAULT_VOICE_REL = Path("voices") / "deffy"' in addon_builder and
+          "copy_default_voice" in addon_builder and '"default_voice"' in addon_builder)
+    check("voice shell falls back to bundled starter only while unconfigured",
+          "VoiceBundledModel" in voice_workspace and "VoiceApplyBundledDefault();" in voice_workspace and
+          'Path.Combine("voices", "deffy", "deffy.pth")' in voice_workspace and
+          "VoiceApplyBundledDefault();" in voice_studio and "bundled starter" in voice_studio)
+
+    # ---- recent voice-model library ----
+    check("dropdown primitive caps popup rows with a preserving default",
+          "MaxPopupRows" in designsystem and "MaxPopupRows = 9;" in designsystem and
+          "Math.Max(1, MaxPopupRows)" in designsystem)
+    check("dropdown placeholder and per-row accessory plumbing exist",
+          "PlaceholderText" in designsystem and "ItemHasAccessory" in designsystem and
+          "ItemAccessoryInvoked" in designsystem and "ItemAccessoryBounds" in designsystem and
+          "RowHasAccessory" in designsystem)
+    check("dropdown accessory never commits and supports keyboard invocation",
+          "Keys.F2" in designsystem and "Keys.Apps" in designsystem and
+          "invokeAccessory" in designsystem)
+    check("voice model picker shows five rows with placeholder and accessories",
+          "MaxPopupRows = 5" in voice_studio and "PlaceholderText = VoiceBrowseItem" in voice_studio and
+          "voiceModelBox.ItemHasAccessory" in voice_studio)
+    check("voice model library is a bounded deduplicated MRU",
+          "VoiceModelHistoryLimit = 12" in voice_workspace and
+          "RememberVoiceModel" in voice_workspace and
+          "VoicePathEqual(voiceModelHistory[i].ModelPath, path)" in voice_workspace)
+    check("voice model history persists strictly inside the private preferences document",
+          '"voice_model_history"' in preferences and "SerializeVoiceModelHistory" in preferences and
+          "LoadVoiceModelHistory" in voice_workspace and
+          "MaxCharactersInDocument = 65536" in preferences)
+    check("voice model history seeds from the legacy singular preference",
+          'values.TryGetValue("voice_model_history", out voiceText)' in preferences)
+    check("voice model file rename migrates identity references atomically",
+          "RenameVoiceModelFile" in voice_workspace and "VoiceIdentitiesUsingModel" in voice_workspace and
+          "IdentityStore.PortableReference(root, target)" in voice_workspace and
+          "WriteAtomicBytes(item.Path, originalBytes)" in voice_workspace and
+          "bundled starter voice is application content" in voice_workspace)
+    check("voice model gear menu offers safe nickname and guarded file rename",
+          "Rename display nickname" in voice_studio and "Rename model file" in voice_studio and
+          "Copy full path" in voice_studio and "Remove from history" in voice_studio)
+    check("voice model library deterministic authoring validation is wired",
+          "ValidateVoiceModelLibrary(cases)" in validation and
+          "did not cap at five rows" in validation and
+          "did not migrate the identity reference" in validation and
+          "accessory committed a selection" in validation)
     # ---- FLUX//TEMPO performance intelligence invariants ----
     tempo = read("src/Tempo.cs")
     build = read("Build.ps1")
@@ -264,7 +339,7 @@ def main():
                   "DetectCosmetrixLook()", "WriteCosmetrixLookFile", "Alpha3Probe"):
         check("alpha3 validates " + probe.split("(")[0], probe in validation)
     check("alpha3 registry count current",
-          "Registry.Params.Length != 155" in validation and "expected 155" in validation)
+          "Registry.Params.Length != 164" in validation and "expected 164" in validation)
 
     # ---- camera picker backend tabs + first-run tips ----
     check("camera picker splits backends into ordered tabs",
@@ -281,12 +356,17 @@ def main():
     check("backend split wired into settings and onboarding pickers",
           "ConfigureCameraPicker" in read("src/Settings.cs") and
           "ConfigureCameraPicker" in read("src/Onboarding.cs"))
-    check("tips preference persisted and gates tooltips",
+    check("tips preference persisted while hover help remains independent",
           "tips_enabled" in preferences and "tips_seen" in preferences and
           "ApplyTipsPreference" in preferences and "FirstRunTip" in preferences and
-          "MarkTipSeen" in preferences)
+          "MarkTipSeen" in preferences and "hints.Active = true" in preferences and
+          "Ui.SharedTooltip().Active = true" in preferences)
     check("tips toggle lives in the workspace settings section",
           '"Show tips"' in refinement and "ApplyTipsPreference" in refinement)
+    check("slider reset guidance moved to first adjustment tip",
+          "TipSliderReset" in portal and "ShowSliderResetTip" in preferences and
+          "portal.ShowSliderResetTip(slider)" in read("src/DesignSystem.cs") and
+          "Double-click the slider to reset" not in read("src/DesignSystem.cs"))
     check("camera backend tip id pinned",
           'TipCameraBackend = "camera_backend"' in read("src/Portal.cs"))
 

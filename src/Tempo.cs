@@ -38,6 +38,172 @@ namespace Fluxform
         public readonly List<TempoAdvice> Advice = new List<TempoAdvice>();
     }
 
+    internal enum TransformPaceState { Unavailable, Warming, Steady, Uneven, Underperforming }
+
+    internal sealed class TransformPaceAssessment
+    {
+        public TransformPaceState State = TransformPaceState.Unavailable;
+        public double TargetFps;
+        public double MeanFps;
+        public double MinFps;
+        public double MaxFps;
+        public int Samples;
+        public int SevereDrops;
+        public bool PacingUneven;
+    }
+
+    // Compact footer assessment over the same measured telemetry rows used by
+    // FLUXSCOPE/TEMPO.  It is intentionally pure and conservative: startup,
+    // telemetry discontinuities and deliberate non-transforming presentation
+    // states never become invented performance faults, while persistent
+    // undershoot and repeated drops are distinguished from transient jitter.
+    internal static class TransformPaceAnalyzer
+    {
+        private const int WindowSamples = 4;
+        private const int MinimumSamples = 3;
+        private const double TelemetryGapBoundarySeconds = 2.75;
+
+        private static double? Number(object value)
+        {
+            if (value == null || value is bool) return null;
+            try { return Convert.ToDouble(value, CultureInfo.InvariantCulture); }
+            catch (Exception) { return null; }
+        }
+
+        private static double? Metric(Dictionary<string, object> row, params string[] keys)
+        {
+            if (row == null) return null;
+            foreach (string key in keys)
+            {
+                object value;
+                if (!row.TryGetValue(key, out value)) continue;
+                double? number = Number(value);
+                if (number != null) return number;
+            }
+            return null;
+        }
+
+        private static bool Flag(Dictionary<string, object> row, string key)
+        {
+            object value;
+            if (row == null || !row.TryGetValue(key, out value) || value == null) return false;
+            try { return Convert.ToBoolean(value, CultureInfo.InvariantCulture); }
+            catch (Exception) { return false; }
+        }
+
+        private static bool IntentionallyNotTransforming(Dictionary<string, object> row)
+        {
+            return Flag(row, "identity_transition_active") || Flag(row, "manual_camera_active") ||
+                Flag(row, "live_camera_active") || Flag(row, "held_active");
+        }
+
+        private static bool UnevenFramePacing(Dictionary<string, object> row)
+        {
+            double? mean = Metric(row, "send_interval_mean", "wire_interval_mean_ms");
+            if (mean == null || mean.Value <= 0) return false;
+            double? p95 = Metric(row, "send_interval_p95", "wire_interval_p95_ms");
+            double? p99 = Metric(row, "send_interval_p99", "wire_interval_p99_ms");
+            return p95 != null && p95.Value > mean.Value * 1.55 ||
+                p99 != null && p99.Value > mean.Value * 1.85;
+        }
+
+        public static TransformPaceAssessment Analyze(List<Dictionary<string, object>> rows, int requestedFps)
+        {
+            var result = new TransformPaceAssessment();
+            if (rows == null || rows.Count == 0) return result;
+
+            var samples = new List<double>();
+            var sampleRows = new List<Dictionary<string, object>>();
+            bool sawPositive = false;
+            double negotiatedTarget = 0, captureRequested = 0, lastTelemetryUnixMs = 0;
+            bool haveTelemetryTimestamp = false;
+            foreach (var row in rows)
+            {
+                if (row == null) continue;
+                double? telemetryUnixMs = Metric(row, "telemetry_unix_ms");
+                if (telemetryUnixMs != null)
+                {
+                    if (haveTelemetryTimestamp &&
+                        (telemetryUnixMs.Value - lastTelemetryUnixMs) / 1000.0 > TelemetryGapBoundarySeconds)
+                    {
+                        samples.Clear();
+                        sampleRows.Clear();
+                    }
+                    lastTelemetryUnixMs = telemetryUnixMs.Value;
+                    haveTelemetryTimestamp = true;
+                }
+                double? negotiated = Metric(row, "capture_negotiated");
+                if (negotiated != null && negotiated.Value > 0) negotiatedTarget = negotiated.Value;
+                double? rowRequested = Metric(row, "capture_requested");
+                if (rowRequested != null && rowRequested.Value > 0) captureRequested = rowRequested.Value;
+
+                double? transformed = Metric(row, "transformed_fps", "processed");
+                if (transformed == null) continue;
+                if (IntentionallyNotTransforming(row))
+                {
+                    samples.Clear();
+                    sampleRows.Clear();
+                    sawPositive = false;
+                    continue;
+                }
+                if (!sawPositive)
+                {
+                    if (transformed.Value <= .05) continue;
+                    sawPositive = true;
+                }
+                samples.Add(transformed.Value);
+                sampleRows.Add(row);
+            }
+            while (samples.Count > WindowSamples)
+            {
+                samples.RemoveAt(0);
+                sampleRows.RemoveAt(0);
+            }
+
+            double target = requestedFps > 0 ? requestedFps : captureRequested;
+            if (target <= 0) target = negotiatedTarget;
+            else if (negotiatedTarget > 0) target = Math.Min(target, negotiatedTarget);
+            result.TargetFps = target;
+            result.Samples = samples.Count;
+            if (samples.Count == 0 || target <= 0) return result;
+            if (samples.Count < MinimumSamples)
+            {
+                result.State = TransformPaceState.Warming;
+                return result;
+            }
+
+            double mean = 0, minimum = double.MaxValue, maximum = 0;
+            foreach (double sample in samples)
+            {
+                mean += sample;
+                minimum = Math.Min(minimum, sample);
+                maximum = Math.Max(maximum, sample);
+            }
+            mean /= samples.Count;
+            result.MeanFps = mean;
+            result.MinFps = minimum;
+            result.MaxFps = maximum;
+
+            double meanRatio = mean / target;
+            double minimumRatio = minimum / target;
+            double spread = mean > .001 ? (maximum - minimum) / mean : 1.0;
+            int severeDrops = 0;
+            foreach (double sample in samples)
+                if (sample < target * .55) severeDrops++;
+            result.SevereDrops = severeDrops;
+            foreach (var row in sampleRows)
+                result.PacingUneven = result.PacingUneven || UnevenFramePacing(row);
+
+            if (meanRatio < .70 || severeDrops >= 2)
+                result.State = TransformPaceState.Underperforming;
+            else if (meanRatio < .88 || minimumRatio < .78 || spread > .22 || result.PacingUneven)
+                result.State = TransformPaceState.Uneven;
+            else
+                result.State = TransformPaceState.Steady;
+            return result;
+        }
+    }
+
     // FLUX//TEMPO is deliberately pure analysis: it reads the same telemetry the
     // engine already emits, never mutates appearance state, and never fabricates
     // unavailable measurements.  Nested stages remain labelled as nested because

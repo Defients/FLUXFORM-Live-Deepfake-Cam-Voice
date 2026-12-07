@@ -50,8 +50,18 @@ namespace Fluxform
             public bool FailClosed = true;
             public double InputRmsDb = -100.0;
             public double OutputRmsDb = -100.0;
+            public double InputPeakDb = -100.0;
+            public double OutputPeakDb = -100.0;
+            public double ProcAvgUs;
             public double OutputDelayMs;
             public bool NoiseSuppress;
+            public string ResonantMode = "legacy";
+            public bool AcousticBypass;
+            public bool OutputMute;
+            public long ChainRevision;
+            public double Realism = 0.5;
+            public double Wet;
+            public bool CodecPreview;
             public bool MonitorEnabled;
             public bool MonitorMuted;
             public double VoiceLatencyMs = -1.0; // -1 = unavailable (not ready)
@@ -193,8 +203,18 @@ namespace Fluxform
             }
             if (m.ContainsKey("input_rms_db")) t.InputRmsDb = Convert.ToDouble(m["input_rms_db"]);
             if (m.ContainsKey("output_rms_db")) t.OutputRmsDb = Convert.ToDouble(m["output_rms_db"]);
+            if (m.ContainsKey("input_peak_db")) t.InputPeakDb = Convert.ToDouble(m["input_peak_db"]);
+            if (m.ContainsKey("output_peak_db")) t.OutputPeakDb = Convert.ToDouble(m["output_peak_db"]);
+            if (m.ContainsKey("proc_avg_us")) t.ProcAvgUs = Convert.ToDouble(m["proc_avg_us"]);
             if (m.ContainsKey("output_delay_ms")) t.OutputDelayMs = Convert.ToDouble(m["output_delay_ms"]);
             if (m.ContainsKey("noise_suppress")) t.NoiseSuppress = Convert.ToBoolean(m["noise_suppress"]);
+            if (m.ContainsKey("resonant_mode")) t.ResonantMode = Convert.ToString(m["resonant_mode"]);
+            if (m.ContainsKey("acoustic_bypass")) t.AcousticBypass = Convert.ToBoolean(m["acoustic_bypass"]);
+            if (m.ContainsKey("output_mute")) t.OutputMute = Convert.ToBoolean(m["output_mute"]);
+            if (m.ContainsKey("chain_revision")) t.ChainRevision = Convert.ToInt64(m["chain_revision"]);
+            if (m.ContainsKey("realism")) t.Realism = Convert.ToDouble(m["realism"]);
+            if (m.ContainsKey("wet")) t.Wet = Convert.ToDouble(m["wet"]);
+            if (m.ContainsKey("codec_preview")) t.CodecPreview = Convert.ToBoolean(m["codec_preview"]);
             if (m.ContainsKey("worker_restarts")) t.WorkerRestarts = Convert.ToInt64(m["worker_restarts"]);
             if (m.ContainsKey("voice_latency_ms") && m["voice_latency_ms"] != null)
                 t.VoiceLatencyMs = Convert.ToDouble(m["voice_latency_ms"]);
@@ -272,7 +292,7 @@ namespace Fluxform
 
         // Configure the neural conversion path. Paths must point at the isolated
         // Python 3.12 runtime, the vendored worker, the vendored rvc_core tree,
-        // and a user-supplied (never bundled) voice model.
+        // and the selected voice model (the reviewed bundled starter or a user file).
         public void Configure(string python, string worker, string core, string model,
             string index, VoiceParams voice, double blockMs, double crossfadeMs, double extraMs, int seed,
             int latencyBlocks = 2)
@@ -302,8 +322,16 @@ namespace Fluxform
         // where capture endpoints are unavailable.
         public void StartAudio(bool synthetic, string inputDevice, string outputDevice)
         {
+            StartAudio(synthetic, false, inputDevice, outputDevice);
+        }
+
+        // acousticOnly starts the native chain without a Python worker or model.
+        // It is an explicit choice. Neural failure never falls through to this path.
+        public void StartAudio(bool synthetic, bool acousticOnly, string inputDevice, string outputDevice)
+        {
             Dictionary<string, object> m = NewCommand("start");
             m["synthetic"] = synthetic;
+            m["acoustic_only"] = acousticOnly;
             if (!string.IsNullOrEmpty(inputDevice)) m["input_device"] = inputDevice;
             if (!string.IsNullOrEmpty(outputDevice)) m["output_device"] = outputDevice;
             Command(m, 30000);
@@ -379,6 +407,59 @@ namespace Fluxform
             if (noiseSuppress.HasValue) m["noise_suppress"] = noiseSuppress.Value;
             if (outputDelayMs.HasValue) m["output_delay_ms"] = outputDelayMs.Value;
             if (echoCancel.HasValue) m["echo_cancel"] = echoCancel.Value;
+            Command(m, 5000);
+        }
+
+        // Partial acoustic contract update. The host validates before publish and
+        // returns the accepted revision plus desired, published and effective state.
+        public Dictionary<string, object> SetAcoustic(Dictionary<string, object> patch)
+        {
+            Dictionary<string, object> m = NewCommand("set_chain");
+            if (patch != null)
+                foreach (var pair in patch) m[pair.Key] = pair.Value;
+            return Command(m, 5000);
+        }
+
+        public Dictionary<string, object> GetChain()
+        {
+            return Command(NewCommand("get_chain"), 5000);
+        }
+
+        public Dictionary<string, object> ApplyAcousticProfile(string id)
+        {
+            Dictionary<string, object> m = NewCommand("apply_profile");
+            m["id"] = id;
+            return Command(m, 5000);
+        }
+
+        public Dictionary<string, object> ApplyAcousticPreset(Dictionary<string, object> preset)
+        {
+            Dictionary<string, object> m = NewCommand("apply_preset");
+            m["preset"] = preset;
+            return Command(m, 5000);
+        }
+
+        public Dictionary<string, object> ValidateAcousticPreset(Dictionary<string, object> preset)
+        {
+            Dictionary<string, object> m = NewCommand("validate_preset");
+            m["preset"] = preset;
+            return Command(m, 5000);
+        }
+
+        public Dictionary<string, object> ResetAcoustics()
+        {
+            return Command(NewCommand("reset_acoustics"), 5000);
+        }
+
+        // Isolated Opus audition. The host copies monitor PCM; transmit is unchanged.
+        public void SetCodecPreview(bool enabled, int bitrate, bool mono)
+        {
+            Dictionary<string, object> m = NewCommand("set_preview");
+            m["enabled"] = enabled;
+            m["bitrate"] = bitrate;
+            m["mono"] = mono;
+            m["tap"] = enabled ? "remote" : "direct";
+            m["spectrum"] = false;
             Command(m, 5000);
         }
 

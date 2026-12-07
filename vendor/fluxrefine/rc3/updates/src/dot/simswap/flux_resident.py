@@ -80,7 +80,37 @@ class Residency:
         if not opt.face_enhancer.facegan.resident_ready(): return "graph_unavailable"
         return None
 
-    def run(self, opt, swapped, target, landmarks, keep_on_host, legacy, suffix):
+    def launch_ahead(self, opt, swapped, keep_on_host):
+        """Speculatively dispatch the resident GPU front for a launch-ahead
+        frame: prepare/forward/blend only, with no counters, no signature or
+        audit state and no eligibility mutation.  The enqueued kernels are the
+        same operations run() would dispatch, on the same stream, against the
+        same immutable input tensor, so completion-time reuse is numerically
+        exact; every state-carrying decision still happens inside run()."""
+        scope = opt.fluxscope
+        if self.requested != "resident" or self.disabled:
+            return None
+        if swapped.device.type != "cuda" or swapped.dtype != torch.float32:
+            return None
+        if opt.color_match != "off" and opt.color_match_strength > 0:
+            return None
+        if not opt.face_enhancer.facegan.resident_ready():
+            return None
+        size = opt.face_enhancer.size
+        raw = run_stage(scope, "gpen_ahead_prepare", prepare_rgb, swapped, size)
+        if float(opt.gpen_strength) == 0.0:
+            enhanced = None
+            blended = run_stage(scope, "gpen_ahead_blend", blend_rgb_zero, raw)
+        else:
+            enhanced = run_stage(scope, "gpen_ahead_forward",
+                                 opt.face_enhancer.facegan.process_rgb_tensor, raw)
+            blended = run_stage(scope, "gpen_ahead_blend", blend_rgb, raw, enhanced,
+                                opt.gpen_strength)
+        return {"swapped": swapped, "raw": raw, "enhanced": enhanced, "blended": blended,
+                "keep_on_host": bool(keep_on_host), "size": size,
+                "strength": float(opt.gpen_strength)}
+
+    def run(self, opt, swapped, target, landmarks, keep_on_host, legacy, suffix, ahead=None):
         reason = self.eligible(opt, swapped, target)
         if reason:
             self.count[reason] += 1
@@ -97,13 +127,29 @@ class Residency:
             self.signature = sig
             self.good = self.since_audit = 0
         self.count["candidate_calls"] += 1
-        raw = run_stage(scope, "gpen_resident_prepare", prepare_rgb, swapped, size)
-        if float(opt.gpen_strength) == 0.0:
-            self.count["gpen_forward_bypassed_zero"] += 1
-            blended = run_stage(scope, "gpen_resident_blend", blend_rgb_zero, raw)
+        reusable = (ahead is not None and ahead.get("swapped") is swapped
+                    and ahead.get("keep_on_host") == bool(keep_on_host)
+                    and ahead.get("size") == size
+                    and ahead.get("strength") == float(opt.gpen_strength))
+        if reusable:
+            # The identical operations already ran in launch_ahead against this
+            # exact tensor; bookkeeping stages preserve per-frame accounting.
+            raw = run_stage(scope, "gpen_resident_prepare", lambda r: r, ahead["raw"])
+            if float(opt.gpen_strength) == 0.0:
+                self.count["gpen_forward_bypassed_zero"] += 1
+                blended = run_stage(scope, "gpen_resident_blend", lambda r: r, ahead["blended"])
+            else:
+                enhanced = run_stage(scope, "gpen_forward", lambda r: r, ahead["enhanced"])
+                blended = run_stage(scope, "gpen_resident_blend", lambda r: r, ahead["blended"])
+            self.count["ahead_reused"] += 1
         else:
-            enhanced = run_stage(scope, "gpen_forward", opt.face_enhancer.facegan.process_rgb_tensor, raw)
-            blended = run_stage(scope, "gpen_resident_blend", blend_rgb, raw, enhanced, opt.gpen_strength)
+            raw = run_stage(scope, "gpen_resident_prepare", prepare_rgb, swapped, size)
+            if float(opt.gpen_strength) == 0.0:
+                self.count["gpen_forward_bypassed_zero"] += 1
+                blended = run_stage(scope, "gpen_resident_blend", blend_rgb_zero, raw)
+            else:
+                enhanced = run_stage(scope, "gpen_forward", opt.face_enhancer.facegan.process_rgb_tensor, raw)
+                blended = run_stage(scope, "gpen_resident_blend", blend_rgb, raw, enhanced, opt.gpen_strength)
         if crease_active or keep_on_host:
             # Retain the exact existing host crease and resize semantics.
             bgr = run_stage(scope, "gpen_resident_download", lambda: blended.flip(0).permute(1,2,0).contiguous().cpu().numpy())

@@ -11,9 +11,9 @@ Usage:
         [--python voxtrix/runtime-dev/Scripts/python.exe]
         [--index /path/to/optional.index] [--json report.json]
 
-All paths default to repository-relative locations. The voice model and index
-are user-supplied local artifacts and are never distributed with the project;
-point --model at a lawfully acquired RVC checkpoint.
+All paths default to repository-relative locations. The bundled deffy starter
+voice is the default model; point --model at a lawfully acquired RVC checkpoint
+to test a user-supplied voice instead.
 """
 import argparse
 import json
@@ -40,8 +40,9 @@ def main():
     parser.add_argument("--core", type=pathlib.Path,
                         default=ROOT / "voxtrix" / "worker" / "rvc_core")
     parser.add_argument("--model", type=pathlib.Path,
-                        default=pathlib.Path(os.environ.get("VOXTRIX_TEST_MODEL", "nonexistent.pth")),
-                        help="authorized user-supplied RVC .pth (or set VOXTRIX_TEST_MODEL)")
+                        default=pathlib.Path(os.environ.get("VOXTRIX_TEST_MODEL",
+                                                            str(ROOT / "voxtrix" / "voices" / "deffy" / "deffy.pth"))),
+                        help="authorized RVC .pth (default: bundled deffy starter voice; or set VOXTRIX_TEST_MODEL)")
     parser.add_argument("--index", type=pathlib.Path, default=None,
                         help="optional matching .index (or set VOXTRIX_TEST_INDEX)")
     parser.add_argument("--json", type=pathlib.Path,

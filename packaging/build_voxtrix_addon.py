@@ -25,6 +25,8 @@ HOST_REL = Path("host") / "voxtrix-host.exe"
 RUNTIME_REL = Path("runtime") / "python.exe"
 WORKER_REL = Path("worker") / "rvc_worker.py"
 CORE_REL = Path("worker") / "rvc_core"
+DEFAULT_VOICE_REL = Path("voices") / "deffy"
+DEFAULT_VOICE_FILES = ("deffy.pth", "deffy.index")
 
 # These are compile/link/debug artefacts, not runtime dependencies.  In
 # particular torch ships hundreds of MiB of .lib linker files beside the DLLs
@@ -153,6 +155,18 @@ def copy_worker(source, dest):
     prune_tree(dest, (), {".pyc"})
 
 
+def copy_default_voice(worker_source, payload):
+    source_dir = worker_source.parent / DEFAULT_VOICE_REL
+    missing = [name for name in DEFAULT_VOICE_FILES if not (source_dir / name).is_file()]
+    if missing:
+        raise ValueError("bundled default voice incomplete at %s; missing: %s" %
+                         (source_dir, ", ".join(missing)))
+    dest_dir = payload / DEFAULT_VOICE_REL
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    for name in DEFAULT_VOICE_FILES:
+        shutil.copy2(str(source_dir / name), str(dest_dir / name))
+
+
 def write_readme(payload):
     text = """VOXTRIX optional audio runtime for FLUXFORM
 
@@ -161,14 +175,17 @@ Install procedure:
 2. Extract FLUXFORM-VOXTRIX-Addon-Win64.zip into the same parent folder,
    allowing the FLUXFORM directories to merge.
 3. Start FLUXFORM.exe and open Voice.
-4. Choose a user-supplied, authorized RVC .pth model. The model and .index
-   retrieval file remain user data and are not bundled.
+4. The bundled deffy starter voice is selected automatically when no voice
+   model is configured. Choose a user-supplied, authorized RVC .pth model to
+   replace it; user models and .index retrieval files remain local user data.
 
 Expected payload layout:
   voxtrix/host/voxtrix-host.exe
   voxtrix/runtime/python.exe
   voxtrix/worker/rvc_worker.py
   voxtrix/worker/rvc_core/
+  voxtrix/voices/deffy/deffy.pth
+  voxtrix/voices/deffy/deffy.index
 
 The add-on is local-first and fail-closed. If conversion fails, the output is
 silence rather than raw microphone passthrough.
@@ -212,6 +229,7 @@ def validate_inputs(inputs):
         errors.append("voice_venv directory missing: " + str(inputs["voice_venv"]))
     if not inputs["voice_host"].is_file():
         errors.append("voice_host executable missing: " + str(inputs["voice_host"]))
+    if not inputs["voice_worker"].is_dir():
         errors.append("voice_worker directory missing: " + str(inputs["voice_worker"]))
     return errors
 
@@ -241,6 +259,7 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
     runtime_info["base_python"] = python_version(inputs["voice_python"] / "python.exe")
 
     copy_worker(inputs["voice_worker"], payload / "worker")
+    copy_default_voice(inputs["voice_worker"], payload)
     write_readme(payload)
 
     created = utcnow()
@@ -258,9 +277,14 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
             "python": RUNTIME_REL.as_posix(),
             "worker": WORKER_REL.as_posix(),
             "core": CORE_REL.as_posix(),
+            "default_voice": {
+                "id": "deffy",
+                "model": (DEFAULT_VOICE_REL / "deffy.pth").as_posix(),
+                "index": (DEFAULT_VOICE_REL / "deffy.index").as_posix(),
+            },
         },
         "runtime": runtime_info,
-        "user_data_boundary": "RVC .pth models and .index retrieval files are user-supplied and are not shipped in this payload.",
+        "user_data_boundary": "Only the designated deffy starter voice is shipped. Other RVC .pth models and .index retrieval files remain user-supplied local data.",
     }
     (payload / "addon.json").write_text(json.dumps(addon, indent=2) + "\n", encoding="utf-8")
 
@@ -307,6 +331,8 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
             "voice_worker_rvc_worker": digest(inputs["voice_worker"] / "rvc_worker.py"),
             "voice_worker_model_security": digest(inputs["voice_worker"] / "model_security.py"),
             "voice_worker_rtrvc": digest(inputs["voice_worker"] / "rvc_core" / "infer" / "rtrvc.py"),
+            "default_voice_model": digest(inputs["voice_worker"].parent / DEFAULT_VOICE_REL / "deffy.pth"),
+            "default_voice_index": digest(inputs["voice_worker"].parent / DEFAULT_VOICE_REL / "deffy.index"),
         },
         "runtime": runtime_info,
     }
@@ -317,7 +343,8 @@ def main():
     parser.add_argument("--voice-python", type=Path, required=True, help="base Python 3.12 installation root")
     parser.add_argument("--voice-venv", type=Path, required=True, help="voice dependency venv root")
     parser.add_argument("--voice-host", type=Path, required=True, help="built voxtrix-host.exe")
-    parser.add_argument("--voice-worker", type=Path, required=True, help="complete voxtrix worker directory")
+    parser.add_argument("--voice-worker", type=Path, required=True,
+                        help="complete voxtrix worker directory; voices/deffy is read beside it")
     parser.add_argument("--tree", type=Path, required=True, help="staging FLUXFORM tree to receive voxtrix/ (not the base application tree)")
     parser.add_argument("--zip", type=Path, required=True, help="addon zip output")
     parser.add_argument("--build-id", required=True)

@@ -98,12 +98,64 @@ namespace Fluxform
             portraitOrder.Clear();
         }
 
+        private Image IdentityBaseThumb(Size size)
+        {
+            if (size.Width < 4 || size.Height < 4) return null;
+            int w = Math.Max(16, (size.Width + 15) / 16 * 16), h = Math.Max(16, (size.Height + 15) / 16 * 16);
+            string key = "fluxform-identity-base|" + w + "x" + h;
+            Image cached;
+            if (portraitCache.TryGetValue(key, out cached))
+            {
+                portraitOrder.Remove(key);
+                portraitOrder.AddLast(key);
+                return cached;
+            }
+            if (portraitFailed.Contains(key)) return null;
+            try
+            {
+                var source = BrandAssets.Artwork;
+                if (source == null) return null;
+                var thumb = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                using (var g = Graphics.FromImage(thumb))
+                {
+                    g.Clear(Ui.Void);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = SmoothingMode.HighQuality;
+                    double scale = Math.Max(w / (double)source.Width, h / (double)source.Height) * 1.10;
+                    int sw = (int)Math.Ceiling(source.Width * scale), sh = (int)Math.Ceiling(source.Height * scale);
+                    g.DrawImage(source, new Rectangle((w - sw) / 2, (h - sh) / 2, sw, sh));
+                }
+                portraitCache[key] = thumb;
+                portraitOrder.AddLast(key);
+                while (portraitOrder.Count > PortraitCacheLimit)
+                {
+                    string oldest = portraitOrder.First.Value;
+                    portraitOrder.RemoveFirst();
+                    Image evicted;
+                    if (portraitCache.TryGetValue(oldest, out evicted)) { portraitCache.Remove(oldest); evicted.Dispose(); }
+                }
+                return thumb;
+            }
+            catch (Exception)
+            {
+                portraitFailed.Add(key);
+                return null;
+            }
+        }
+
         private string IdentityImagePath(IdentityRecord record)
         {
             string previewPath = IdentityStore.ResolvePreview(root, record);
             if (!string.IsNullOrEmpty(previewPath) && File.Exists(previewPath)) return previewPath;
+            if (!GenesisCatalog.IsBundled(record.Id)) return null;
             string face = IdentityStore.ResolveAvatar(root, record);
             return !string.IsNullOrEmpty(face) && File.Exists(face) ? face : null;
+        }
+
+        private Image IdentityThumb(IdentityRecord record, Size size)
+        {
+            string imagePath = IdentityImagePath(record);
+            return imagePath == null ? IdentityBaseThumb(size) : PortraitThumb(imagePath, size);
         }
 
         // ---------------- construction ----------------
@@ -189,29 +241,79 @@ namespace Fluxform
             wardrobeMain.Invalidate();
         }
 
+        // Portrait cards keep a near-square face window.  Column count is chosen
+        // so a small collection does not leave a 3+1 orphan, and so a short
+        // window narrows the cards instead of cropping them into eye strips.
         private void ArrangeWardrobeCards()
         {
             if (wardrobeGrid == null || wardrobeScroll == null) return;
             int width = Math.Max(Ui.S(200), wardrobeScroll.ContentWidth);
+            int viewH = Math.Max(Ui.S(140), wardrobeScroll.Height);
             int gap = Ui.S(14);
-            int min = compactLayout ? Ui.S(170) : Ui.S(300);
-            int columns = Math.Max(1, (width + gap) / (min + gap));
-            // Portrait-led but bounded: cards never grow into wall-sized tiles at
-            // high DPI or in wide single-column layouts, so names, badges and the
-            // menu footer stay inside the first viewport instead of below the fold.
-            int cardW = Math.Min((width - gap * (columns - 1)) / columns, Ui.S(330));
-            int cardH = Math.Max(Ui.S(180), Math.Min(cardW * 3 / 2, Ui.S(430)));
-            if (wardrobeScroll.Height > 0)
-                cardH = Math.Min(cardH, Math.Max(Ui.S(180), (int)(wardrobeScroll.Height * .72)));
+            int shown = wardrobeCards.Count;
+            int minW = Ui.S(156);
+            int maxW = Ui.S(420);
+            const double minAspect = 0.92;
+            int maxCols = 1;
+            int countable = Math.Max(1, shown);
+            for (int c = 1; c <= countable; c++)
+            {
+                if ((width - gap * (c - 1)) / c < minW) break;
+                maxCols = c;
+            }
+            if (shown > 12) maxCols = Math.Min(maxCols, 6);
+            int bestC = 1, bestW = Math.Min(width, maxW), bestH = (int)Math.Round(bestW * minAspect);
+            int bestScore = int.MinValue;
+            for (int cols = 1; cols <= maxCols; cols++)
+            {
+                int rows = Math.Max(1, (Math.Max(1, shown) + cols - 1) / cols);
+                int cardW = (width - gap * (cols - 1)) / cols;
+                cardW = Math.Min(Math.Max(minW, cardW), maxW);
+                int naturalH = (int)Math.Round(cardW * minAspect);
+                naturalH = Math.Max(Ui.S(150), Math.Min(naturalH, Ui.S(520)));
+                int rowsGap = gap * Math.Max(0, rows - 1);
+                bool fits = rows * naturalH + rowsGap <= viewH + Ui.S(6);
+                int cardH = naturalH;
+                if (!fits)
+                {
+                    int allowedH = Math.Max(Ui.S(148), (viewH - rowsGap) / Math.Max(1, rows));
+                    int aspectW = (int)Math.Floor(allowedH / minAspect);
+                    cardW = Math.Max(minW, Math.Min(cardW, aspectW));
+                    cardH = (int)Math.Round(cardW * minAspect);
+                    if (cardH > allowedH) cardH = allowedH;
+                    fits = rows * cardH + rowsGap <= viewH + Ui.S(6);
+                }
+                int aspectMilli = cardW <= 0 ? 0 : cardH * 1000 / cardW;
+                int orphan = shown <= 0 ? 0 : shown % cols;
+                int score = aspectMilli >= 880 ? 900 : -1600;
+                if (fits) score += 420;
+                if (shown <= 0 || orphan == 0) score += 520;
+                else score -= 220 * (cols - orphan);
+                if (shown > 0 && shown <= 6 && rows > 1 && fits && aspectMilli >= 880) score += 180;
+                if (aspectMilli >= 880) score += Math.Min(220, cardW / 3);
+                int used = cols * cardW + gap * Math.Max(0, cols - 1);
+                if (aspectMilli >= 880 && width - used < width / 3) score += 80;
+                if (cardH < Ui.S(156)) score -= 500;
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestC = cols;
+                    bestW = cardW;
+                    bestH = cardH;
+                }
+            }
+            int gridW = bestC * bestW + gap * Math.Max(0, bestC - 1);
+            int lead = Math.Max(0, (width - gridW) / 2);
+            int rowsOut = Math.Max(1, (Math.Max(1, shown) + bestC - 1) / bestC);
             wardrobeGrid.SuspendLayout();
+            wardrobeGrid.Margin = new Padding(lead, 0, 0, 0);
+            wardrobeGrid.Size = new Size(gridW + Ui.S(2), Math.Max(Ui.S(10), rowsOut * (bestH + gap)));
             for (int i = 0; i < wardrobeCards.Count; i++)
             {
                 var card = wardrobeCards[i];
-                card.Size = new Size(cardW, cardH);
-                card.Margin = new Padding(0, 0, (i + 1) % columns == 0 ? 0 : gap, gap);
+                card.Size = new Size(bestW, bestH);
+                card.Margin = new Padding(0, 0, (i + 1) % bestC == 0 ? 0 : gap, gap);
             }
-            int rows = (wardrobeCards.Count + columns - 1) / columns;
-            wardrobeGrid.Size = new Size(width + Ui.S(2), Math.Max(Ui.S(10), rows * (cardH + gap)));
             wardrobeGrid.ResumeLayout(true);
         }
 
@@ -259,10 +361,11 @@ namespace Fluxform
                 var local = entry;
                 var card = new PortraitCard { BackColor = Prism.Panel };
                 card.Title = entry.Valid ? entry.Record.Name : Path.GetFileNameWithoutExtension(entry.Path);
+                card.AccessibleName = card.Title;
+                OverflowTip.Set(card, card.Title);
                 card.Invalid = !entry.Valid;
                 card.Initials = Initials(card.Title);
-                string imagePath = entry.Valid ? IdentityImagePath(entry.Record) : null;
-                card.ImageProvider = size => imagePath == null ? null : PortraitThumb(imagePath, size);
+                card.ImageProvider = size => local.Valid ? IdentityThumb(local.Record, size) : null;
                 card.Chosen2 += (s, e) => SelectWardrobeEntry(local.Path);
                 card.Invoked += (s, e) => SelectWardrobeEntry(local.Path);
                 card.MenuRequested += (s, e) => { SelectWardrobeEntry(local.Path); ShowIdentityCardMenu(card, local); };
@@ -581,8 +684,7 @@ namespace Fluxform
                 }
                 int thumb = Height - Ui.S(4);
                 var art = new Rectangle(Ui.S(8), (Height - thumb) / 2, thumb, thumb);
-                string imagePath = Entry.Valid ? Owner.IdentityImagePath(Entry.Record) : null;
-                Image image = imagePath == null ? null : Owner.PortraitThumb(imagePath, art.Size);
+                Image image = Entry.Valid ? Owner.IdentityThumb(Entry.Record, art.Size) : null;
                 using (var path = Ui.Rounded(art, Ui.S(8)))
                 {
                     if (image != null)

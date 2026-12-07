@@ -586,6 +586,7 @@ def main():
                         default="normal")
     parser.add_argument("--affinity", default="os")
     parser.add_argument("--composite", choices=("full", "roi_bucket"), default="full")
+    parser.add_argument("--overlap", default="off", choices=["off", "ahead"])
     args = parser.parse_args()
     if args.priority == "realtime":
         parser.error("--priority realtime is rejected; use normal, above_normal or high")

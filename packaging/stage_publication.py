@@ -195,6 +195,10 @@ voxtrix/worker/rvc_core/assets/**/*.pt
 voxtrix/worker/rvc_core/assets/**/*.pth
 voxtrix/worker/rvc_core/assets/**/*.onnx
 
+# release-input voice payload binaries (not source-exported)
+voxtrix/voices/**/*.pth
+voxtrix/voices/**/*.index
+
 # private user state
 faces/
 identities/

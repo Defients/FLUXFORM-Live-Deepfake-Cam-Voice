@@ -28,6 +28,8 @@ namespace Fluxform
         private decimal identityRollbackGpen;
         private string identityRollbackMakeup;
         private IdentityVoice identityRollbackVoice;
+        private bool identityRollbackAcousticAuthored;
+        private IdentityAcoustics identityRollbackAcoustics;
         private readonly Dictionary<string, double> identitySwitchLatencies = new Dictionary<string, double>(StringComparer.Ordinal) {
             { "configuration-only", -1 }, { "makeup-only", -1 }, { "face-model", -1 }, { "full-identity", -1 }
         };
@@ -319,6 +321,7 @@ namespace Fluxform
             TryIdentity(() => {
                 var record = IdentityStore.Create(name, geometry, IdentityStore.PortableReference(root, avatar), selectedCosmetrixLook,
                     includeVoice ? voiceState : null);
+                if (voiceAcousticAuthored) record.Acoustics = VoiceCaptureAcoustics();
                 RequireVoiceAssets(record.Voice);
                 if (capture && !BeginIdentityPreviewCapture(record))
                     throw new InvalidOperationException("The live transformed frame became unavailable before capture.");
@@ -344,6 +347,8 @@ namespace Fluxform
                 updated.AvatarReference = IdentityStore.PortableReference(root, avatar);
                 updated.MakeupPreset = selectedCosmetrixLook;
                 var currentVoice = VoiceCaptureState(true);
+                if (voiceAcousticAuthored) updated.Acoustics = VoiceCaptureAcoustics();
+                else if (updated.Acoustics != null) updated.Acoustics = updated.Acoustics.Clone();
                 if (currentVoice != null && updated.Voice != null)
                 {
                     RequireVoiceAssets(currentVoice);
@@ -391,6 +396,8 @@ namespace Fluxform
             identityRollbackGpen = gpen;
             identityRollbackMakeup = selectedCosmetrixLook;
             identityRollbackVoice = VoiceCaptureState(false);
+            identityRollbackAcousticAuthored = voiceAcousticAuthored;
+            identityRollbackAcoustics = VoiceCaptureAcoustics();
         }
 
         private void ClearIdentityRollbackState()
@@ -400,6 +407,8 @@ namespace Fluxform
             identityRollbackGeometry = identityRollbackSaved = null;
             identityRollbackMakeup = null;
             identityRollbackVoice = null;
+            identityRollbackAcousticAuthored = false;
+            identityRollbackAcoustics = null;
         }
 
         private void BeginIdentityMeasurement(string kind, bool avatarChange)
@@ -478,6 +487,8 @@ namespace Fluxform
                 string voiceRollbackError = null;
                 try { VoiceApplyIdentityState(identityRollbackVoice); }
                 catch (Exception voiceError) { voiceRollbackError = voiceError.Message; }
+                try { VoiceRestoreAcousticRollback(identityRollbackAcousticAuthored, identityRollbackAcoustics); }
+                catch (Exception) { }
                 Remember();
                 Title();
                 RefreshContextChips();
@@ -544,6 +555,7 @@ namespace Fluxform
                 string kind = IdentitySwitchKind(avatarChanged, cosmeticChanged, nonCosmeticChanged);
                 CaptureIdentityRollbackState();
                 if (record.Voice != null) VoiceApplyIdentityState(record.Voice);
+                if (record.Acoustics != null) VoiceApplyAcousticIdentity(record.Acoustics);
                 var before = Profiles.Clone(geometry);
                 geometry = Profiles.Clone(record.Appearance);
                 RecordAppearanceSnapshot(before, geometry);
@@ -855,7 +867,7 @@ namespace Fluxform
             var record = entry.Record;
             const int contentWidth = 544, buttonWidth = 264, fullWidth = 536;
             const int formWidth = 600, bandHeight = 44;
-            var hints = new ToolTip();
+            var hints = Ui.SharedTooltip();
             using (var form = new Form {
                 Text = "FLUX//IDENTITY  /  " + record.Name, Width = formWidth,
                 StartPosition = FormStartPosition.CenterParent, BackColor = Ui.Obsidian,

@@ -13,7 +13,7 @@ import threading
 import time
 
 SOURCE_MANIFEST = "2d6ab40a99c1c02a39e42608bc65b1456074c6dbdeae8c2e8b1f611460f37c9f"
-UPDATE_MANIFEST = "8d71e97f15e80b2b391043cfa18f9954828767deb89180ea703c38cbb65d2e10"
+UPDATE_MANIFEST = "0023039b67defda226cc12c906112c867ab9f08df6a3d6acee1c7fb1d0900207"
 GPEN_SOURCE_MANIFEST = "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857"
 import registry
 registry.ensure_loaded()
@@ -814,6 +814,8 @@ class Bridge:
     # apply_neotrix_update (alignment resets only for stage changes, pre-stage
     # geometry edits or explicit barriers); everything else is a hot scalar.
     def apply_settings(self, command, neotrix, opt, scope):
+        if opt is not None:
+            opt.fluxcore_epoch = getattr(opt, "fluxcore_epoch", 0) + 1
         from dataclasses import replace
         values = command["geometry"]
         update = {}
@@ -914,6 +916,8 @@ class Bridge:
         return reset_kind
 
     def switch_avatar(self, command, neotrix, opt, scope, change_option, worker):
+        if opt is not None:
+            opt.fluxcore_epoch = getattr(opt, "fluxcore_epoch", 0) + 1
         rev = command["revision"]
         self.black("Switching avatar", rev)
         self.avatar_failed = True
@@ -1549,6 +1553,8 @@ def run(args, commands, controls, send, event, camera_factory=None):
                           DOT_FLUXCORE_CONCURRENCY="ahead", DOT_FLUXCORE_RESIDENCY="resident",
                           DOT_FLUXCORE_HUD="cached",
                           DOT_FLUXCORE_COMPOSITE=getattr(args, "composite", None) or "full",
+                          DOT_FLUXCORE_OVERLAP=getattr(args, "overlap", None) or "off",
+                          DOT_FLUXCORE_GPEN_AHEAD=getattr(args, "gpen_ahead", None) or "on",
                           DOT_FLUXCORE_UI="wait",
                           DOT_FLUXSCOPE=getattr(args, "fluxscope", "sampled"), DOT_FLUXSCOPE_OVERLAY="off",
                           DOT_FLUXDETAIL_MODE="resample", DOT_FLUXPOSE_MODE="guarded",

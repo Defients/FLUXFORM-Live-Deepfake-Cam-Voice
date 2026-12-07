@@ -75,7 +75,7 @@ def preflight(tree, replay_a, replay_b):
     need_file(replay_a, "replay avatar input")
     need_file(replay_b, "replay target input")
     need_file(HERE / "replay_worker.py", "replay worker")
-    for script in ("verify_registry.py", "verify_shm_protocol.py", "verify_roi_compositor.py", "verify_heartlink.py", "verify_cosmetrix.py", "verify_cosmetrix_integration.py", "verify_restoration_boundary.py", "verify_dependency_sync.py", "verify_artifact_rights.py", "verify_core_degradation.py"):
+    for script in ("verify_registry.py", "verify_shm_protocol.py", "verify_roi_compositor.py", "verify_heartlink.py", "verify_cosmetrix.py", "verify_cosmetrix_integration.py", "verify_restoration_boundary.py", "verify_dependency_sync.py", "verify_artifact_rights.py", "verify_core_degradation.py", "verify_inference_stamp.py"):
         need_file(HERE / script, "test script " + script)
     need_file(HERE / "run_portable_probe.py", "portable probe harness")
     return problems
@@ -183,16 +183,25 @@ def main():
                         help="record this run as validation.release_combined in the given "
                              "candidate's candidate.json (for clean-extraction base+voice runs)")
     args = parser.parse_args()
+    voice_model = args.voice_model
+    voice_index = args.voice_index
 
     tree, candidate_root, problems = resolve_target(args.candidate)
     if tree is not None:
         problems.extend(preflight(tree, args.replay_avatar, args.replay_target))
         voice_installed = (tree / "voxtrix").is_dir()
         if voice_installed and not args.skip_voice:
-            if args.voice_model is None or not args.voice_model.is_file():
+            bundled_model = tree / "voxtrix" / "voices" / "deffy" / "deffy.pth"
+            bundled_index = tree / "voxtrix" / "voices" / "deffy" / "deffy.index"
+            if voice_model is None and bundled_model.is_file():
+                voice_model = bundled_model
+            if (voice_index is None and voice_model is not None and
+                    voice_model.resolve() == bundled_model.resolve() and bundled_index.is_file()):
+                voice_index = bundled_index
+            if voice_model is None or not voice_model.is_file():
                 problems.append("optional VOXTRIX payload is installed, so --voice-model must identify an authorized local RVC .pth fixture")
-            if args.voice_index is not None and not args.voice_index.is_file():
-                problems.append("--voice-index does not exist: " + str(args.voice_index))
+            if voice_index is not None and not voice_index.is_file():
+                problems.append("--voice-index does not exist: " + str(voice_index))
         if args.reference_dot is not None and not args.reference_dot.is_dir():
             problems.append("--reference-dot does not exist: " + str(args.reference_dot))
     if args.record_combined is not None and not (args.record_combined / "candidate.json").is_file():
@@ -258,6 +267,7 @@ def main():
                                   "--json", artifact("verify-restoration-boundary.json")]),
         ("dependency_sync", [sys.executable, HERE / "verify_dependency_sync.py"]),
         ("artifact_rights", [sys.executable, HERE / "verify_artifact_rights.py"]),
+        ("inference_stamp", [sys.executable, HERE / "verify_inference_stamp.py"]),
         ("spectrix_audit", [exe, "--spectrix-audit", artifact("spectrix-audit"), "1280x720"]),
     ]
     core_only_steps = [
@@ -287,10 +297,10 @@ def main():
     voice_installed = (tree / "voxtrix").is_dir()
     if voice_installed and not args.skip_voice:
         voice_cmd = [sys.executable, HERE / "voice_chain_validation.py", "--tree", tree.parent,
-                     "--model", args.voice_model.resolve(), "--json", artifact("voice-chain-validation.json"),
+                     "--model", voice_model.resolve(), "--json", artifact("voice-chain-validation.json"),
                      "--case-seconds", str(args.voice_case_seconds)]
-        if args.voice_index is not None:
-            voice_cmd.extend(["--index", args.voice_index.resolve()])
+        if voice_index is not None:
+            voice_cmd.extend(["--index", voice_index.resolve()])
         steps.append(("voice_packaged", voice_cmd))
 
     print("release validation target:")
@@ -373,8 +383,8 @@ def main():
         },
         "inputs": {"replay_avatar": str(a0), "replay_target": str(a1), "stamping": not args.no_stamp,
                    "reference_dot": str(reference_dot) if reference_dot else None,
-                   "voice_model": str(args.voice_model) if args.voice_model else None,
-                   "voice_index": str(args.voice_index) if args.voice_index else None,
+                   "voice_model": str(voice_model) if voice_model else None,
+                   "voice_index": str(voice_index) if voice_index else None,
                    "voice_case_seconds": args.voice_case_seconds},
         "packages": package_evidence,
         "validation_mode": "public-core" if core_mode else "full-inference",

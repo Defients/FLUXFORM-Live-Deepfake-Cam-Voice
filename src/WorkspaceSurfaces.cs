@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
@@ -167,7 +168,7 @@ namespace Fluxform
                 BackColor = Ui.Obsidian };
             var heading = new Label { Text = title, Font = Ui.Subhead, ForeColor = accent,
                 AutoEllipsis = true, UseMnemonic = false, BackColor = fill };
-            var text = new Label { Text = body, Font = Ui.Small, ForeColor = Ui.Muted,
+            var text = new Label { Text = body, Font = Ui.Body, ForeColor = Ui.Muted,
                 UseMnemonic = false, BackColor = fill };
             bool arranging = false;
             Action arrange = () => {
@@ -177,7 +178,7 @@ namespace Fluxform
                 {
                     int innerWidth = Math.Max(80, card.Width - 30);
                     heading.SetBounds(16, 11, innerWidth, 22);
-                    int bodyHeight = WrappedTextHeight(body, Ui.Small, innerWidth, 16);
+                    int bodyHeight = WrappedTextHeight(body, Ui.Body, innerWidth, 18);
                     text.SetBounds(16, 37, innerWidth, bodyHeight + 3);
                     card.Height = Math.Max(82, 37 + bodyHeight + 17);
                 }
@@ -289,6 +290,7 @@ namespace Fluxform
         {
             if (!GalleryIdentityRemovable(path) || !File.Exists(path)) return;
             int referenced = 0;
+            bool referencesKnown = true;
             try
             {
                 string full = Path.GetFullPath(path);
@@ -297,9 +299,11 @@ namespace Fluxform
                         full, StringComparison.OrdinalIgnoreCase))
                         referenced++;
             }
-            catch (Exception) { }
+            catch (Exception) { referencesKnown = false; }
             string detail = "The imported image file is deleted from the local faces library.";
-            if (referenced != 0)
+            if (!referencesKnown)
+                detail += "  Saved identities could not be checked. Removing the file leaves their configuration in place.";
+            else if (referenced != 0)
                 detail += "  " + referenced.ToString(CultureInfo.InvariantCulture) +
                     (referenced == 1 ? " saved identity references" : " saved identities reference") +
                     " this source image; its configuration is kept and can be relinked to another image.";
@@ -463,14 +467,19 @@ namespace Fluxform
 
         private void DrawCaptureSurface()
         {
-            SurfaceHeading("Capture acquisition", "Requested values are not implied to be negotiated hardware modes. Inspect advertised modes before choosing high-rate capture.");
-            SurfaceCard("DEVICE", camera == null ? "No camera selected. Discovery runs automatically after portable validation." :
-                camera.Name + "  •  " + camera.Backend.ToUpperInvariant() + "  •  " + camera.Class, camera == null ? Ui.Warning : Ui.Cyan);
-            SurfaceCard("REQUESTED MODE", width + " × " + height + "  •  " + fps + " FPS\n" + preset + " preset", Ui.Gold);
-            SurfaceCard("NEGOTIATED MODE", metrics == null ? "No live session. Negotiated width, height, format and backend appear here only after capture starts." :
-                TextMetric("capture_width") + " × " + TextMetric("capture_height") + " @ " + Metric("capture_negotiated") + " FPS\n" +
-                TextMetric("capture_format") + "  •  " + TextMetric("capture_backend"), Ui.Rupture);
-            SurfaceCard("DISCOVERY", cameraNote + "\n" + gpu, Ui.Muted);
+            SurfaceHeading("Current capture", "Requested size is what FLUXFORM asks for. Negotiated mode is what the device actually opened. They are allowed to differ.");
+            string device = camera == null ? "No camera selected" : camera.Name;
+            string deviceDetail = camera == null ?
+                "Choose a camera in the controls beside this column. Discovery runs after the portable runtime is ready." :
+                camera.Backend.ToUpperInvariant() + "  ·  " + camera.Class;
+            SurfaceCard("Camera", device + "\n" + deviceDetail, camera == null ? Ui.Warning : Ui.Cyan);
+            SurfaceCard("Requested", width + " × " + height + " at " + fps + " fps\n" + preset + " preset", Ui.Gold);
+            string negotiated = metrics == null ?
+                "No live session yet. Width, height, format and backend appear here after capture starts." :
+                TextMetric("capture_width") + " × " + TextMetric("capture_height") + " at " + Metric("capture_negotiated") + " fps\n" +
+                TextMetric("capture_format") + "  ·  " + TextMetric("capture_backend");
+            SurfaceCard("Negotiated", negotiated, Ui.Rupture);
+            SurfaceCard("Discovery", cameraNote + "\n" + gpu, Ui.Muted);
         }
 
         private int LibraryProfileModifiedCount(Dictionary<string, object> values)
@@ -915,17 +924,17 @@ namespace Fluxform
 
         private void DrawOutputSurface()
         {
-            SurfaceHeading("Clean output", "The clean window is a separate dedicated STA surface containing verified transformed frames or black. Ctrl+B is a deliberate privacy-boundary comparison that temporarily sends unmodified camera video; the separate Live Camera policy can show unmodified camera video during tracking loss.");
-            SurfaceCard("OUTPUT STATE", output == null || !output.IsOpen ? "Clean output window closed." :
-                "Clean output open  •  " + (output.HasFrame ? output.IsManualCameraFrame ? "manual camera comparison active" : output.IsPassthroughFrame ? "live camera passthrough active" : "verified frame active" : "black / awaiting verified frame"),
+            SurfaceHeading("Output state", "A separate window for receivers. The picture is a verified transformation or black. Studio chrome is never drawn into that frame.");
+            SurfaceCard("Window", output == null || !output.IsOpen ? "Clean output is closed. Open it from Studio when you are ready to send a picture." :
+                "Clean output is open  ·  " + (output.HasFrame ? output.IsManualCameraFrame ? "manual camera comparison active" : output.IsPassthroughFrame ? "live camera while tracking is lost" : "verified frame" : "black, waiting for a verified frame"),
                 output != null && output.IsOpen ? Ui.Cyan : Ui.Muted);
-            SurfaceCard("POLICY", OutputPolicyText(outputPolicy) + (outputPolicy == OutputPolicy.Continuity ? "  •  hold " + continuityHoldMs + " ms" :
-                outputPolicy == OutputPolicy.Persistent ? "  •  unbounded verified-frame hold" :
-                outputPolicy == OutputPolicy.Passthrough ? "  •  unmodified camera during tracking loss" : ""),
+            SurfaceCard("During tracking loss", OutputPolicyText(outputPolicy) + (outputPolicy == OutputPolicy.Continuity ? "  ·  hold " + continuityHoldMs + " ms" :
+                outputPolicy == OutputPolicy.Persistent ? "  ·  keeps the last verified frame" :
+                outputPolicy == OutputPolicy.Passthrough ? "  ·  unmodified camera while tracking is lost" : ""),
                 outputPolicy == OutputPolicy.Strict ? Ui.Error :
                 outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent ||
                 outputPolicy == OutputPolicy.Passthrough ? Ui.Gold : Ui.Cyan);
-            SurfaceCard("RECEIVER WORKFLOW", "Use Window Capture in OBS or another receiver and select FLUXFORM Clean Output. No watermark, telemetry, controls or branding are drawn into that surface.", Ui.Rupture);
+            SurfaceCard("How to capture it", "In OBS or another receiver, use Window Capture and select FLUXFORM Clean Output. The frame has no watermark, controls, or branding. Ctrl+B is a deliberate privacy-boundary comparison that temporarily sends unmodified camera video, and it is labelled while it is on.", Ui.Rupture);
         }
 
         private void DrawSettingsSurface()
@@ -1368,8 +1377,7 @@ namespace Fluxform
                     int.TryParse(parts[0], out requestedWidth);
                     int.TryParse(parts[1], out requestedHeight);
                 }
-                var area = Screen.FromControl(this).WorkingArea;
-                Bounds = new Rectangle(area.Left + 20, area.Top + 20, Math.Min(requestedWidth, area.Width - 40), Math.Min(requestedHeight, area.Height - 40));
+                PlaceOnPrimary(requestedWidth, requestedHeight);
                 await Task.Delay(300);
                 var manifest = new List<object>();
                 Func<string, string, Task> shot = async (name, note) => {
@@ -1639,9 +1647,21 @@ namespace Fluxform
                     await shot("edit-compact-preview", "Compact window: viewport toggle");
                     editShowsPreview = false;
                 }
+                if (body != null && body.Width > 0 && body.Height > 0)
+                {
+                    var capture = Stopwatch.StartNew();
+                    using (var sample = new Bitmap(body.Width, body.Height))
+                        body.DrawToBitmap(sample, new Rectangle(0, 0, body.Width, body.Height));
+                    capture.Stop();
+                    Motion.NoteDissolve(capture.ElapsedMilliseconds, (long)body.Width * body.Height, engine != null, engine != null ? "live session would skip the veil" : "single capture sample");
+                }
                 File.WriteAllText(Path.Combine(outputFolder, "visual-audit.json"),
                     new JavaScriptSerializer().Serialize(new Dictionary<string, object> {
-                        { "result", "captured" }, { "version", Version }, { "items", manifest }
+                        { "result", "captured" }, { "version", Version }, { "items", manifest },
+                        { "dissolve_ms", Motion.LastDissolveMilliseconds },
+                        { "dissolve_pixels", Motion.LastDissolvePixels },
+                        { "dissolve_skipped", Motion.LastDissolveSkipped },
+                        { "dissolve_reason", Motion.LastDissolveReason ?? "" }
                     }));
             }
             catch (Exception error)

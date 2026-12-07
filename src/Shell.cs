@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
@@ -30,7 +31,7 @@ namespace Fluxform
         private string destination = DestStudio;
         private string editor;              // null = Studio overview; otherwise the Edit look editor
         private string settingsSection = "Camera";
-        private bool compactLayout, sheetOpen, editShowsPreview;
+        private bool compactLayout, sheetOpen, editShowsPreview, placingSheetDismiss;
         private Panel sheetScrim;
         private bool shellBuilt;
         private Panel settingsNav;
@@ -76,7 +77,10 @@ namespace Fluxform
             {
                 // Region-studio rows are added directly to the inspector flow at
                 // creation-time RowWidth; they must track the live width exactly
-                // like section-embedded rows.
+                // like section-embedded rows.  Parameter grids keep their own
+                // column arithmetic so a resize does not snap them back to one
+                // stretched column.
+                if (Equals(control.Tag, "param_grid")) { LayoutParamGrid(control); continue; }
                 if (control is PrecisionControl || Equals(control.Tag, "reflow_row")) { control.Width = Math.Max(250, RowWidth); continue; }
                 var section = control as FluxSection;
                 if (section == null) continue;
@@ -90,6 +94,31 @@ namespace Fluxform
         // permanent track reservation minus the content padding.  Measured live
         // when the viewport is sized so rows use the full usable width without
         // ever clipping into the track.
+        private void LayoutParamGrid(Control grid)
+        {
+            if (grid == null) return;
+            bool two = RowWidth >= Ui.S(640) && grid.Controls.Count > 1;
+            int gap = Ui.S(10);
+            int colW = two ? (RowWidth - gap) / 2 : RowWidth;
+            grid.Width = RowWidth;
+            int y = 0, col = 0, rowH = 0;
+            foreach (Control child in grid.Controls)
+            {
+                child.Width = Math.Max(Ui.S(180), colW);
+                child.SetBounds(two && col == 1 ? colW + gap : 0, y, child.Width, Math.Max(Ui.S(48), child.Height));
+                rowH = Math.Max(rowH, child.Height);
+                col++;
+                if (!two || col == 2)
+                {
+                    y += rowH + Ui.S(4);
+                    col = 0;
+                    rowH = 0;
+                }
+            }
+            if (col != 0) y += rowH;
+            grid.Height = Math.Max(Ui.S(8), y);
+        }
+
         private int RowWidth
         {
             get
@@ -178,7 +207,16 @@ namespace Fluxform
             BuildWardrobe();
             BuildVoiceStudio();
             notice = new NoticeToast { Visible = false };
-            notice.Dismissed += (s, e) => LayoutShell();
+            notice.Dismissed += (s, e) => {
+                if (closing) return;
+                if (noticeQueue.Count > 0)
+                {
+                    QueuedNotice next = noticeQueue.Dequeue();
+                    notice.DestinationTag = next.Tag;
+                    notice.Show(next.Text, next.Error, next.Detail);
+                }
+                LayoutShell();
+            };
             body.Controls.Add(notice);
             // Modal scrim for compact floating sheets: an opaque pre-blended dim
             // layer that makes the sheet read as intentional focus rather than
@@ -197,10 +235,25 @@ namespace Fluxform
         private void FitToWorkingArea()
         {
             if (WindowState != FormWindowState.Normal) return;
-            var area = Screen.FromControl(this).WorkingArea;
+            // Harness captures stay on the primary display. CenterScreen follows
+            // the pointer, which lands the window on a different monitor and
+            // changes the captured pixel size.
+            var area = testRun ? Screen.PrimaryScreen.WorkingArea : Screen.FromControl(this).WorkingArea;
             int w = Math.Min(Width, area.Width), h = Math.Min(Height, area.Height);
             if (w != Width || h != Height || !area.Contains(Bounds))
                 Bounds = new Rectangle(area.Left + Math.Max(0, (area.Width - w) / 2), area.Top + Math.Max(0, (area.Height - h) / 2), w, h);
+        }
+
+        private void PlaceOnPrimary(int width, int height)
+        {
+            var area = Screen.PrimaryScreen.WorkingArea;
+            int w = Math.Max(1, Math.Min(width, area.Width));
+            int h = Math.Max(1, Math.Min(height, area.Height));
+            StartPosition = FormStartPosition.Manual;
+            Bounds = new Rectangle(
+                area.Left + Math.Max(0, (area.Width - w) / 2),
+                area.Top + Math.Max(0, (area.Height - h) / 2),
+                w, h);
         }
 
         private void BuildInspectorHost()
@@ -374,7 +427,71 @@ namespace Fluxform
             body.SuspendLayout();
             try { LayoutShellCore(); }
             finally { body.ResumeLayout(false); }
+            // Re-apply after the layout transaction. A Top|Left anchor was
+            // pinning these controls to the sheet origin, so the caption sat
+            // in the rounded corner. Anchor None is set before the move.
+            LayoutLookSheetHeader();
+            PlaceSheetDismiss(voiceTuneClose, voiceTuning);
+            SyncSheetTitleReserve(voiceTuning, voiceTuneClose);
             LayoutHeader();
+        }
+
+        // Header dismiss control for a compact sheet. The rectangle is inset
+        // past the panel radius and sized to the caption, so "Close" is a
+        // control in the header rather than clipped text on the corner.
+        private bool TrySheetDismissBounds(FluxButton close, Control host, out Rectangle bounds)
+        {
+            bounds = Rectangle.Empty;
+            if (close == null || host == null || !close.Visible) return false;
+            if (host.ClientSize.Width < Ui.S(80) || host.ClientSize.Height < Ui.S(40)) return false;
+            var panel = host as PrismPanel;
+            int radius = panel != null ? panel.Radius : Ui.S(10);
+            int inset = Math.Max(Ui.S(14), radius + Ui.S(8));
+            int textW = TextRenderer.MeasureText(close.Text ?? "", close.Font,
+                new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+            int width = Math.Max(Ui.S(88), textW + Ui.S(28));
+            int height = Math.Max(Ui.S(34), (close.Font != null ? close.Font.Height : Ui.S(16)) + Ui.S(12));
+            int limit = host.ClientSize.Width - inset * 2;
+            if (width > limit) width = Math.Max(Ui.S(48), limit);
+            int y = Math.Max(inset, (Ui.S(58) - height) / 2);
+            int x = Math.Max(inset, host.ClientSize.Width - inset - width);
+            bounds = new Rectangle(x, y, width, height);
+            return true;
+        }
+
+        private void PlaceSheetDismiss(FluxButton close, Control host)
+        {
+            if (placingSheetDismiss) return;
+            Rectangle bounds;
+            if (!TrySheetDismissBounds(close, host, out bounds)) return;
+            if (close.Anchor != AnchorStyles.None) close.Anchor = AnchorStyles.None;
+            if (close.Bounds == bounds) return;
+            placingSheetDismiss = true;
+            try
+            {
+                close.Bounds = bounds;
+                close.BringToFront();
+            }
+            finally { placingSheetDismiss = false; }
+        }
+
+        // A docked sheet title keeps a right pad only while the dismiss
+        // control is actually showing. The wide voice column has no Close.
+        private void SyncSheetTitleReserve(Control host, FluxButton close)
+        {
+            if (host == null) return;
+            Rectangle dismiss;
+            int reserve = TrySheetDismissBounds(close, host, out dismiss)
+                ? Math.Max(Ui.S(16), host.ClientSize.Width - dismiss.Left + Ui.S(8))
+                : Ui.S(16);
+            foreach (Control child in host.Controls)
+            {
+                var label = child as Label;
+                if (label == null || label.Dock != DockStyle.Top) continue;
+                if (label.Padding.Right == reserve) continue;
+                label.Padding = new Padding(label.Padding.Left, label.Padding.Top, reserve, label.Padding.Bottom);
+            }
         }
 
         private void LayoutShellCore()
@@ -387,6 +504,9 @@ namespace Fluxform
             compactLayout = body.Width < Ui.S(1000) || body.Height < Ui.S(500);
             if (!compactLayout) sheetOpen = false;
             bool editing = destination == DestStudio && editor != null;
+            if (lookClose != null) lookClose.Visible = compactLayout && sheetOpen && destination == DestStudio && !editing;
+            if (voiceTuneClose != null) voiceTuneClose.Visible = compactLayout && sheetOpen && destination == DestVoice;
+            Rectangle sheetHost = Rectangle.Empty;
 
             var visible = new HashSet<Control>();
             Action<Control, Rectangle> place = (control, bounds) => {
@@ -419,8 +539,11 @@ namespace Fluxform
                 {
                     place(previewCard, stage);
                     if (sheetOpen)
-                        place(lookPanel, new Rectangle(stage.Right - Math.Min(lookW, stage.Width - Ui.S(24)), stage.Y,
-                            Math.Min(lookW, stage.Width - Ui.S(24)), stage.Height));
+                    {
+                        int sheetW = Math.Min(lookW, Math.Max(Ui.S(220), stage.Width - Ui.S(24)));
+                        place(lookPanel, new Rectangle(stage.Right - sheetW, stage.Y, sheetW, stage.Height));
+                        sheetHost = stage;
+                    }
                 }
                 LayoutStudioBar();
             }
@@ -431,7 +554,7 @@ namespace Fluxform
                 var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
                 place(editBar, bar);
                 var stage = new Rectangle(r.X, r.Y + headH + Ui.S(8), r.Width, bar.Top - gap - (r.Y + headH + Ui.S(8)));
-                int inspectorW = Math.Max(Ui.S(360), Math.Min(Ui.S(440), stage.Width * 38 / 100));
+                int inspectorW = Math.Max(Ui.S(380), Math.Min(Ui.S(760), stage.Width * 48 / 100));
                 if (!compactLayout)
                 {
                     place(previewCard, new Rectangle(stage.X, stage.Y, stage.Width - inspectorW - gap, stage.Height));
@@ -471,8 +594,11 @@ namespace Fluxform
                 {
                     place(voiceStudio, stage);
                     if (tune && sheetOpen)
-                        place(voiceTuning, new Rectangle(stage.Right - Math.Min(tuneW, stage.Width - Ui.S(24)), stage.Y,
-                            Math.Min(tuneW, stage.Width - Ui.S(24)), stage.Height));
+                    {
+                        int sheetW = Math.Min(tuneW, Math.Max(Ui.S(220), stage.Width - Ui.S(24)));
+                        place(voiceTuning, new Rectangle(stage.Right - sheetW, stage.Y, sheetW, stage.Height));
+                        sheetHost = stage;
+                    }
                 }
                 LayoutVoiceStudio();
             }
@@ -487,10 +613,40 @@ namespace Fluxform
                 // balanced split.  When width runs out the canvas yields entirely
                 // rather than trapping controls in a narrow strip.
                 bool denseInspector = settingsSection == "About" || page == "Settings";
-                int inspectorW = denseInspector
-                    ? Math.Max(Ui.S(340), Math.Min(Ui.S(620), rest.Width * 56 / 100))
-                    : Math.Max(Ui.S(300), Math.Min(Ui.S(420), rest.Width * 44 / 100));
-                int canvasW = rest.Width - inspectorW - gap;
+                bool reading = settingsSection == "Camera" || settingsSection == "Clean output" || settingsSection == "Help";
+                bool instrument = settingsSection == "Performance";
+                int inspectorW;
+                int canvasW;
+                if (reading)
+                {
+                    // Reading sections keep a composed pair.  Leftover stage
+                    // width stays unframed instead of stretching every button.
+                    int maxCanvas = Ui.S(480);
+                    int maxInspector = Ui.S(360);
+                    canvasW = Math.Min(maxCanvas, Math.Max(Ui.S(240), (rest.Width - gap) * 56 / 100));
+                    inspectorW = Math.Min(maxInspector, Math.Max(Ui.S(240), rest.Width - gap - canvasW));
+                    if (canvasW + inspectorW + gap > rest.Width)
+                    {
+                        inspectorW = Math.Max(Ui.S(200), rest.Width - gap - canvasW);
+                        if (canvasW + inspectorW + gap > rest.Width)
+                            canvasW = Math.Max(Ui.S(180), rest.Width - gap - inspectorW);
+                    }
+                }
+                else if (instrument)
+                {
+                    inspectorW = Math.Max(Ui.S(280), Math.Min(Ui.S(360), rest.Width * 30 / 100));
+                    canvasW = rest.Width - inspectorW - gap;
+                }
+                else if (denseInspector)
+                {
+                    inspectorW = Math.Max(Ui.S(340), Math.Min(Ui.S(620), rest.Width * 56 / 100));
+                    canvasW = rest.Width - inspectorW - gap;
+                }
+                else
+                {
+                    inspectorW = Math.Max(Ui.S(300), Math.Min(Ui.S(460), rest.Width * 42 / 100));
+                    canvasW = rest.Width - inspectorW - gap;
+                }
                 bool hideCanvas = denseInspector && canvasW < Ui.S(240);
                 if (hideCanvas)
                 {
@@ -501,8 +657,21 @@ namespace Fluxform
                 else
                 {
                     workspaceCanvas.Visible = true;
-                    place(workspaceCanvas, new Rectangle(rest.X, rest.Y, canvasW, rest.Height));
-                    place(inspectorPanel, new Rectangle(rest.Right - inspectorW, rest.Y, inspectorW, rest.Height));
+                    int canvasH = rest.Height;
+                    int inspectorH = rest.Height;
+                    int inspectorX = rest.Right - inspectorW;
+                    if (reading)
+                    {
+                        // Keep the summary and the controls adjacent.  Size each
+                        // frame to its content so the unused stage stays unframed.
+                        inspectorX = rest.X + canvasW + gap;
+                        if (workspaceContent != null)
+                            canvasH = Math.Min(rest.Height, Math.Max(Ui.S(260), workspaceContent.Height + Ui.S(40)));
+                        if (right != null)
+                            inspectorH = Math.Min(rest.Height, Math.Max(Ui.S(260), right.Height + Ui.S(72)));
+                    }
+                    place(workspaceCanvas, new Rectangle(rest.X, rest.Y, canvasW, canvasH));
+                    place(inspectorPanel, new Rectangle(inspectorX, rest.Y, inspectorW, inspectorH));
                 }
             }
 
@@ -510,9 +679,9 @@ namespace Fluxform
                 workspaceCanvas, settingsNav, wardrobeMain, wardrobeBar, voiceStudio, voiceTuning, voiceBar })
                 if (control != null) control.Visible = visible.Contains(control);
             // Compact sheets float above the stage they cover.
-            if (compactLayout && sheetOpen && sheetScrim != null)
+            if (compactLayout && sheetOpen && sheetScrim != null && sheetHost.Width > 0)
             {
-                sheetScrim.Bounds = r;
+                sheetScrim.Bounds = sheetHost;
                 sheetScrim.Visible = true;
                 sheetScrim.BringToFront();
                 if (lookPanel.Visible) lookPanel.BringToFront();
@@ -531,22 +700,66 @@ namespace Fluxform
                 int hostW = host != null ? host.Width : r.Width;
                 int hostBottom = host != null ? host.Bottom : r.Bottom;
                 int widthLimit = Math.Max(Ui.S(180), hostW - Ui.S(24));
-                int w = Math.Min(Ui.S(460), widthLimit);
+                int w = Math.Min(Ui.S(420), widthLimit);
                 w = Math.Min(w, r.Width);
                 int h = Math.Min(notice.PreferredHeight(w), Math.Max(Ui.S(56), r.Height - Ui.S(16)));
                 int x = hostX + Math.Max(0, hostW - w - Ui.S(12));
                 x = Math.Max(r.X, Math.Min(x, r.Right - w));
-                // Float at the upper-right of the active content surface, below
-                // that surface's own header.  It reads as a transient overlay rather
-                // than a layout band and stays clear of the cue deck, transport
-                // controls, side rails and editor chrome.
+                // Studio keeps the toast inside the preview, clear of transport.
+                // Voice keeps it off the measured plot, the route and the meters.
+                // Reading settings use the unused lower field instead of the summary.
                 int topInset = host == previewCard ? Ui.S(54) :
-                    host == wardrobeMain ? Ui.S(88) :
-                    host == voiceStudio ? (voiceStudio.Width < Ui.S(650) ? Ui.S(96) : Ui.S(66)) :
-                    Ui.S(12);
+                    host == wardrobeMain ? Ui.S(72) : Ui.S(12);
                 int y = hostTop + topInset;
-                int maxY = Math.Max(hostTop + Ui.S(4), hostBottom - h - Ui.S(8));
-                y = Math.Min(y, maxY);
+                bool readingSettings = destination == DestSettings && host == workspaceCanvas &&
+                    (settingsSection == "Camera" || settingsSection == "Clean output" || settingsSection == "Help");
+                if (readingSettings)
+                {
+                    x = hostX + Ui.S(16);
+                    y = hostBottom - h - Ui.S(16);
+                }
+                else if (host == voiceStudio)
+                {
+                    // The measured plot, route and transport stay clear.  When
+                    // tuning is open the toast uses the bottom of that column.
+                    if (voiceTuning != null && voiceTuning.Visible)
+                    {
+                        w = Math.Min(w, Math.Max(Ui.S(180), voiceTuning.Width - Ui.S(20)));
+                        h = Math.Min(notice.PreferredHeight(w), Math.Max(Ui.S(64), voiceTuning.Height / 3));
+                        x = voiceTuning.Left + Ui.S(10);
+                        y = voiceTuning.Bottom - h - Ui.S(12);
+                    }
+                    else if (voiceHeader != null)
+                    {
+                        // Tuning is closed.  Keep the toast inside the header band
+                        // so it cannot cover the measured plot.
+                        w = Math.Min(Ui.S(300), Math.Max(Ui.S(160), voiceStudio.Width / 3));
+                        h = Math.Max(Ui.S(28), Math.Min(notice.PreferredHeight(w), Math.Max(Ui.S(28), voiceHeader.Height - Ui.S(4))));
+                        x = voiceStudio.Left + voiceHeader.Left + Math.Max(0, voiceHeader.Width - w - Ui.S(8));
+                        y = voiceStudio.Top + voiceHeader.Top + Math.Max(0, (voiceHeader.Height - h) / 2);
+                    }
+                }
+                else if (host == wardrobeMain && wardrobeScroll != null && wardrobeGrid != null)
+                {
+                    int gridRight = wardrobeMain.Left + wardrobeScroll.Left + wardrobeScroll.Content.Left + wardrobeGrid.Left + wardrobeGrid.Width;
+                    int freeRight = wardrobeMain.Right - gridRight;
+                    if (freeRight > w + Ui.S(20))
+                    {
+                        x = gridRight + Ui.S(8);
+                        y = wardrobeMain.Top + wardrobeScroll.Top + Ui.S(8);
+                    }
+                }
+                int clampLeft = hostX, clampTop = hostTop, clampW = hostW, clampBottom = hostBottom;
+                if (host == voiceStudio && voiceTuning != null && voiceTuning.Visible)
+                {
+                    clampLeft = voiceTuning.Left;
+                    clampTop = voiceTuning.Top;
+                    clampW = voiceTuning.Width;
+                    clampBottom = voiceTuning.Bottom;
+                }
+                int maxY = Math.Max(clampTop + Ui.S(4), clampBottom - h - Ui.S(8));
+                y = Math.Max(clampTop + Ui.S(4), Math.Min(y, maxY));
+                x = Math.Max(clampLeft, Math.Min(x, clampLeft + Math.Max(0, clampW - w)));
                 notice.SetBounds(x, y, w, h);
                 notice.BringToFront();
             }
@@ -601,11 +814,19 @@ namespace Fluxform
         private static string EditorPage(string editorName)
         {
             return editorName == EditFace ? "Avatars" : editorName == EditMakeup ? "Makeup" :
-                editorName == EditHybratrix ? "HYBRATRIX" : "Refinement";
+                editorName == EditHybratrix || editorName == "Lighting" ? "HYBRATRIX" : "Refinement";
         }
 
         private void DismissForeignNotice()
         {
+            if (noticeQueue.Count != 0)
+            {
+                var keep = new Queue<QueuedNotice>();
+                foreach (QueuedNotice queued in noticeQueue)
+                    if (queued.Tag == null || queued.Tag == destination) keep.Enqueue(queued);
+                noticeQueue.Clear();
+                foreach (QueuedNotice queued in keep) noticeQueue.Enqueue(queued);
+            }
             if (notice != null && notice.Visible && notice.DestinationTag != null && notice.DestinationTag != destination)
                 notice.Dismiss();
         }
@@ -657,12 +878,22 @@ namespace Fluxform
             // the departing surface now so it can dissolve over the arrival
             // instead.  Harnesses and reduced-motion modes keep the instant cut.
             Bitmap transitionFrom = null;
+            bool navigationChanged = previousPage != page || previousDestination != destination;
+            long transitionPixels = body == null ? 0 : (long)Math.Max(0, body.Width) * Math.Max(0, body.Height);
+            // Full-window bitmaps compete with a live transform and grow with
+            // the window.  Skip them while the engine is running or the body
+            // exceeds roughly 1600×1000.  The state change itself is immediate.
+            bool skipDissolve = engine != null || transitionPixels > 1600L * 1000L;
+            string skipReason = engine != null ? "live session" : transitionPixels > 1600L * 1000L ? "window above 1.6 megapixels" : "";
+            var dissolveWatch = Stopwatch.StartNew();
             if (Visible && !closing && !testRun && Motion.InteractionEnabled && body.Width > 0 &&
-                (previousPage != page || previousDestination != destination))
+                navigationChanged && !skipDissolve)
             {
                 transitionFrom = new Bitmap(Math.Max(1, body.Width), Math.Max(1, body.Height));
                 body.DrawToBitmap(transitionFrom, new Rectangle(0, 0, body.Width, body.Height));
             }
+            else if (navigationChanged && !testRun && Motion.InteractionEnabled)
+                Motion.NoteDissolve(0, transitionPixels, true, skipReason);
 
             // Reconstruction invalidates every hover/focus owner; clear the
             // semantic interaction state before disposing those controls.
@@ -674,7 +905,8 @@ namespace Fluxform
             if (previousDestination != destination || previousPage != page || previousSection != settingsSection)
                 rightScroll.ResetScroll();
             inspectorHeading.Visible = destination == DestSettings;
-            inspectorHeading.Text = settingsSection;
+            inspectorHeading.Text = settingsSection == "Camera" ? "Camera controls" :
+                settingsSection == "Clean output" ? "Output controls" : settingsSection;
             switch (page)
             {
                 case "Avatars": DrawFaceSourceEditor(); break;
@@ -704,6 +936,8 @@ namespace Fluxform
                     // hidden behind the veil, so no half-built frame can show.
                     var transitionTo = new Bitmap(Math.Max(1, body.Width), Math.Max(1, body.Height));
                     body.DrawToBitmap(transitionTo, new Rectangle(0, 0, body.Width, body.Height));
+                    dissolveWatch.Stop();
+                    Motion.NoteDissolve(dissolveWatch.ElapsedMilliseconds, transitionPixels, false, "captured");
                     var transition = new WorkspaceTransition(transitionFrom, transitionTo) {
                         Bounds = new Rectangle(0, 0, body.Width, body.Height) };
                     body.Controls.Add(transition);
@@ -818,6 +1052,14 @@ namespace Fluxform
         // ---------------- notices ----------------
 
         private bool inSessionPoll;
+        private struct QueuedNotice
+        {
+            public string Text;
+            public bool Error;
+            public string Detail;
+            public string Tag;
+        }
+        private readonly Queue<QueuedNotice> noticeQueue = new Queue<QueuedNotice>();
         private static readonly string[] SessionStatePrefixes = {
             "Camera standby", "Starting engine", "Transformed output", "Generated input", "Applying appearance",
             "Updating appearance", "Switching identity", "Live camera passthrough", "Tracking lost", "Waiting for",
@@ -847,8 +1089,24 @@ namespace Fluxform
             // destination; do not let it occlude unrelated Settings or Studio work.
             if (!error && destination != DestVoice &&
                 text.StartsWith("Voice endpoints:", StringComparison.Ordinal)) return;
-            notice.DestinationTag = destination;
-            notice.Show(text, error, detail);
+            var item = new QueuedNotice { Text = text, Error = error, Detail = detail, Tag = destination };
+            if (notice.Visible)
+            {
+                if (string.Equals(notice.Text, text, StringComparison.Ordinal)) return;
+                if (error && !notice.IsError)
+                {
+                    if (noticeQueue.Count < 3)
+                        noticeQueue.Enqueue(new QueuedNotice { Text = notice.Text, Error = false, Detail = null, Tag = notice.DestinationTag });
+                    notice.DestinationTag = item.Tag;
+                    notice.Show(item.Text, item.Error, item.Detail);
+                    LayoutShell();
+                    return;
+                }
+                if (noticeQueue.Count < 3) noticeQueue.Enqueue(item);
+                return;
+            }
+            notice.DestinationTag = item.Tag;
+            notice.Show(item.Text, item.Error, item.Detail);
             LayoutShell();
         }
     }

@@ -77,6 +77,8 @@ Plus the small companion configs (`config.json`,
 RVC voice checkpoints (`*.pth` + optional Faiss `*.index`) are **your
 data**. Keep them anywhere local and point FLUXFORM's voice workspace at
 them. They are referenced by path, never copied, embedded or uploaded.
+The optional VOXTRIX add-on separately ships the `voxtrix/voices/deffy`
+starter voice, selected only when no user model is configured.
 Only use voice models you are authorized to use; see
 [SECURITY.md](../SECURITY.md) for the untrusted-model loading boundary.
 

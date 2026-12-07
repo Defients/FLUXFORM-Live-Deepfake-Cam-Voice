@@ -85,9 +85,9 @@ namespace Fluxform
                         double n1 = Noise(77, xw, yw);
                         double n2 = Noise(191, xw * 2.13 % size, yw * 2.13 % size);
                         double blend = n1 * .65 + n2 * .35;
-                        // ±4 levels around middle gray — perceptible up close,
-                        // invisible at reading distance.
-                        int v = 128 + (int)Math.Round((blend - .5) * 16.0);
+                        // Wide enough to read as mineral grain in a still screenshot,
+                        // still a modulation of the base rather than a texture asset.
+                        int v = 128 + (int)Math.Round((blend - .5) * 36.0);
                         v = Math.Max(0, Math.Min(255, v));
                         row[x * 3] = (byte)v;
                         row[x * 3 + 1] = (byte)v;
@@ -118,7 +118,7 @@ namespace Fluxform
                     for (int x = 0; x < size; x++)
                     {
                         double fine = (Noise(419, x * 1.7 % size, y * 3.7) - .5) * .5;
-                        int v = 128 + (int)Math.Round((drift + fine) * 9.0);
+                        int v = 128 + (int)Math.Round((drift + fine) * 22.0);
                         v = Math.Max(0, Math.Min(255, v));
                         row[x * 3] = (byte)v;
                         row[x * 3 + 1] = (byte)v;
@@ -179,13 +179,13 @@ namespace Fluxform
                 if (grainTile == null) grainTile = BuildGrainTile();
                 if (brushTile == null) brushTile = BuildBrushTile();
                 if (grainBrushObsidian == null)
-                    grainBrushObsidian = new TextureBrush(BuildModulationBitmap(grainTile, .30), WrapMode.Tile);
+                    grainBrushObsidian = new TextureBrush(BuildModulationBitmap(grainTile, .62), WrapMode.Tile);
                 if (grainBrushAlloy == null)
-                    grainBrushAlloy = new TextureBrush(BuildModulationBitmap(brushTile, .34), WrapMode.Tile);
+                    grainBrushAlloy = new TextureBrush(BuildModulationBitmap(brushTile, .70), WrapMode.Tile);
                 if (grainBrushScar == null)
-                    grainBrushScar = new TextureBrush(BuildModulationBitmap(grainTile, .22), WrapMode.Tile);
+                    grainBrushScar = new TextureBrush(BuildModulationBitmap(grainTile, .48), WrapMode.Tile);
                 if (grainBrushCarbon == null)
-                    grainBrushCarbon = new TextureBrush(BuildModulationBitmap(grainTile, .20), WrapMode.Tile);
+                    grainBrushCarbon = new TextureBrush(BuildModulationBitmap(grainTile, .44), WrapMode.Tile);
             }
         }
 
@@ -305,9 +305,9 @@ namespace Fluxform
         public static void PaintAmbient(Graphics graphics, Rectangle bounds, bool raised)
         {
             if (graphics == null || bounds.Width < 80 || bounds.Height < 44) return;
-            int violet = raised ? 22 : 17;
-            PaintGlow(graphics, bounds, Ui.Corruption, violet, .88, .02, .42, .52);
-            PaintGlow(graphics, bounds, Ui.Gold, raised ? 8 : 6, .08, .98, .34, .44);
+            int violet = raised ? 36 : 26;
+            PaintGlow(graphics, bounds, Ui.Corruption, violet, .88, .02, .46, .55);
+            PaintGlow(graphics, bounds, Ui.Gold, raised ? 14 : 10, .08, .98, .36, .46);
         }
 
         // Fills bounds with the material: opaque base, mineral/alloy grain,
@@ -320,6 +320,11 @@ namespace Fluxform
                 graphics.FillRectangle(brush, bounds);
             var grain = GrainFor(kind);
             if (grain != null) graphics.FillRectangle(grain, bounds);
+            // A short crown highlight makes adjacent panels separable in a
+            // still frame.  One line, no extra bitmap, no timer.
+            if (bounds.Width > 24)
+                using (var pen = new Pen(Ui.Blend(BaseTone(kind), Ui.Spectral, kind == MaterialKind.ScarGlass ? .22 : .14), 1f))
+                    graphics.DrawLine(pen, bounds.Left + 10, bounds.Top + 1, bounds.Right - 10, bounds.Top + 1);
         }
 
         // Sparse fracture overlay in a restrained tone.  Where illumination is
@@ -330,7 +335,7 @@ namespace Fluxform
         {
             var lines = CachedFractures(seed, bounds.Width > 700 ? 4 : 3);
             if (lines.Length == 0) return;
-            Color tone = Ui.Blend(BaseTone(MaterialKind.Obsidian), Ui.Spectral, .055);
+            Color tone = Ui.Blend(BaseTone(MaterialKind.Obsidian), Ui.Spectral, .11);
             using (var pen = new Pen(tone, 1f))
             {
                 for (int i = 0; i < lines.Length; i++)

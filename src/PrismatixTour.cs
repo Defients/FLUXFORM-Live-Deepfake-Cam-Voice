@@ -222,6 +222,29 @@ namespace Fluxform
                 TourAssert(studioMeta.Text.Contains("Output open"), "Studio meta reports the open output window");
                 TourCase("clean output opened; Studio states Output open");
 
+                splitCompareButton.PerformClick();
+                await Until(() => preview.SplitCompareEnabled && preview.HasSplitReference && output.HasFrame, 15000,
+                    "split output reference frames");
+                float splitScale = Math.Min(preview.Width / (float)preview.Frame.Width, preview.Height / (float)preview.Frame.Height);
+                int frameW = Math.Max(1, (int)(preview.Frame.Width * splitScale));
+                int frameH = Math.Max(1, (int)(preview.Frame.Height * splitScale));
+                int frameLeft = (preview.Width - frameW) / 2;
+                int frameTop = (preview.Height - frameH) / 2;
+                int dividerX = frameLeft + (int)Math.Round(frameW * preview.SplitPosition);
+                int targetX = frameLeft + (int)Math.Round(frameW * .70);
+                int dividerY = frameTop + frameH / 2;
+                InvokeVideoMouse(preview, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, dividerX, dividerY, 0));
+                InvokeVideoMouse(preview, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 1, targetX, dividerY, 0));
+                await Until(() => output != null && Math.Abs(output.SplitPositionForValidation - .70) < .015, 3000,
+                    "clean output split position before mouse release");
+                CaptureHandle(output.WindowHandle, Path.Combine(tourDir, "09c-clean-output-split-live-drag.png"));
+                InvokeVideoMouse(preview, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, targetX, dividerY, 0));
+                TourAssert(Math.Abs(output.SplitPositionForValidation - .70) < .015,
+                    "clean output split position remained accurate after release");
+                TourCase("split divider drag updates clean output before mouse release");
+                splitCompareButton.PerformClick();
+                TourAssert(!preview.SplitCompareEnabled, "split comparison disabled after output drag validation");
+
                 // Identity: save current look, then switch through the wardrobe.
                 string pathA, pathB, pathC;
                 var recordA = TourIdentity("Replay fixture A", libraryFace, Profiles.Clone(geometry), out pathA);

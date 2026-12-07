@@ -10,7 +10,7 @@ How FLUXFORM is separated for publication, and how releases work.
 | 2 | Redistributable vendored source (DOT BSD-3, RC3, RVC MIT, opus BSD) | `vendor/`, `voxtrix/` in this repo | yes — upstream licenses retained |
 | 3 | Runtime dependencies (Python, CUDA/PyTorch wheels, MediaPipe assets) | portable build input; user/CI-provided | acquired, not committed |
 | 4 | Model checkpoints (SimSwap/ArcFace/BiSeNet/GPEN/RetinaFace, HuBERT/RMVPE) | `vendor/dot/saved_models/`, `voxtrix/worker/rvc_core/assets/` — hash-verified | user-acquired, never distributed |
-| 5 | Optional components (VOXTRIX add-on payload) | separate archive + install | gated release |
+| 5 | Optional components (VOXTRIX add-on payload, including the designated deffy starter voice) | separate archive + install | gated release |
 | 6 | User data (identities, faces, voice models, profiles, settings) | app-created local folders | private, never shipped |
 | 7 | Generated distributions (portable archives, multipart assets) | `artifacts/candidates/` | releases only via the gate |
 | 8 | Private dev artifacts (`recovery/`, `audit-out/`, `diagnostics/`, machine config) | working tree only | never published |

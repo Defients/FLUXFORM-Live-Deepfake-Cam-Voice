@@ -297,9 +297,23 @@ impl SharedTelemetry {
     /// in/out values for the user-facing level meters: the diagnostic question
     /// is "does the engine hear my mic" and "does conversion reach the output",
     /// not what the chain interior sees.
-    pub fn publish_io_levels(&self, in_rms_db: f32, out_rms_db: f32) {
+    pub fn publish_io_levels(&self, in_rms_db: f32, out_rms_db: f32, in_peak_db: f32, out_peak_db: f32) {
         self.in_rms_db.store(in_rms_db);
         self.out_rms_db.store(out_rms_db);
+        self.in_peak_db.store(in_peak_db);
+        self.out_peak_db.store(out_peak_db);
+    }
+
+    pub fn in_peak_db(&self) -> f32 {
+        self.in_peak_db.load()
+    }
+
+    pub fn out_peak_db(&self) -> f32 {
+        self.out_peak_db.load()
+    }
+
+    pub fn proc_avg_us(&self) -> f32 {
+        self.proc_avg_us.load()
     }
 
     /// Per-tick dog stats (processing thread only).

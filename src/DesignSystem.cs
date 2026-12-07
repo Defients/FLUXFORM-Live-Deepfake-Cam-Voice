@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace Fluxform
@@ -166,17 +167,31 @@ namespace Fluxform
         public static readonly Color CarbonRaised = Color.FromArgb(43, 40, 54);
         public static readonly Color ScarGlass = Color.FromArgb(47, 43, 60);  // smoked graphite-violet glass
         public static readonly Color ScarDeep = Color.FromArgb(34, 31, 43);   // scar glass recessed depth
-        public static readonly Color Structure = Color.FromArgb(57, 52, 66);  // #393442 alloy boundary
-        public static readonly Color StructureSoft = Color.FromArgb(45, 42, 57);
+        // Structure is a panel seam, not the sole boundary of an interactive
+        // control.  Interactive edges (slider wells, focus, buttons) carry
+        // their own higher-contrast strokes.  Measured 2026-12-07 against
+        // Carbon #211F2B: Structure ≈ 2.4:1, recorded as a seam exception.
+        public static readonly Color Structure = Color.FromArgb(92, 86, 104);
+        public static readonly Color StructureSoft = Color.FromArgb(72, 66, 84);
         public static readonly Color Gold = Color.FromArgb(184, 155, 106);    // #B89B6A champagne metal
-        public static readonly Color GoldDim = Color.FromArgb(116, 95, 63);
+        // GoldDim is meaningful text and focus metal.  #B09266 is ≥4.5:1 on
+        // Scar Glass, the lightest common surface it is drawn on.
+        public static readonly Color GoldDim = Color.FromArgb(176, 146, 102);
         public static readonly Color Cyan = Color.FromArgb(104, 201, 211);    // #68C9D3 operational cyan
         public static readonly Color CyanDim = Color.FromArgb(44, 100, 108);
         public static readonly Color Corruption = Color.FromArgb(121, 80, 201); // #7950C9 restrained identity violet
-        public static readonly Color Rupture = Color.FromArgb(154, 124, 220); // legible violet text accent
+        public static readonly Color Rupture = Color.FromArgb(176, 148, 220); // violet text, ≥4.5:1 on Scar Glass
+        public static readonly Color FluxViolet = Color.FromArgb(168, 85, 247);
+        public static readonly Color FluxHighlight = Color.FromArgb(226, 181, 255);
+        public static readonly Color FluxDepth = Color.FromArgb(121, 40, 216);
+        public static readonly Color FluxBloom = Color.FromArgb(147, 51, 234);
         public static readonly Color Spectral = Color.FromArgb(232, 228, 224); // #E8E4E0 platinum foreground
-        public static readonly Color Muted = Color.FromArgb(172, 166, 184);
-        public static readonly Color Faint = Color.FromArgb(120, 114, 136);
+        public static readonly Color Muted = Color.FromArgb(172, 166, 184);    // supporting text, ≥5.8:1 on Scar Glass
+        // Faint is the quietest color still allowed for meaningful text.
+        // #9E96AA is ≥4.5:1 on Scar Glass.  Do not use it for disabled-only
+        // decoration; Decor is the resting non-text chrome color.
+        public static readonly Color Faint = Color.FromArgb(158, 150, 170);
+        public static readonly Color Decor = Color.FromArgb(132, 124, 148);
         public static readonly Color Success = Color.FromArgb(84, 214, 176);
         public static readonly Color Warning = Color.FromArgb(233, 174, 98);   // #E9AE62 amber — pending/warning, distinct from gold primary
         public static readonly Color Error = Color.FromArgb(239, 113, 136);
@@ -189,25 +204,29 @@ namespace Fluxform
         // Typography scale.  Creature Display carries titles, tabs and action
         // captions; Segoe UI remains the body/input face. Consolas is reserved
         // for genuinely technical readouts (hex masks, telemetry numerics).
-        public static readonly Font Brand = DisplayFont("Segoe UI", 17f, FontStyle.Bold);
-        public static readonly Font BrandSub = DisplayFont("Segoe UI", 7.2f, FontStyle.Bold);
-        public static readonly Font Heading = DisplayFont("Segoe UI Semibold", 15f, FontStyle.Regular);
-        public static readonly Font Section = DisplayFont("Segoe UI Semibold", 8.8f, FontStyle.Regular);
-        public static readonly Font Subhead = DisplayFont("Segoe UI Semibold", 10.2f, FontStyle.Regular);
-        public static readonly Font DialogTitle = DisplayFont("Segoe UI Semibold", 11f, FontStyle.Regular);
+        // Role scale.  Display faces carry brand and headings.  Segoe carries
+        // anything a user must read to operate the instrument.  Consolas is
+        // technical metadata only.  Supporting text stays within one step of
+        // body so density never drops back to an 8 pt engineering label.
+        public static readonly Font Brand = DisplayFont("Segoe UI", 17f, FontStyle.Bold);          // product wordmark
+        public static readonly Font BrandSub = DisplayFont("Segoe UI", 8.2f, FontStyle.Bold);      // decorative signature
+        public static readonly Font Heading = DisplayFont("Segoe UI Semibold", 15f, FontStyle.Regular); // destination title
+        public static readonly Font Section = DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular); // section heading
+        public static readonly Font Subhead = DisplayFont("Segoe UI Semibold", 11f, FontStyle.Regular);   // subsection
+        public static readonly Font DialogTitle = DisplayFont("Segoe UI Semibold", 12f, FontStyle.Regular);
         public static readonly Font Button = F("Segoe UI", 9.5f, FontStyle.Regular);
-        public static readonly Font ButtonSmall = F("Segoe UI", 8.4f, FontStyle.Regular);
-        public static readonly Font Tab = DisplayFont("Segoe UI", 9.3f, FontStyle.Regular);
-        public static readonly Font TabStrong = DisplayFont("Segoe UI Semibold", 9.3f, FontStyle.Regular);
+        public static readonly Font ButtonSmall = F("Segoe UI", 9f, FontStyle.Regular);
+        public static readonly Font Tab = DisplayFont("Segoe UI", 9.5f, FontStyle.Regular);
+        public static readonly Font TabStrong = DisplayFont("Segoe UI Semibold", 9.5f, FontStyle.Regular);
         public static readonly Font InputLarge = F("Segoe UI", 15f, FontStyle.Regular);
-        public static readonly Font Body = F("Segoe UI", 9.5f, FontStyle.Regular);
-        public static readonly Font BodyStrong = F("Segoe UI Semibold", 9.5f, FontStyle.Regular);
-        public static readonly Font NavText = DisplayFont("Segoe UI Semibold", 10.2f, FontStyle.Regular);
-        public static readonly Font Small = F("Segoe UI", 8.4f, FontStyle.Regular);
-        public static readonly Font SmallStrong = F("Segoe UI Semibold", 8.4f, FontStyle.Regular);
-        public static readonly Font Mono = F("Consolas", 9f, FontStyle.Regular);
-        public static readonly Font MonoSmall = F("Consolas", 8f, FontStyle.Regular);
-        public static readonly Font Value = F("Segoe UI", 9.5f, FontStyle.Regular);
+        public static readonly Font Body = F("Segoe UI", 9.75f, FontStyle.Regular);                 // primary body
+        public static readonly Font BodyStrong = F("Segoe UI Semibold", 9.75f, FontStyle.Regular);
+        public static readonly Font NavText = DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
+        public static readonly Font Small = F("Segoe UI", 9.15f, FontStyle.Regular);                // supporting text
+        public static readonly Font SmallStrong = F("Segoe UI Semibold", 9.15f, FontStyle.Regular); // control label
+        public static readonly Font Mono = F("Consolas", 9.25f, FontStyle.Regular);                 // numeric value
+        public static readonly Font MonoSmall = F("Consolas", 8.75f, FontStyle.Regular);            // technical metadata
+        public static readonly Font Value = F("Segoe UI", 10f, FontStyle.Regular);
 
         public const int Space1 = 4;
         public const int Space2 = 8;
@@ -324,6 +343,124 @@ namespace Fluxform
             }
         }
 
+        private sealed class TooltipWord
+        {
+            public string Text;
+            public Color Color;
+            public int Width;
+            public bool LeadingSpace;
+        }
+
+        private static readonly string[] TooltipActionTerms = {
+            "add", "apply", "assign", "choose", "clear", "click", "close", "copy", "delete",
+            "disable", "double-click", "drag", "enable", "enter", "export", "favorite", "favorites",
+            "import", "neutral", "open", "remove", "reset", "restart", "save", "search", "select",
+            "start", "stop", "type", "use" };
+        private static readonly string[] TooltipCautionTerms = {
+            "black", "cannot", "fail", "failed", "missing", "never", "required", "silence",
+            "silent", "unavailable", "without" };
+
+        private static string NormalizeTooltipText(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            string[] lines = normalized.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                lines[i] = Regex.Replace(lines[i].Trim(), @"[ \t]+", " ");
+                lines[i] = Regex.Replace(lines[i], @"\s+([,.;:])", "$1");
+            }
+            return string.Join("\n", lines).Trim();
+        }
+
+        private static bool TooltipTerm(string word, string[] terms)
+        {
+            string key = word.Trim(' ', '\t', '.', ',', ';', ':', '(', ')', '[', ']', '“', '”', '"').ToLowerInvariant();
+            return Array.IndexOf(terms, key) >= 0;
+        }
+
+        private static Color TooltipWordColor(string word)
+        {
+            string bare = word.Trim(' ', '\t', '.', ',', ';', ':', '(', ')', '[', ']', '“', '”', '"');
+            string lower = bare.ToLowerInvariant();
+            if (lower.StartsWith("ctrl+", StringComparison.Ordinal) || lower.StartsWith("alt+", StringComparison.Ordinal) ||
+                lower.StartsWith("shift+", StringComparison.Ordinal) || lower == "enter" || lower == "escape" || lower == "esc" ||
+                lower == "space" || lower == "tab" || lower == "double-click" || lower == "right-click" ||
+                Regex.IsMatch(bare, @"^F(?:[1-9]|1[0-2])$"))
+                return Ui.Cyan;
+            if (TooltipTerm(word, TooltipCautionTerms)) return Ui.Warning;
+            if (TooltipTerm(word, TooltipActionTerms)) return Ui.Gold;
+            if (lower.EndsWith(".pth", StringComparison.Ordinal) || lower.EndsWith(".index", StringComparison.Ordinal) ||
+                lower.EndsWith(".wav", StringComparison.Ordinal) || lower.EndsWith(".json", StringComparison.Ordinal) ||
+                lower.EndsWith(".xml", StringComparison.Ordinal) || lower.EndsWith(".exe", StringComparison.Ordinal) ||
+                lower == "#rrggbb")
+                return Ui.Rupture;
+            if (bare.Length >= 2 && bare.Length <= 12 && bare == bare.ToUpperInvariant() && bare.Any(char.IsLetter))
+                return Ui.Rupture;
+            return Ui.Spectral;
+        }
+
+        private static int MeasureTooltipWord(string word)
+        {
+            return TextRenderer.MeasureText(word, Ui.Small, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+        }
+
+        private static int MeasureTooltipLine(List<TooltipWord> line)
+        {
+            int width = 0, index = 0;
+            while (index < line.Count)
+            {
+                int end = index + 1;
+                string run = (line[index].LeadingSpace ? " " : "") + line[index].Text;
+                while (end < line.Count && line[end].Color == line[index].Color)
+                {
+                    run += (line[end].LeadingSpace ? " " : "") + line[end].Text;
+                    end++;
+                }
+                width += MeasureTooltipWord(run);
+                index = end;
+            }
+            return width;
+        }
+
+        // Popup sizes the tooltip and Draw paints it; both must wrap at the
+        // same width or the paint pass re-breaks lines the box cannot hold.
+        private const int TooltipWrapWidth = 270;
+
+        private static List<List<TooltipWord>> LayoutTooltip(string text, int maxWidth, out int width, out int lineHeight)
+        {
+            var lines = new List<List<TooltipWord>>();
+            width = 0;
+            lineHeight = TextRenderer.MeasureText("Ag", Ui.Small, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Height + 3;
+            int space = MeasureTooltipWord(" ");
+            foreach (string paragraph in NormalizeTooltipText(text).Split('\n'))
+            {
+                var line = new List<TooltipWord>();
+                int used = 0;
+                foreach (string piece in paragraph.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var item = new TooltipWord { Text = piece, Color = TooltipWordColor(piece),
+                        Width = MeasureTooltipWord(piece), LeadingSpace = line.Count != 0 };
+                    int additional = (line.Count == 0 ? 0 : space) + item.Width;
+                    if (line.Count != 0 && used + additional > maxWidth)
+                    {
+                        lines.Add(line);
+                        line = new List<TooltipWord>();
+                        used = 0;
+                        additional = item.Width;
+                        item.LeadingSpace = false;
+                    }
+                    line.Add(item);
+                    used += additional;
+                }
+                if (line.Count != 0 || lines.Count == 0) lines.Add(line);
+            }
+            foreach (var line in lines) width = Math.Max(width, MeasureTooltipLine(line));
+            return lines;
+        }
+
         // Owner-drawn tooltip chrome: the native yellow balloon has no place in
         // CORRUPTURE.  Attach the returned tooltip normally; all drawing is
         // handled here.
@@ -345,9 +482,9 @@ namespace Fluxform
             var tip = new ToolTip { OwnerDraw = true, BackColor = Ui.Carbon, ForeColor = Ui.Spectral };
             tip.Popup += (s, e) => {
                 string text = tip.GetToolTip(e.AssociatedControl);
-                Size size = TextRenderer.MeasureText(text, Ui.Small,
-                    new Size(280, 0), TextFormatFlags.WordBreak);
-                e.ToolTipSize = new Size(size.Width + 18, size.Height + 12);
+                int width, lineHeight;
+                var lines = LayoutTooltip(text, Ui.S(TooltipWrapWidth), out width, out lineHeight);
+                e.ToolTipSize = new Size(width + Ui.S(25), lines.Count * lineHeight + Ui.S(15));
             };
             tip.Draw += (s, e) => {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
@@ -358,9 +495,34 @@ namespace Fluxform
                         e.Graphics.FillPath(brush, path);
                     Ui.StrokePath(e.Graphics, path, Ui.Blend(Ui.Structure, Ui.GoldDim, .18), 1f);
                 }
-                TextRenderer.DrawText(e.Graphics, e.ToolTipText, Ui.Small,
-                    new Rectangle(e.Bounds.X + 9, e.Bounds.Y + 6, e.Bounds.Width - 18, e.Bounds.Height - 12),
-                    Ui.Spectral, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                using (var accent = new LinearGradientBrush(new Rectangle(e.Bounds.X + 4, e.Bounds.Y + 5, 2, e.Bounds.Height - 10),
+                    Ui.GoldDim, Ui.Corruption, 90f))
+                    e.Graphics.FillRectangle(accent, e.Bounds.X + 4, e.Bounds.Y + 5, 2, e.Bounds.Height - 10);
+                int width, lineHeight;
+                var lines = LayoutTooltip(e.ToolTipText, Ui.S(TooltipWrapWidth), out width, out lineHeight);
+                int y = e.Bounds.Y + Ui.S(7);
+                foreach (var line in lines)
+                {
+                    int x = e.Bounds.X + Ui.S(12);
+                    int index = 0;
+                    while (index < line.Count)
+                    {
+                        int end = index + 1;
+                        string run = (line[index].LeadingSpace ? " " : "") + line[index].Text;
+                        while (end < line.Count && line[end].Color == line[index].Color)
+                        {
+                            run += (line[end].LeadingSpace ? " " : "") + line[end].Text;
+                            end++;
+                        }
+                        int runWidth = MeasureTooltipWord(run);
+                        TextRenderer.DrawText(e.Graphics, run, Ui.Small,
+                            new Rectangle(x, y, runWidth + 2, lineHeight), line[index].Color,
+                            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                        x += runWidth;
+                        index = end;
+                    }
+                    y += lineHeight;
+                }
             };
             return tip;
         }
@@ -855,6 +1017,7 @@ namespace Fluxform
         public FluxIcon Icon { get; set; }
         public bool IconOnly { get; set; }
         public bool Selected { get; set; }
+        public Color? HoverForeColor { get; set; }
         // PRISMATIX IV actions center icon and caption together; legacy
         // buttons keep their left-anchored icon unless they opt in.
         public bool TextAlignCenteredWithIcon { get; set; }
@@ -1026,7 +1189,9 @@ namespace Fluxform
                 Color hoverBack = Kind == FluxButtonKind.Primary ? Ui.Blend(back, Color.White, hoverAmount) :
                     Ui.Blend(back, Ui.Spectral, hoverAmount);
                 back = Ui.Blend(back, hoverBack, hoverT);
-                if (Kind == FluxButtonKind.Nav || (Kind == FluxButtonKind.Ghost && fore == Ui.Muted))
+                if (HoverForeColor.HasValue)
+                    fore = Ui.Blend(fore, HoverForeColor.Value, hoverT);
+                else if (Kind == FluxButtonKind.Nav || (Kind == FluxButtonKind.Ghost && fore == Ui.Muted))
                 {
                     Color lit = Ui.Spectral;
                     fore = Color.FromArgb(
@@ -1314,13 +1479,32 @@ namespace Fluxform
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
-            Height = Ui.S(26);
+            Height = Ui.S(28);
             BackColor = Ui.Obsidian;
             TabStop = true;
+            AccessibleRole = AccessibleRole.Slider;
             Step = 1;
             Accent = Ui.Gold;
             Cursor = Cursors.Hand;
             hoverGlow = new MotionChannel(this);
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new SliderAccessibleObject(this);
+        }
+
+        private sealed class SliderAccessibleObject : ControlAccessibleObject
+        {
+            private readonly FluxSlider slider;
+            public SliderAccessibleObject(FluxSlider owner) : base(owner) { slider = owner; }
+            public override AccessibleRole Role { get { return AccessibleRole.Slider; } }
+            public override string Name { get { return string.IsNullOrEmpty(slider.AccessibleName) ? "Slider" : slider.AccessibleName; } }
+            public override string Value
+            {
+                get { return slider.Value.ToString("0.###", CultureInfo.InvariantCulture); }
+            }
+            public override string DefaultAction { get { return "Adjust"; } }
         }
 
         private void CoerceValue() { value = Math.Max(minimum, Math.Min(maximum, value)); }
@@ -1332,7 +1516,7 @@ namespace Fluxform
 
         private void SetFromX(int x)
         {
-            int left = Ui.S(10), right = Width - Ui.S(10);
+            int left = Ui.S(12), right = Width - Ui.S(12);
             double fraction = Math.Max(0, Math.Min(1, (x - left) / (double)Math.Max(1, right - left)));
             Value = minimum + (maximum - minimum) * fraction;
         }
@@ -1431,19 +1615,24 @@ namespace Fluxform
             using (var brush = new SolidBrush(BackColor))
                 g.FillRectangle(brush, ClientRectangle);
             int cy = Height / 2;
-            int left = Ui.S(10), right = Width - Ui.S(10);
+            int left = Ui.S(12), right = Width - Ui.S(12);
             int span = Math.Max(1, right - left);
-            int rail = Math.Max(3, Ui.S(4));
+            int rail = Math.Max(5, Ui.S(6));
+            bool contrast = Prism.HighContrast;
 
-            // Precision rail: scaled, quiet at rest, directional fill from the true
-            // neutral position (correct for asymmetric ranges) toward the value.
+            // Recessed well versus a filled selection.  The resting track is
+            // darker than the surface so the control reads as something you
+            // can grab, not as a progress decoration.
             var track = new Rectangle(left, cy - rail / 2, span, rail);
             using (var path = Ui.Rounded(track, rail / 2))
             {
-                using (var brush = new LinearGradientBrush(track,
-                    Ui.Blend(Ui.Ink, Ui.Carbon, .42), Ui.Blend(Ui.Ink, Ui.Carbon, .78), 90f))
-                    g.FillPath(brush, path);
-                Ui.StrokePath(g, path, Enabled ? Ui.Structure : Ui.StructureSoft, 1f);
+                if (contrast)
+                    using (var brush = new SolidBrush(SystemColors.Window))
+                        g.FillPath(brush, path);
+                else
+                    using (var brush = new LinearGradientBrush(track, Ui.Ink, Ui.Blend(Ui.Ink, Ui.Carbon, .55), 90f))
+                        g.FillPath(brush, path);
+                Ui.StrokePath(g, path, contrast ? SystemColors.WindowText : Enabled ? Ui.Blend(Ui.Structure, Ui.Spectral, .28) : Ui.StructureSoft, 1f);
             }
 
             double startFraction = Signed && minimum < 0 && maximum > 0 ? Fraction(0) : 0;
@@ -1456,36 +1645,45 @@ namespace Fluxform
                 var active = new Rectangle(sx, cy - rail / 2, ex - sx, rail);
                 using (var path = Ui.Rounded(active, rail / 2))
                 {
-                    if (Enabled)
-                        using (var brush = new LinearGradientBrush(active,
-                            Ui.Blend(Ui.Carbon, Accent, .68), Ui.Blend(Accent, Color.White, .08), 90f))
+                    if (!Enabled) Ui.FillPath(g, path, Ui.Structure);
+                    else if (contrast)
+                        using (var brush = new SolidBrush(SystemColors.Highlight))
                             g.FillPath(brush, path);
-                    else Ui.FillPath(g, path, Ui.Faint);
+                    else
+                        using (var brush = new LinearGradientBrush(active,
+                            Ui.Blend(Accent, Ui.Ink, .25), Ui.Blend(Accent, Color.White, .18), 90f))
+                            g.FillPath(brush, path);
                 }
             }
             if (Signed && minimum < 0 && maximum > 0)
             {
                 int zero = left + (int)Math.Round(span * Fraction(0));
-                int tick = Ui.S(6);
-                using (var pen = new Pen(Ui.Muted, Math.Max(1f, Ui.S(1f)))) g.DrawLine(pen, zero, cy - tick, zero, cy + tick);
+                int tick = Ui.S(7);
+                using (var pen = new Pen(contrast ? SystemColors.WindowText : Ui.Gold, Math.Max(1.4f, Ui.S(1.4f))))
+                    g.DrawLine(pen, zero, cy - tick, zero, cy + tick);
             }
 
-            // Ring thumb: scaled hit presence, brightening smoothly on hover or drag.
+            // Instrument thumb: a metal rim, an accent body, and a center
+            // mark.  Hover and drag enlarge it; keyboard focus keeps the
+            // shared focus ring.  Disabled thumbs stay drawn, not hollow.
             double glowT = Math.Max(hoverGlow.Value, dragging ? 1 : 0);
             int hx = left + (int)Math.Round(span * valueFraction);
-            double radiusF = Ui.S(6) + glowT * Ui.S(1.5f);
-            int radius = (int)Math.Round(radiusF);
-            if (glowT > .01 && Enabled)
-                using (var glow = new SolidBrush(Ui.WithAlpha(Accent, (int)(34 * glowT))))
-                    g.FillEllipse(glow, hx - radius - 3, cy - radius - 3, (radius + 3) * 2, (radius + 3) * 2);
-            using (var brush = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+            int radius = (int)Math.Round(Ui.S(8) + glowT * Ui.S(1.5f));
+            if (glowT > .01 && Enabled && !contrast)
+                using (var glow = new SolidBrush(Ui.WithAlpha(Accent, (int)(48 * glowT))))
+                    g.FillEllipse(glow, hx - radius - 4, cy - radius - 4, (radius + 4) * 2, (radius + 4) * 2);
+            using (var brush = new SolidBrush(Color.FromArgb(110, 0, 0, 0)))
                 g.FillEllipse(brush, hx - radius + Ui.S(1), cy - radius + Ui.S(2), radius * 2, radius * 2);
-            using (var brush = new SolidBrush(Enabled ? Accent : Ui.Faint))
+            Color body = !Enabled ? Ui.Structure : contrast ? SystemColors.Highlight : Accent;
+            Color rim = !Enabled ? Ui.Faint : contrast ? SystemColors.HighlightText : Ui.Spectral;
+            using (var brush = new SolidBrush(rim))
                 g.FillEllipse(brush, hx - radius, cy - radius, radius * 2, radius * 2);
-            using (var brush = new SolidBrush(BackColor))
-                g.FillEllipse(brush, hx - radius + 2, cy - radius + 2, radius * 2 - 4, radius * 2 - 4);
-            using (var brush = new SolidBrush(Enabled ? Accent : Ui.Faint))
-                g.FillEllipse(brush, hx - 1, cy - 1, 3, 3);
+            int inset = Math.Max(2, Ui.S(2));
+            using (var brush = new SolidBrush(body))
+                g.FillEllipse(brush, hx - radius + inset, cy - radius + inset, radius * 2 - inset * 2, radius * 2 - inset * 2);
+            int pupil = Math.Max(3, Ui.S(3));
+            using (var brush = new SolidBrush(contrast ? SystemColors.HighlightText : Enabled ? Ui.Ink : Ui.Faint))
+                g.FillEllipse(brush, hx - pupil / 2, cy - pupil / 2, pupil, pupil);
             if (Focused) Prism.FocusRing(g, new Rectangle(1, 1, Width - 3, Height - 3));
         }
     }
@@ -1579,6 +1777,7 @@ namespace Fluxform
         public event EventHandler SelectionChangeCommitted;
         public event EventHandler PopupTipShown;
         public event EventHandler PopupClosed;
+        public event Action<object> ItemAccessoryInvoked;
 
         public Func<object, string> ItemGroup { get; set; }
         public string[] GroupOrder { get; set; }
@@ -1588,6 +1787,21 @@ namespace Fluxform
         public Func<object, string> ItemText { get; set; }
         public Func<object, bool> ItemSelectable { get; set; }
         public string PopupTipText { get; set; }
+
+        // Maximum visible popup rows (items plus footer actions) before the
+        // list scrolls.  Nine preserves the historical picker geometry; the
+        // voice-model library uses five.
+        public int MaxPopupRows { get; set; }
+
+        // Painted inside the closed control when nothing is selected, so a
+        // browse-style hint never has to occupy a fake item row.
+        public string PlaceholderText { get; set; }
+
+        // Rows opting in here render a trailing gear accessory.  Activating
+        // it never commits the row: the popup closes and ItemAccessoryInvoked
+        // is raised instead (mouse hit-test, right-click, or F2/Shift+F10/Apps
+        // on the highlighted row).
+        public Func<object, bool> ItemHasAccessory { get; set; }
 
         // Busy placeholder dots: a single group of '.' in a darker gray that
         // fades out and back in while the group reports busy.  Wall-clock
@@ -1624,11 +1838,13 @@ namespace Fluxform
             TabStop = true;
             Cursor = Cursors.Hand;
             hoverGlow = new MotionChannel(this);
+            MaxPopupRows = 9;
         }
 
         private string DisplayText()
         {
-            return selected == null ? "" : selected.ToString();
+            if (selected != null) return selected.ToString();
+            return PlaceholderText ?? "";
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1718,6 +1934,21 @@ namespace Fluxform
             OpenPopupAt(this, false);
         }
 
+        // Trailing full-height strip of a popup row reserved for the gear
+        // accessory.  Shared by rendering and hit-testing so the two can
+        // never drift apart; validation drives the same rectangle.
+        internal static Rectangle ItemAccessoryBounds(Rectangle rowBounds)
+        {
+            int strip = Ui.S(28);
+            return new Rectangle(rowBounds.Right - strip, rowBounds.Top, strip, rowBounds.Height);
+        }
+
+        private bool RowHasAccessory(object row)
+        {
+            return ItemHasAccessory != null && row != null &&
+                !(row is PickerAction) && !(row is PlaceholderRow) && ItemHasAccessory(row);
+        }
+
         // Shared popup builder for the closed control (downward) and detached
         // pickers such as the Studio bar camera menu (upward).  When an
         // optional first-run tip is configured it floats beside the popup as a
@@ -1739,7 +1970,7 @@ namespace Fluxform
             }
             bool tabbed = ItemGroup != null && groups.Count != 0;
             int deviceRows = !tabbed ? Items.Count : Math.Max(1, groups[activeGroup].Value.Count);
-            int listHeight = Math.Max(1, Math.Min(9, deviceRows + FooterActions.Count)) * rowHeight;
+            int listHeight = Math.Max(1, Math.Min(Math.Max(1, MaxPopupRows), deviceRows + FooterActions.Count)) * rowHeight;
             int tabsHeight = tabbed ? Ui.S(36) : 0;
 
             var form = new Form {
@@ -1847,12 +2078,27 @@ namespace Fluxform
                 if (hot && selectable)
                     using (var brush = new SolidBrush(Ui.Gold))
                         args.Graphics.FillRectangle(brush, args.Bounds.Left, args.Bounds.Top + Ui.S(4), Math.Max(1, Ui.S(2)), args.Bounds.Height - Ui.S(8));
-                bounds.Width -= Ui.S(14);
+                bool accessory = RowHasAccessory(row);
+                Rectangle accessoryRect = Rectangle.Empty;
+                if (accessory) accessoryRect = ItemAccessoryBounds(args.Bounds);
+                // Trailing reservation: the historical 14 covers the check at
+                // the row edge; accessory rows also reserve the gear strip
+                // plus the check zone relocated to the strip's left.
+                bounds.Width -= Ui.S(14) + (accessory ? accessoryRect.Width + Ui.S(8) : 0);
                 TextRenderer.DrawText(args.Graphics, ItemText == null ? row.ToString() : ItemText(row), Ui.Body,
                     bounds, !selectable ? Ui.Faint : hot ? Ui.Gold : Ui.Spectral, flags);
+                if (accessory)
+                {
+                    int gearSize = Math.Min(Ui.S(18), args.Bounds.Height - Ui.S(6));
+                    var gearRect = new Rectangle(accessoryRect.Left + (accessoryRect.Width - gearSize) / 2,
+                        accessoryRect.Top + (accessoryRect.Height - gearSize) / 2, gearSize, gearSize);
+                    FluxIcons.Draw(args.Graphics, FluxIcon.Settings, gearRect,
+                        !selectable ? Ui.Faint : hot ? Ui.Gold : Ui.Muted, Math.Max(1.2f, Ui.S(1.2f)));
+                }
+                int checkRight = accessory ? accessoryRect.Left - Ui.S(4) : args.Bounds.Right;
                 if (object.Equals(row, selected))
                     FluxIcons.Draw(args.Graphics, FluxIcon.Check,
-                        new Rectangle(args.Bounds.Right - Ui.S(18), args.Bounds.Top + (args.Bounds.Height - Ui.S(10)) / 2,
+                        new Rectangle(checkRight - Ui.S(18), args.Bounds.Top + (args.Bounds.Height - Ui.S(10)) / 2,
                             Ui.S(10), Ui.S(10)), Ui.Gold, 1.6f);
             };
             Action commit = () => {
@@ -1875,10 +2121,39 @@ namespace Fluxform
                 if (committed != null) committed(this, EventArgs.Empty);
                 form.Close();
             };
-            list.MouseClick += (s, args) => commit();
+            Action<object> invokeAccessory = row => {
+                if (!RowHasAccessory(row)) return;
+                form.Close();
+                var invoked = ItemAccessoryInvoked;
+                if (invoked != null) invoked(row);
+            };
+            list.MouseClick += (s, args) => {
+                // The gear strip is an action surface, not a selection: hit-test
+                // it before commit so clicking it never selects the row.  A
+                // right-click anywhere on an accessory row means the same menu.
+                int hit = list.IndexFromPoint(args.Location);
+                if (hit >= 0)
+                {
+                    object hitRow = list.Items[hit];
+                    if (RowHasAccessory(hitRow) &&
+                        (args.Button == MouseButtons.Right || ItemAccessoryBounds(list.GetItemRectangle(hit)).Contains(args.Location)))
+                    {
+                        invokeAccessory(hitRow);
+                        return;
+                    }
+                }
+                commit();
+            };
             list.KeyDown += (s, args) => {
                 if (args.KeyCode == Keys.Enter) { commit(); args.Handled = true; }
                 else if (args.KeyCode == Keys.Escape) form.Close();
+                else if ((args.KeyCode == Keys.F2 || args.KeyCode == Keys.Apps ||
+                        (args.KeyCode == Keys.F10 && args.Shift)) && list.SelectedIndex >= 0 &&
+                        RowHasAccessory(list.Items[list.SelectedIndex]))
+                {
+                    invokeAccessory(list.Items[list.SelectedIndex]);
+                    args.Handled = true;
+                }
                 else if (tabs != null && args.KeyCode == Keys.Left && tabs.SelectedIndex > 0) { tabs.SelectedIndex--; args.Handled = true; }
                 else if (tabs != null && args.KeyCode == Keys.Right && tabs.SelectedIndex < groups.Count - 1) { tabs.SelectedIndex++; args.Handled = true; }
             };
@@ -2346,10 +2621,20 @@ namespace Fluxform
             set
             {
                 favoriteVisible = value;
-                favorite.ForeColor = value ? Ui.Gold : Ui.Faint;
+                RefreshFavoriteChrome(favorite.Focused);
                 LayoutAffordances();
                 Invalidate();
             }
+        }
+
+        // Resting stars stay quiet so a long list is not a field of icons.
+        // Hover, keyboard focus, the context menu and a saved favorite all
+        // reveal the action without requiring the pointer.
+        private void RefreshFavoriteChrome(bool hot)
+        {
+            if (favorite == null) return;
+            favorite.ForeColor = favoriteVisible || hot ? Ui.Gold : Ui.Decor;
+            favorite.AccessibleName = (favoriteVisible ? "Remove favorite for " : "Add favorite for ") + caption.Text;
         }
 
         private Color EditorFill()
@@ -2405,7 +2690,8 @@ namespace Fluxform
             favorite.Kind = FluxButtonKind.Ghost;
             favorite.Width = Ui.S(24);
             favorite.Height = Ui.S(24);
-            favorite.ForeColor = Ui.Faint;
+            favorite.ForeColor = Ui.Decor;
+            favorite.HoverForeColor = Ui.Gold;
             favorite.AccessibleName = "Toggle favorite for " + label;
             favorite.BackColor = BackColor;
 
@@ -2449,17 +2735,21 @@ namespace Fluxform
             Controls.Add(directionHigh);
 
             string directionText = min < 0 && max > 0 ?
-                "  Negative values move below neutral; positive values move above neutral." : "";
-            tips.SetToolTip(slider, description + "  Range " + Ui.FormatNumber(min, precision) +
-                " to " + Ui.FormatNumber(max, precision) + ".  Double-click the slider to reset to " +
-                Ui.FormatNumber(neutral, precision) + "." + directionText + "  Mouse wheel is intentionally inactive.");
+                "\nNegative values move below neutral; positive values move above neutral." : "";
+            tips.SetToolTip(slider, description + "\nRange: " + Ui.FormatNumber(min, precision) +
+                " to " + Ui.FormatNumber(max, precision) + directionText + "\nMouse wheel: inactive.");
             tips.SetToolTip(editor, description + "  Type a value, then press Enter.  Values are clamped to the supported range.  Arrow keys adjust; Shift uses fine increments.");
             tips.SetToolTip(reset, "Reset " + label + " to " + Ui.FormatNumber(neutral, precision) + ".");
             tips.SetToolTip(favorite, "Add or remove " + label + " in Favorites.");
             tips.SetToolTip(caption, description);
 
             slider.ValueChanged += (s, e) => Apply(slider.Value, false);
-            slider.AdjustmentStarted += (s, e) => { var started = AdjustmentStarted; if (started != null) started(this, e); };
+            slider.AdjustmentStarted += (s, e) => {
+                var portal = FindForm() as Portal;
+                if (portal != null) portal.ShowSliderResetTip(slider);
+                var started = AdjustmentStarted;
+                if (started != null) started(this, e);
+            };
             slider.AdjustmentEnded += (s, e) => { var ended = AdjustmentEnded; if (ended != null) ended(this, e); };
             slider.ResetRequested += (s, e) => Apply(neutral, true);
             reset.Click += (s, e) => Apply(neutral, true);
@@ -2476,7 +2766,15 @@ namespace Fluxform
             var menu = new ContextMenuStrip();
             menu.Items.Add("Reset to neutral", null, (s, e) => Apply(neutral, true));
             menu.Items.Add("Copy value", null, (s, e) => Clipboard.SetText(editor.Text));
+            menu.Items.Add("Toggle favorite", null, (s, e) => {
+                var toggled = FavoriteToggled;
+                if (toggled != null) toggled(ParameterKey, !favoriteVisible);
+            });
             Ui.StyleMenu(menu);
+            favorite.MouseEnter += (s, e) => RefreshFavoriteChrome(true);
+            favorite.MouseLeave += (s, e) => RefreshFavoriteChrome(false);
+            favorite.GotFocus += (s, e) => RefreshFavoriteChrome(true);
+            favorite.LostFocus += (s, e) => RefreshFavoriteChrome(false);
             ContextMenuStrip = menu;
             UpdateModified();
         }

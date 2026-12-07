@@ -37,6 +37,43 @@ PROTECTED = (
     (98, 97, 2, 326, 327, 164),
 )
 
+# Five o'clock geometry.  The beard region follows the jaw oval from the right
+# sideburn down around the chin to the left sideburn and closes across the
+# upper-lip contour, giving a conservative cheek line.  The mustache band sits
+# between the nose underside and the upper lip.  Lips and the nose protection
+# group are cut out as holes so neither painted pigment nor stubble removal
+# reaches the vermilion, oral cavity or nose.  The same zone is the removal
+# domain: camera stubble is cleared only where this mask is live.
+STUBBLE_SKIN_REFERENCE = (50, 280, 117, 346)
+STUBBLE_BEARD_CHAIN = (454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152,
+                       148, 176, 149, 150, 136, 172, 58, 132, 93, 234)
+STUBBLE_LIP_CLOSURE = (61, 37, 0, 267, 291)
+STUBBLE_MUSTACHE = (61, 98, 97, 2, 326, 327, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185)
+STUBBLE_NOSE = (98, 97, 2, 326, 327, 164)
+STUBBLE_INDICES = tuple(sorted(set(STUBBLE_BEARD_CHAIN + STUBBLE_LIP_CLOSURE +
+                                   STUBBLE_MUSTACHE + STUBBLE_NOSE + tuple(LIPS_OUTER))))
+
+# Canonical eye-normalized (u, v) positions of the beard chain and mustache
+# band measured from the SPECTRIX canonical face.  Because uv coordinates are
+# normalized by the eye baseline, this reference shape is stable across faces;
+# the per-frame rasterized region mask performs the final clipping, so the
+# follicle table only needs representative coverage of the domain.
+STUBBLE_BEARD_UV = (
+    (1.120, 0.291), (1.113, 0.481), (1.082, 0.687), (1.006, 0.900),
+    (0.896, 1.065), (0.771, 1.182), (0.615, 1.285), (0.483, 1.357),
+    (0.343, 1.424), (0.181, 1.475), (-0.026, 1.491), (-0.229, 1.467),
+    (-0.381, 1.412), (-0.510, 1.342), (-0.633, 1.267), (-0.778, 1.163),
+    (-0.891, 1.047), (-0.987, 0.881), (-1.049, 0.668), (-1.067, 0.463),
+    (-1.061, 0.274),
+    (-0.411, 0.855), (-0.117, 0.713), (0.008, 0.729), (0.134, 0.718), (0.431, 0.869),
+)
+STUBBLE_MUSTACHE_UV = (
+    (-0.411, 0.855), (-0.281, 0.536), (-0.139, 0.542), (-0.026, 0.539),
+    (0.091, 0.547), (0.243, 0.545), (0.431, 0.869), (0.401, 0.828),
+    (0.343, 0.790), (0.261, 0.750), (0.134, 0.718), (0.008, 0.729),
+    (-0.117, 0.713), (-0.241, 0.742), (-0.323, 0.779), (-0.380, 0.815),
+)
+
 BGR_WEIGHTS = np.array((0.114, 0.587, 0.299), dtype=np.float32)
 
 
@@ -141,7 +178,7 @@ def local_bounds(points, indices, shape, pad):
     return int(x0), int(y0), int(x1), int(y1)
 
 
-def polygon_mask(shape, polygons, holes=(), feather=3.0, scale=.5, erode=0):
+def polygon_mask(shape, polygons, holes=(), feather=3.0, scale=.5, erode=0, hull=True):
     height, width = shape
     scale = max(.25, min(1.0, float(scale)))
     dw, dh = max(8, int(round(width * scale))), max(8, int(round(height * scale)))
@@ -150,7 +187,10 @@ def polygon_mask(shape, polygons, holes=(), feather=3.0, scale=.5, erode=0):
     for polygon in polygons:
         pts = np.rint(np.asarray(polygon, dtype=np.float32) * (sx, sy)).astype(np.int32)
         if len(pts) >= 3:
-            cv2.fillConvexPoly(mask, cv2.convexHull(pts), 255)
+            if hull:
+                cv2.fillConvexPoly(mask, cv2.convexHull(pts), 255)
+            else:
+                cv2.fillPoly(mask, [pts], 255)
     if erode:
         k = odd(erode, 3, 11)
         mask = cv2.erode(mask, np.ones((k, k), dtype=np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0)
@@ -343,6 +383,10 @@ class CosmetrixEngine:
         self.eyes_effective = False
         self.lips_effective = False
         self.creative_effective = False
+        self.facial_hair_effective = False
+        self._stubble_table = None
+        self._stubble_buffers = {}
+        self._stubble_clear_buffers = {}
         self.gain = 0.0
         self.eye_gain = [0.0, 0.0]
         self.frames = 0
@@ -376,7 +420,7 @@ class CosmetrixEngine:
             "complexion_foundation_enabled", "complexion_blush_enabled",
             "complexion_contour_enabled", "complexion_highlight_enabled",
             "complexion_concealer_enabled", "lip_color_enabled", "lip_gradient_enabled", "eyeshadow_enabled",
-            "eyebrow_enabled", "creative_freckles_enabled")
+            "eyebrow_enabled", "creative_freckles_enabled", "facial_hair_stubble_enabled")
         any_effect = any(enabled(self.values, key) for key in effect_keys) or \
             percent(self.values, "complexion_redness_reduction") > 0.0
         master = enabled(self.values, "cosmetrix_enabled")
@@ -408,14 +452,17 @@ class CosmetrixEngine:
             "freckles": enabled(self.values, "creative_freckles_enabled") and
                         percent(self.values, "creative_freckles_density", 25) > 0.0 and
                         percent(self.values, "creative_freckles_opacity", 45) > 0.0,
+            "stubble": self._stubble_is_effective(),
         }
         self.complexion_effective = any(self.effect_effective[key] for key in
             ("foundation", "concealer", "contour", "highlight", "blush", "redness"))
         self.eyes_effective = self.effect_effective["eyeshadow"] or self.effect_effective["eyebrow"]
         self.lips_effective = self.effect_effective["lip_color"] or self.effect_effective["lip_gradient"]
         self.creative_effective = self.effect_effective["freckles"]
+        self.facial_hair_effective = self.effect_effective["stubble"]
         self.cosmetic_effective = master and (self.complexion_effective or self.eyes_effective or
-                                               self.lips_effective or self.creative_effective)
+                                               self.lips_effective or self.creative_effective or
+                                               self.facial_hair_effective)
         self.derma_active = (
             master and
             enabled(self.values, "complexion_blemish_enabled") and
@@ -885,7 +932,8 @@ class CosmetrixEngine:
                 ("lip_gradient_enabled", "gradient_lip"),
                 ("eyeshadow_enabled", "eyeshadow"),
                 ("eyebrow_enabled", "eyebrow"),
-                ("creative_freckles_enabled", "freckles")):
+                ("creative_freckles_enabled", "freckles"),
+                ("facial_hair_stubble_enabled", "stubble")):
             if enabled(self.values, key):
                 names.append(name)
         if percent(self.values, "complexion_redness_reduction") > 0:
@@ -994,6 +1042,8 @@ class CosmetrixEngine:
             if self.cosmetic_effective:
                 if self.complexion_effective:
                     count += self._timed("complexion_total", self._complexion, output, points, gain)
+                if self.facial_hair_effective:
+                    count += self._timed("facial_hair_total", self._facial_hair, output, points, gain)
                 if self.creative_effective:
                     count += self._timed("creative_total", self._creative, output, points, gain)
                 if self.eyes_effective:
@@ -1268,6 +1318,389 @@ class CosmetrixEngine:
             return 0
         alpha_mask = cv2.GaussianBlur(alpha_mask, (3, 3), .45, borderType=cv2.BORDER_CONSTANT)
         roi[:] = blend_color(roi, alpha_mask, color, opacity)
+        return 1
+
+    def _stubble_follicles(self):
+        """Fixed-seed follicle table in eye-normalized face coordinates.
+
+        Positions form a jittered grid inside the canonical uv beard and
+        mustache domains.  The near-regular spacing reproduces follicle
+        inhibition, which is what separates fine stubble grain from random
+        dirt-like clumping; the jitter keeps the structure organic.  Because
+        the grid lives in eye-normalized coordinates the physical spacing is
+        invariant to face scale, rotation and translation, and the per-frame
+        rasterized region mask performs the final articulation-aware clipping.
+        Everything derives from one fixed seed, so repeated renders of
+        identical geometry are byte-identical.
+        """
+        if self._stubble_table is not None:
+            return self._stubble_table
+        rng = np.random.RandomState(7331)
+        umin, umax, vmin, vmax = -1.24, 1.24, 0.20, 1.56
+        gw, gh = 160, 110
+        domain = np.zeros((gh, gw), dtype=np.uint8)
+
+        def grid_polygon(poly):
+            arr = np.asarray(poly, dtype=np.float32)
+            gx = (arr[:, 0] - umin) / (umax - umin) * (gw - 1)
+            gy = (arr[:, 1] - vmin) / (vmax - vmin) * (gh - 1)
+            return np.round(np.column_stack((gx, gy))).astype(np.int32)
+
+        cv2.fillPoly(domain, [grid_polygon(STUBBLE_BEARD_UV)], 255)
+        cv2.fillPoly(domain, [grid_polygon(STUBBLE_MUSTACHE_UV)], 255)
+        # The mustache band is anatomically denser than the cheek and jaw, so
+        # it is sampled separately at a finer pitch and excluded from the
+        # beard pass; otherwise the overlapping passes would compound there.
+        mustache_only = np.zeros((gh, gw), dtype=np.uint8)
+        cv2.fillPoly(mustache_only, [grid_polygon(STUBBLE_MUSTACHE_UV)], 255)
+        beard_only = domain.copy()
+        beard_only[mustache_only != 0] = 0
+
+        def lattice(spacing, box_u, box_v, target, jitter_frac):
+            us = np.arange(box_u[0] + spacing / 2, box_u[1], spacing)
+            vs = np.arange(box_v[0] + spacing / 2, box_v[1], spacing)
+            cu, cv = np.meshgrid(us, vs)
+            cu = cu.ravel()
+            cv = cv.ravel()
+            gx = np.clip(((cu - umin) / (umax - umin) * (gw - 1)).astype(np.int32), 0, gw - 1)
+            gy = np.clip(((cv - vmin) / (vmax - vmin) * (gh - 1)).astype(np.int32), 0, gh - 1)
+            inside = target[gy, gx] > 0
+            cu = cu[inside]
+            cv = cv[inside]
+            count = len(cu)
+            cu = cu + (rng.rand(count) * 2.0 - 1.0) * jitter_frac * spacing
+            cv = cv + (rng.rand(count) * 2.0 - 1.0) * jitter_frac * spacing
+            return cu, cv
+
+        uu, vv = lattice(0.022, (umin, umax), (vmin, vmax), beard_only, 0.35)
+        mu, mv = lattice(0.018, (-0.52, 0.54), (0.48, 0.95), mustache_only, 0.35)
+        uu = np.concatenate((uu, mu))
+        vv = np.concatenate((vv, mv))
+        count = len(uu)
+        table = (np.column_stack((uu, vv)).astype(np.float32),
+                 rng.rand(count).astype(np.float32),
+                 (0.75 + 0.25 * rng.rand(count)).astype(np.float32))
+        self._stubble_table = table
+        return table
+
+    def _stubble_mode(self):
+        mode = str(self.values.get("facial_hair_stubble_mode", "add") or "add").strip().lower()
+        return "remove" if mode == "remove" else "add"
+
+    def _stubble_is_effective(self):
+        """True when the active mode can change pixels.
+
+        Add mode needs follicle density and opacity.  Remove mode ignores those
+        paint controls and instead needs clear strength or shadow lift, so a
+        saved add-look can switch to removal without first dialing density up,
+        and a zero-density add look stays inert even though the removal
+        defaults are nonzero.
+        """
+        if not enabled(self.values, "facial_hair_stubble_enabled"):
+            return False
+        if self._stubble_mode() == "remove":
+            return (percent(self.values, "facial_hair_stubble_removal_strength", 75) > 0.0 or
+                    percent(self.values, "facial_hair_stubble_removal_shadow", 60) > 0.0)
+        return (percent(self.values, "facial_hair_stubble_density", 40) > 0.0 and
+                percent(self.values, "facial_hair_stubble_opacity", 50) > 0.0)
+
+    def _stubble_clear_storage(self, height, width):
+        key = (height, width)
+        buffers = self._stubble_clear_buffers.get(key)
+        if buffers is None:
+            buffers = {
+                "roi_f": np.empty((height, width, 3), np.float32),
+                "low": np.empty((height, width, 3), np.float32),
+                "color": np.empty((height, width, 3), np.float32),
+                "u8": np.empty((height, width, 3), np.uint8),
+                "med": np.empty((height, width, 3), np.uint8),
+                "plane": np.empty((height, width), np.float32),
+                "plane_b": np.empty((height, width), np.float32),
+                "alpha": np.empty((height, width), np.float32),
+            }
+            self._stubble_clear_buffers[key] = buffers
+        return buffers
+
+    def _stubble_skin_reference(self, frame, points, down, eye_distance):
+        """Median color of the lighter cheek chips above the mouth.
+
+        Removal has to invent a skin tone to replace hair with.  Sampling the
+        upper cheek, rather than the feathered edge of the beard mask, keeps
+        the jaw silhouette and the dark background out of that estimate.  The
+        lighter half of the chips resists a landmark that itself sits on
+        stubble.  Unset fixture points and non-skin chips are rejected.
+        """
+        mouth = points[0, :2]
+        height, width = frame.shape[:2]
+        chips = []
+        for index in STUBBLE_SKIN_REFERENCE:
+            xy = points[index, :2]
+            if float(np.dot(xy - mouth, down)) > -0.03 * eye_distance:
+                continue
+            xi = int(round(float(xy[0])))
+            yi = int(round(float(xy[1])))
+            if xi < 4 or yi < 4 or xi >= width - 4 or yi >= height - 4:
+                continue
+            chip = frame[yi - 2:yi + 3, xi - 2:xi + 3].astype(np.float32)
+            color = np.median(chip.reshape(-1, 3), axis=0)
+            luma = float(np.dot(color, BGR_WEIGHTS))
+            if luma < 40.0 or luma > 235.0:
+                continue
+            chips.append(color)
+        if not chips:
+            return None
+        chips.sort(key=lambda color: float(np.dot(color, BGR_WEIGHTS)), reverse=True)
+        keep = chips[:max(1, (len(chips) + 1) // 2)]
+        return np.median(np.stack(keep, axis=0), axis=0).astype(np.float32)
+
+    def _clear_stubble(self, frame, roi, region, points, down, eye_distance, gain, softness):
+        """Replace camera stubble inside the zone with surrounding skin.
+
+        Two layers, because the two things a camera calls "stubble" are not the
+        same signal.  Follicles are small dark spikes against local skin, so a
+        median at hair scale supplies a replacement and only those spikes (plus
+        a density-aware fill where the window is hair-dominated) are blended.
+        The gray five-o'clock cast is low-frequency, so it is lifted toward
+        cheek skin while the high-frequency pores ride along.  Lips, the oral
+        cavity and the nose stay untouched because they are holes in ``region``.
+        """
+        v = self.values
+        strength = percent(v, "facial_hair_stubble_removal_strength", 75) * gain
+        shadow = percent(v, "facial_hair_stubble_removal_shadow", 60) * gain
+        detail = percent(v, "facial_hair_stubble_removal_detail", 68)
+        if strength <= 0.0 and shadow <= 0.0:
+            return 0
+        height, width = roi.shape[:2]
+        buffers = self._stubble_clear_storage(height, width)
+        roi_f = buffers["roi_f"]
+        roi_f[:] = roi
+        ref = self._stubble_skin_reference(frame, points, down, eye_distance) if shadow > 0.001 else None
+        lift_max = 0.0
+        if ref is not None and shadow > 0.001:
+            sigma = max(2.2, min(16.0, eye_distance * (0.040 + 0.018 * softness)))
+            low = cv2.GaussianBlur(roi_f, (0, 0), sigma, dst=buffers["low"],
+                                    borderType=cv2.BORDER_REFLECT_101)
+            low_luma = luminance_plane(low)
+            ref_luma = float(np.dot(ref, BGR_WEIGHTS))
+            dark = np.clip(ref_luma - low_luma, 0.0, 42.0)
+            lift = buffers["alpha"]
+            np.clip(dark * (1.0 / 15.0), 0.0, 1.0, out=lift)
+            lift *= region
+            lift *= shadow
+            lift_max = float(np.max(lift))
+            if lift_max > 0.001:
+                delta = buffers["color"]
+                np.subtract(ref.reshape(1, 1, 3), low, out=delta)
+                np.clip(delta, -36.0, 36.0, out=delta)
+                delta *= lift[:, :, None]
+                roi_f += delta
+                np.clip(roi_f, 0.0, 255.0, out=roi_f)
+        alpha_max = 0.0
+        if strength > 0.001:
+            reach = max(1.35, min(7.2, eye_distance * (0.012 + 0.022 * (1.0 - detail))))
+            kernel = odd(reach * 2.2, 3, 9)
+            # medianBlur rejects a kernel larger than the ROI.  A distant or
+            # cropped face can be only a few pixels across; keep the grain
+            # pass inside that limit instead of failing the whole frame.
+            limit = min(height, width)
+            if limit % 2 == 0:
+                limit -= 1
+            kernel = min(kernel, limit)
+        else:
+            kernel = 0
+        if strength > 0.001 and kernel >= 3:
+            src_u8 = buffers["u8"]
+            src_u8[:] = np.clip(roi_f, 0.0, 255.0).astype(np.uint8)
+            med = buffers["med"]
+            cv2.medianBlur(src_u8, kernel, dst=med)
+            skin_f = buffers["color"]
+            skin_f[:] = med
+            med_luma = luminance_plane(skin_f)
+            pix_luma = luminance_plane(roi_f)
+            spike = buffers["plane"]
+            np.subtract(med_luma, pix_luma, out=spike)
+            broad = cv2.GaussianBlur(spike, (0, 0), max(1.8, reach * 2.35),
+                                      dst=buffers["plane_b"], borderType=cv2.BORDER_REFLECT_101)
+            spike -= broad * 0.55
+            np.clip(spike, 0.0, None, out=spike)
+            floor = 6.5 + 16.0 * (1.0 - strength)
+            span = max(6.0, 8.0 + 12.0 * (1.0 - strength))
+            alpha = buffers["alpha"]
+            np.subtract(spike, floor, out=alpha)
+            alpha *= 1.0 / span
+            np.clip(alpha, 0.0, 1.0, out=alpha)
+            alpha *= region
+            alpha *= strength
+            if ref is not None:
+                ref_luma = float(np.dot(ref, BGR_WEIGHTS))
+                dominated = buffers["plane_b"]
+                np.subtract(ref_luma, med_luma, out=dominated)
+                dominated *= 1.0 / 18.0
+                np.clip(dominated, 0.0, 1.0, out=dominated)
+                dominated *= region
+                pull = 0.62 + 0.38 * (1.0 - detail)
+                gap = buffers["low"]
+                np.subtract(ref.reshape(1, 1, 3), skin_f, out=gap)
+                gap *= dominated[:, :, None]
+                gap *= pull
+                skin_f += gap
+                # Hair-dominated windows have no clean pixel for the median to
+                # land on, so the fill has to cover the gaps between follicles
+                # as well as the spikes.  Detail pulls that fill back; clean
+                # skin stays put because its median is not darker than the cheek.
+                base = (0.42 + 0.58 * (1.0 - detail)) * strength
+                if base > 0.02:
+                    np.maximum(alpha, dominated * base, out=alpha)
+            if softness > 0.04:
+                alpha = cv2.GaussianBlur(alpha, (0, 0), 0.35 + 1.6 * softness,
+                                          dst=buffers["plane"], borderType=cv2.BORDER_REFLECT_101)
+                alpha *= region
+            alpha_max = float(np.max(alpha))
+            if alpha_max > 0.001:
+                diff = buffers["low"]
+                np.subtract(skin_f, roi_f, out=diff)
+                diff *= alpha[:, :, None]
+                roi_f += diff
+                np.clip(roi_f, 0.0, 255.0, out=roi_f)
+        if lift_max <= 0.001 and alpha_max <= 0.001:
+            return 0
+        roi[:] = roi_f.astype(np.uint8)
+        return 1
+
+    def _facial_hair(self, frame, points, gain):
+        v = self.values
+        if not self.facial_hair_effective:
+            return 0
+        bounds = local_bounds(points, STUBBLE_INDICES, frame.shape, 6)
+        axes = face_axes(points)
+        if bounds is None or axes is None:
+            return 0
+        x0, y0, x1, y1 = bounds
+        roi = frame[y0:y1, x0:x1]
+        height, width = roi.shape[:2]
+        center, axis, down, eye_distance, face_height = axes
+        softness = percent(v, "facial_hair_stubble_softness", 40)
+        mode = self._stubble_mode()
+        if mode == "remove":
+            strength = percent(v, "facial_hair_stubble_removal_strength", 75) * gain
+            shadow = percent(v, "facial_hair_stubble_removal_shadow", 60) * gain
+            if strength <= 0.0 and shadow <= 0.0:
+                return 0
+        else:
+            density = percent(v, "facial_hair_stubble_density", 40)
+            opacity = percent(v, "facial_hair_stubble_opacity", 50) * gain
+            if density <= 0 or opacity <= 0:
+                return 0
+            color = hex_bgr(v.get("facial_hair_stubble_color"), (36, 43, 59))
+
+        # Region mask: jaw/chin/lower-cheek beard plus the mustache band, with
+        # lips and nose subtracted.  The beard polygon is concave at the cheek
+        # line, so it must not be convex-hulled.  Geometry-dependent and cached;
+        # lip articulation invalidates the key because lip indices are included.
+        feather = 2.5 + 7.0 * softness
+        key = ("stubble_region", (height, width), round(feather, 3),
+               geometry_key(points, STUBBLE_INDICES + _AXIS_INDICES))
+        region = self._mask_cache.get(key)
+        if region is None:
+            local = points[:, :2] - (x0, y0)
+            # The cheek line must not pinch exactly at the mouth corners:
+            # natural stubble bridges beside them, joining the mustache to the
+            # jaw band.  Offset the two closure corners outward and slightly
+            # downward in the face frame so the closure passes lateral to the
+            # mouth; the lip hole still keeps pigment off the vermilion.
+            closure = local[list(STUBBLE_LIP_CLOSURE)].copy()
+            lip_mid = (local[61] + local[291]) * .5
+            for position, corner in ((0, 61), (4, 291)):
+                direction = local[corner] - lip_mid
+                length = max(1.0, float(np.linalg.norm(direction)))
+                outward = direction / length
+                closure[position] = (local[corner] + outward * .09 * eye_distance +
+                                     down * .03 * eye_distance)
+            beard = np.vstack((local[list(STUBBLE_BEARD_CHAIN)], closure))
+            mustache = local[list(STUBBLE_MUSTACHE)]
+            holes = [local[list(LIPS_OUTER)], local[list(STUBBLE_NOSE)]]
+            region = polygon_mask((height, width), [beard, mustache], holes=holes,
+                                  feather=feather, scale=.55, hull=False)
+            self._mask_cache.put(key, region)
+        if float(np.max(region)) <= 0.001:
+            return 0
+        if mode == "remove":
+            return self._clear_stubble(frame, roi, region, points, down, eye_distance, gain, softness)
+
+        # Follicle grain: fixed uv positions affine-mapped into the current
+        # frame.  The transform is exact for the rigid face motion that
+        # dominates frame-to-frame movement, so the grain is attached to the
+        # skin rather than the screen and does not swim or shimmer.  Working
+        # buffers are reused per ROI shape because the splat/blend passes are
+        # dominated by allocation and memory-traffic overhead at this size.
+        uv, threshold, intensity = self._stubble_follicles()
+        buffers = self._stubble_buffers.get((height, width))
+        if buffers is None:
+            buffers = {
+                "grain": np.zeros((height, width), dtype=np.float32),
+                "blurred": np.zeros((height, width), dtype=np.float32),
+                "alpha": np.zeros((height, width), dtype=np.float32),
+                "roi_f": np.empty((height, width, 3), dtype=np.float32),
+                "a3": np.empty((height, width, 3), dtype=np.float32),
+                "diff": np.empty((height, width, 3), dtype=np.float32),
+            }
+            self._stubble_buffers[(height, width)] = buffers
+        grain = buffers["grain"]
+        grain.fill(0.0)
+        xy = (center + np.outer(uv[:, 0], axis) * eye_distance +
+              np.outer(uv[:, 1], down) * eye_distance)
+        xy -= (x0, y0)
+        active = threshold < density
+        xs = xy[:, 0]
+        ys = xy[:, 1]
+        xi = np.floor(xs).astype(np.int32)
+        yi = np.floor(ys).astype(np.int32)
+        fx = xs - xi
+        fy = ys - yi
+        valid = active & (xi >= 0) & (yi >= 0) & (xi < width - 1) & (yi < height - 1)
+        if np.any(valid):
+            weights = intensity[valid]
+            xvi = xi[valid]
+            yvi = yi[valid]
+            fxv = fx[valid]
+            fyv = fy[valid]
+            np.add.at(grain, (yvi, xvi), weights * (1.0 - fxv) * (1.0 - fyv))
+            np.add.at(grain, (yvi, xvi + 1), weights * fxv * (1.0 - fyv))
+            np.add.at(grain, (yvi + 1, xvi), weights * (1.0 - fxv) * fyv)
+            np.add.at(grain, (yvi + 1, xvi + 1), weights * fxv * fyv)
+            sigma = (0.35 + 0.55 * softness) * max(0.7, min(1.5, eye_distance / 110.0))
+            grain = cv2.GaussianBlur(grain, (0, 0), sigma, dst=buffers["blurred"],
+                                     borderType=cv2.BORDER_CONSTANT)
+
+        # Broad shadow plus granular structure: the low-amplitude base keeps
+        # sparse densities reading as a continuous shadow, while the grain
+        # supplies the follicle texture that separates stubble from a flat
+        # tint.  Density acts through the active follicle count, so heavier
+        # shadows saturate naturally instead of simply darkening uniformly.
+        grain *= 1.8
+        grain += 0.05 + 0.08 * density
+        np.clip(grain, 0.0, 0.85, out=grain)
+        alpha = buffers["alpha"]
+        np.multiply(region, grain, out=alpha)
+        alpha *= opacity
+        if float(np.max(alpha)) <= .001:
+            return 0
+
+        # out = roi + (pigment - roi) * alpha, fused in-place.  Straight
+        # pigment blending is deliberate: stubble contrast naturally scales
+        # with the luminance difference between hair and the wearer's skin.
+        roi_f = buffers["roi_f"]
+        roi_f[:] = roi
+        a3 = buffers["a3"]
+        a3[:, :, 0] = alpha
+        a3[:, :, 1] = alpha
+        a3[:, :, 2] = alpha
+        diff = buffers["diff"]
+        np.subtract(color.reshape(1, 1, 3), roi_f, out=diff)
+        diff *= a3
+        roi_f += diff
+        np.clip(roi_f, 0.0, 255.0, out=roi_f)
+        roi[:] = roi_f.astype(np.uint8)
         return 1
 
     def _eyes(self, frame, points, gain):

@@ -35,6 +35,12 @@ namespace Fluxform
         private void Remember()
         {
             if (testRun && testPrefsFile == null) return;
+            // Invariant: the active voice model is always present in the recent
+            // library.  Enforcement lives here so every voiceModelPath write
+            // funnel — including future ones — is covered without reordering
+            // entries that are already recorded.
+            if (!string.IsNullOrEmpty(voiceModelPath) && VoiceModelIndex(voiceModelPath) < 0)
+                RememberVoiceModel(voiceModelPath);
             var values = new Dictionary<string, string> {
                 { "python", PortablePath(python) }, { "source", PortablePath(source) }, { "rc3", PortablePath(rc3) },
                 { "avatar", PortablePath(avatar) }, { "profile", PortablePath(activeFile) },
@@ -60,6 +66,7 @@ namespace Fluxform
                 { "onboarding_completed", onboardingCompleted ? "true" : "false" },
                 { "onboarding_skipped", onboardingSkipped ? "true" : "false" },
                 { "voice_model", PortablePath(voiceModelPath) }, { "voice_index", PortablePath(voiceIndexPath) },
+                { "voice_model_history", SerializeVoiceModelHistory() },
                 { "voice_pitch", voicePitch.ToString(CultureInfo.InvariantCulture) },
                 { "voice_formant", voiceFormant.ToString(CultureInfo.InvariantCulture) },
                 { "voice_index_rate", voiceIndexRate.ToString(CultureInfo.InvariantCulture) },
@@ -73,6 +80,12 @@ namespace Fluxform
                 { "voice_echo_cancel", voiceEchoCancel ? "true" : "false" },
                 { "voice_noise_suppress", voiceNoiseSuppress ? "true" : "false" },
                 { "voice_output_delay_ms", voiceOutputDelayMs.ToString(CultureInfo.InvariantCulture) },
+                { "voice_resonant_mode", voiceResonantMode ?? "legacy" },
+                { "voice_acoustic_authored", voiceAcousticAuthored ? "true" : "false" },
+                { "voice_output_mute", voiceOutputMute ? "true" : "false" },
+                { "voice_codec_preview", voiceCodecPreview ? "true" : "false" },
+                { "voice_acoustic_preset", voiceAcousticPreset ?? "" },
+                { "voice_acoustic_json", voiceAcousticAuthored && voiceAcousticChain != null ? new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(voiceAcousticChain) : "" },
                 { "video_delay_ms", CleanOutputHost.VideoDelayMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_block_ms", voiceBlockMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_crossfade_ms", voiceCrossfadeMs.ToString(CultureInfo.InvariantCulture) },
@@ -128,7 +141,7 @@ namespace Fluxform
         {
             var document = new XmlDocument { XmlResolver = null };
             using (var reader = XmlReader.Create(path, new XmlReaderSettings {
-                DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 16384 }))
+                DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 65536 }))
                 document.Load(reader);
             var node = document.DocumentElement;
             if (node == null || node.Name != "heartlink" || node.GetAttribute("version") != "1")
@@ -207,6 +220,14 @@ namespace Fluxform
             voicePitch = savedPitch; voiceFormant = savedFormant; voiceIndexRate = savedIndexRate; voiceRmsMix = savedRmsMix;
             if (values.TryGetValue("voice_model", out voiceText)) voiceModelPath = LoadPath(voiceText);
             if (values.TryGetValue("voice_index", out voiceText)) voiceIndexPath = LoadPath(voiceText);
+            // v1/v2 preference files predate the voice-model library — absent
+            // means an empty library seeded from the singular voice_model so
+            // existing users immediately see their previous model.
+            if (values.TryGetValue("voice_model_history", out voiceText))
+                LoadVoiceModelHistory(voiceText);
+            else voiceModelHistory.Clear();
+            if (!string.IsNullOrEmpty(voiceModelPath) && VoiceModelIndex(voiceModelPath) < 0)
+                RememberVoiceModel(voiceModelPath);
             if (values.TryGetValue("voice_synthetic", out voiceText)) voiceSynthetic = voiceText != "false";
             double savedMonGain = -12, savedDelay = 0, savedBlock = 130, savedCrossfade = 80, savedExtra = 2000;
             int savedLatencyBlocks = 2;
@@ -249,6 +270,23 @@ namespace Fluxform
             if (values.TryGetValue("voice_monitor_muted", out voiceText)) voiceMonitorMuted = voiceText == "true";
             if (values.TryGetValue("voice_echo_cancel", out voiceText)) voiceEchoCancel = voiceText == "true";
             if (values.TryGetValue("voice_noise_suppress", out voiceText)) voiceNoiseSuppress = voiceText == "true";
+            if (values.TryGetValue("voice_resonant_mode", out voiceText) && voiceText.Length != 0)
+            {
+                if (voiceText != "legacy" && voiceText != "acoustic" && voiceText != "conversion" && voiceText != "resonance")
+                    throw new FormatException("Preferences voice_resonant_mode is not a supported mode.");
+                voiceResonantMode = voiceText;
+            }
+            if (values.TryGetValue("voice_output_mute", out voiceText)) voiceOutputMute = voiceText == "true";
+            if (values.TryGetValue("voice_codec_preview", out voiceText)) voiceCodecPreview = voiceText == "true";
+            if (values.TryGetValue("voice_acoustic_preset", out voiceText)) voiceAcousticPreset = voiceText;
+            if (values.TryGetValue("voice_acoustic_authored", out voiceText)) voiceAcousticAuthored = voiceText == "true";
+            if (values.TryGetValue("voice_acoustic_json", out voiceText) && voiceText.Length != 0)
+            {
+                var chain = new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<Dictionary<string, object>>(voiceText);
+                if (chain == null) throw new FormatException("Preferences voice_acoustic_json must be an object.");
+                voiceAcousticChain = chain;
+                voiceAcousticAuthored = true;
+            }
             string savedPython = LoadPath(values["python"]), savedSource = LoadPath(values["source"]);
             string savedRc3 = LoadPath(values["rc3"]), savedAvatar = LoadPath(values["avatar"]);
             string savedProfile = LoadPath(values["profile"]);
@@ -385,12 +423,18 @@ namespace Fluxform
             activeTip.Dismissed += () => MarkTipSeen(id);
         }
 
-        // "Show tips" also gates the only two tooltip surfaces in the app: the
-        // native control hints and the themed shared precision tooltip.
+        internal void ShowSliderResetTip(Control anchor)
+        {
+            ShowFirstTip(TipSliderReset, "Double-click a slider to return it to neutral.", anchor);
+        }
+
+        // "Show tips" governs the dismissible first-run teaching bubbles.  Hover
+        // help is persistent control documentation and remains available even
+        // after those bubbles are disabled.
         private void ApplyTipsPreference()
         {
-            hints.Active = tipsEnabled;
-            Ui.SharedTooltip().Active = tipsEnabled;
+            hints.Active = true;
+            Ui.SharedTooltip().Active = true;
         }
 
 
