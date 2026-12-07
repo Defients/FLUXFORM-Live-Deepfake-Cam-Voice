@@ -1,0 +1,65 @@
+# FLUXFORM repository ignores.
+# Private state, generated output and user-acquired artifacts never belong here.
+
+packaging/portable-build.config.json
+packaging/publication-markers.local.txt
+
+# generated build output
+dist/
+artifacts/
+*.zip
+*.part*
+
+# embedded / private runtime trees
+runtime/
+repair/
+voxtrix/runtime-dev/
+voxtrix/native/target/
+
+# user-acquired checkpoints (see docs/GETTING-MODELS.md)
+vendor/dot/saved_models/*
+!vendor/dot/saved_models/README.md
+voxtrix/worker/rvc_core/assets/**/*.bin
+voxtrix/worker/rvc_core/assets/**/*.pt
+voxtrix/worker/rvc_core/assets/**/*.pth
+voxtrix/worker/rvc_core/assets/**/*.onnx
+
+# private user state
+faces/
+identities/
+recordings/
+settings/
+diagnostics/
+profiles/*.json
+!profiles/Neutral.json
+
+# private development artifacts
+recovery/
+audit-out/
+FLUXFORM.LIVE/
+
+# generated build assets (Build.ps1 stages them into dist/); repository
+# screenshots live under docs/screenshots/
+assets/
+
+# test output (fixtures are whitelisted)
+tests/generated/*
+!tests/generated/art0.png
+!tests/generated/art1.png
+!tests/generated/art1-blemish.png
+!tests/generated/.gitkeep
+
+__pycache__/
+*.pyc
+*.pyo
+*.bak
+*.log
+.DS_Store
+Thumbs.db
+.stage-manifest.json
+
+# local editor / agent state
+.vs/
+.vscode/
+.idea/
+.devin/

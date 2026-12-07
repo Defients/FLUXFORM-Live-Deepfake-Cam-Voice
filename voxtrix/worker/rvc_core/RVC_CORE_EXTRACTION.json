@@ -1,0 +1,27 @@
+{
+  "created_utc": "2026-12-01T16:49:10Z",
+  "upstream_repository": "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI",
+  "upstream_revision": "81eed5e8f68b6bed1789f682fe78cdd324495afc",
+  "license": "MIT",
+  "extracted_runtime_modules": [
+    "infer/rtrvc.py",
+    "infer/hubert.py",
+    "infer/rmvpe.py",
+    "infer/fcpe.py",
+    "infer/module",
+    "tools/cuda_graph.py",
+    "tools/file_io.py",
+    "configs/config.py",
+    "configs/v1",
+    "configs/v2",
+    "i18n"
+  ],
+  "excluded": [
+    "training pipeline",
+    "WebUI",
+    "batch inference pipeline",
+    "VST plugin wrapper",
+    "pymss separation",
+    "pretrained training weights"
+  ]
+}

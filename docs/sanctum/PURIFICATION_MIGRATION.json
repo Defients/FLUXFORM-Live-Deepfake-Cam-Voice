@@ -1,0 +1,22 @@
+{
+ "schema_version": 1,
+ "purpose": "SANCTUM//PURIFICATION explicit privacy-sanitization migration ledger. Original hashes are preserved as provenance evidence; nothing is concealed.",
+ "migrations": [
+  {
+   "artifact": "vendor/dot/run_omnitrix.bat",
+   "original_sha256": "e32d599f6fb8e0efdb8233aff04df3ee24af7871d68d41cfa44e182ba8e1ecb4",
+   "sanitized_sha256": "7904728472fc74130e1caff4f411170b8ce3dc04c3575c80342b381ab8f10877",
+   "reason": "embedded absolute development-machine Python interpreter path (privacy residue)",
+   "scope": "single interpreter-path line replaced with an opt-in environment override; the launcher is inert in portable trees and is never executed by the runtime",
+   "runtime_behavior": "unchanged \u2014 heartlink staging never invokes this file; pin verification updated in source_hashes.json"
+  },
+  {
+   "artifact": "vendor/fluxrefine/rc3/README.txt",
+   "original_sha256": "485404b1bb53f400871cd0705981e3409210b366a04fa1d7ea4694f5265fb610",
+   "sanitized_sha256": "5146377323ea453f06e743fdf1fd793e99110f09d6662071fc48ba5ff1be6a9e",
+   "reason": "embedded absolute development-machine project path (privacy residue)",
+   "scope": "documentation-only path strings replaced with placeholders",
+   "runtime_behavior": "unchanged \u2014 the file is documentation and is not pinned in the hash manifests"
+  }
+ ]
+}

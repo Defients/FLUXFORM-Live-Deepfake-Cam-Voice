@@ -1,0 +1,2316 @@
+{
+  "canonical_landmarks": "spectrix_landmarks.json",
+  "influences": {
+    "cheek_contour": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical support in the cheek contour/hollow regions.",
+      "group": "Midface & Nose",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "cheek_hollows"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "cheek_volume": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Bilateral cheek volume lobes with smooth elliptical falloff.",
+      "group": "Midface & Nose",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "cheeks"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "chin_curvature": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical curvature support distributed through the chin lobe.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "chin"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "chin_length": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical chin support centered on the mental region.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "chin"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "chin_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Horizontal scaling support across the lateral chin.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "chin_lateral"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "color_match_mode": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Color matching is a global pipeline color-transform mode rather than a localized anatomical edit.",
+      "group": "Shadow & Tone",
+      "provider": "pipeline",
+      "regions": [],
+      "subsystem": "color_match",
+      "tab": "Skin"
+    },
+    "color_match_strength": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Color-match strength scales a global color transform; it has no meaningful local red region.",
+      "group": "Shadow & Tone",
+      "provider": "pipeline",
+      "regions": [],
+      "subsystem": "color_match",
+      "tab": "Skin"
+    },
+    "complexion_blemish_brush_size": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Manual brush radius applies only at explicitly selected target points; no brush location is shown without a selection.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX configuration",
+      "regions": [],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blemish_enabled": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "local repair",
+      "construction": "conditional repair domain",
+      "explanation": "DERMATRIX operates only on detected or explicitly marked skin targets inside the facial skin domain; exact blemish positions are content-dependent and are not fabricated.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX detection domain",
+      "regions": [
+        "repair_domain"
+      ],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blemish_mode": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Targeting-mode configuration chooses automatic, manual or hybrid repair; it does not itself mark anatomy.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX configuration",
+      "regions": [],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blemish_sensitivity": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Automatic-detection sensitivity changes candidate discovery without fabricating blemish locations.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX configuration",
+      "regions": [],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blemish_strength": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Repair strength scales existing detected or marked targets; no target location is implied by the strength control.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX configuration",
+      "regions": [],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blemish_texture": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Texture preservation affects existing repair footprints; no standalone anatomical target exists.",
+      "group": "DERMATRIX Blemish Removal",
+      "provider": "DERMATRIX configuration",
+      "regions": [],
+      "subsystem": "dermatrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_feathering": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_placement": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_spread": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_blush_symmetry": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Bilateral cheek blush mask whose exact placement follows the selected placement mode.",
+      "group": "COSMETRIX Blush",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "blush_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_concealer_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Under-eye elliptical concealer mask centered beneath each eye aperture.",
+      "group": "COSMETRIX Concealer",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "concealer_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_concealer_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Under-eye elliptical concealer mask centered beneath each eye aperture.",
+      "group": "COSMETRIX Concealer",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "concealer_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_concealer_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Under-eye elliptical concealer mask centered beneath each eye aperture.",
+      "group": "COSMETRIX Concealer",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "concealer_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_contour_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Cheek-hollow and jawline contour mask.",
+      "group": "COSMETRIX Contour",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "contour_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_contour_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Cheek-hollow and jawline contour mask.",
+      "group": "COSMETRIX Contour",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "contour_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_contour_softness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Cheek-hollow and jawline contour mask.",
+      "group": "COSMETRIX Contour",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "contour_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_coverage": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_feathering": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_finish": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_foundation_texture": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_highlight_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Nose-bridge and upper-cheek highlight mask.",
+      "group": "COSMETRIX Highlight",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "highlight_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_highlight_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Nose-bridge and upper-cheek highlight mask.",
+      "group": "COSMETRIX Highlight",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "highlight_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_highlight_softness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Nose-bridge and upper-cheek highlight mask.",
+      "group": "COSMETRIX Highlight",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "highlight_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "complexion_redness_reduction": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Facial-skin cosmetic alpha support inside the face oval with eyes, brows, nose and lips protected.",
+      "group": "COSMETRIX Complexion",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "cosmetrix_enabled": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Master enable for cosmetic masks whose exact active union depends on the selected cosmetic effects.",
+      "group": "Makeup",
+      "provider": "COSMETRIX pipeline",
+      "regions": [
+        "complexion",
+        "lips",
+        "eyeshadow_zone",
+        "eyebrow_hair"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Appearance"
+    },
+    "cosmetrix_identity_swap": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Pipeline routing control: it chooses identity-replacement versus camera-only cosmetic operation rather than anatomy.",
+      "group": "Makeup",
+      "provider": "pipeline",
+      "regions": [],
+      "subsystem": "cosmetrix",
+      "tab": "Appearance"
+    },
+    "crease_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for perioral crease smoothing; the smoothing strength carries the spatial meaning.",
+      "group": "Perioral",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "crease_master",
+      "tab": "Lips"
+    },
+    "crease_smooth": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "local repair",
+      "construction": "canonical-region",
+      "explanation": "Perioral crease-smoothing support around the mouth, represented anatomically because exact content-dependent texture is image-specific.",
+      "group": "Perioral",
+      "provider": "crease smoothing mask",
+      "regions": [
+        "perioral"
+      ],
+      "subsystem": "crease",
+      "tab": "Lips"
+    },
+    "creative_freckles_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Deterministic freckle placement domain across the mid-face skin, excluding protected features and the lower mouth region.",
+      "group": "COSMETRIX Creative",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "freckle_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "creative_freckles_density": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Deterministic freckle placement domain across the mid-face skin, excluding protected features and the lower mouth region.",
+      "group": "COSMETRIX Creative",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "freckle_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "creative_freckles_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Deterministic freckle placement domain across the mid-face skin, excluding protected features and the lower mouth region.",
+      "group": "COSMETRIX Creative",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "freckle_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "creative_freckles_opacity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Deterministic freckle placement domain across the mid-face skin, excluding protected features and the lower mouth region.",
+      "group": "COSMETRIX Creative",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "freckle_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "creative_freckles_size": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Deterministic freckle placement domain across the mid-face skin, excluding protected features and the lower mouth region.",
+      "group": "COSMETRIX Creative",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "freckle_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Skin"
+    },
+    "eye_fx_almond": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Lateral almond deformation distributed across the aperture rather than a uniform eye-socket box.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "eye_aperture",
+        "outer_canthus",
+        "inner_canthus"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_brow_arch": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "brow bump/ramp support",
+      "explanation": "Arch-weighted support across each eyebrow.",
+      "group": "Brows",
+      "provider": "OCULATRIX brow field",
+      "regions": [
+        "brows"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_brow_inner": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "brow bump/ramp support",
+      "explanation": "Medial eyebrow deformation support.",
+      "group": "Brows",
+      "provider": "OCULATRIX brow field",
+      "regions": [
+        "brow_inner"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_brow_lift": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "brow bump/ramp support",
+      "explanation": "Broad vertical support across each eyebrow.",
+      "group": "Brows",
+      "provider": "OCULATRIX brow field",
+      "regions": [
+        "brows"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_brow_tail": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "brow bump/ramp support",
+      "explanation": "Lateral eyebrow-tail support.",
+      "group": "Brows",
+      "provider": "OCULATRIX brow field",
+      "regions": [
+        "brow_tail"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_inner_tilt": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Localized medial canthus support following the eye-local axis and vertical falloff around midlid.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "inner_canthus"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_brightness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_clarity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Target color used by iris recoloring inside the detected iris support.",
+      "group": "Master",
+      "provider": "landmark-mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_contrast": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_recolor": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_saturation": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_size": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "optical",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_iris_warmth": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-radius/aperture support",
+      "explanation": "Detected iris support constrained by the visible aperture and iris evidence.",
+      "group": "Optics",
+      "provider": "OCULATRIX iris mask",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_left_gain": {
+      "accuracy": "conditional",
+      "bilateral": false,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Gain for the anatomical left eye only; it modulates whichever ocular effects are active.",
+      "group": "Balance",
+      "provider": "landmark-mask",
+      "regions": [
+        "left_eye_system"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_lower_curve": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Lower-lid curvature support concentrated near the lower aperture margin.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "lower_eyelid"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_lower_lash": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "lash-line bump support",
+      "explanation": "Lower lash-line darkening support.",
+      "group": "Lashes",
+      "provider": "OCULATRIX lash mask",
+      "regions": [
+        "lower_lash_line"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_lower_open": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Lower-lid opening support centered on the lower aperture margin.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "lower_eyelid"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_outer_lash": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "lash-line bump support",
+      "explanation": "Lateral upper lash-line support weighted toward the outer canthus.",
+      "group": "Lashes",
+      "provider": "OCULATRIX lash mask",
+      "regions": [
+        "outer_lash_line"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_outer_tilt": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Localized lateral canthus support following the eye-local axis and vertical falloff around midlid.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "outer_canthus"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_right_gain": {
+      "accuracy": "conditional",
+      "bilateral": false,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Gain for the anatomical right eye only; it modulates whichever ocular effects are active.",
+      "group": "Balance",
+      "provider": "landmark-mask",
+      "regions": [
+        "right_eye_system"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_ring_softness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-boundary band",
+      "explanation": "Limbal-ring support at the outer iris boundary inside the visible aperture.",
+      "group": "Optics",
+      "provider": "OCULATRIX ring mask",
+      "regions": [
+        "limbal_ring"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_ring_strength": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-boundary band",
+      "explanation": "Limbal-ring support at the outer iris boundary inside the visible aperture.",
+      "group": "Optics",
+      "provider": "OCULATRIX ring mask",
+      "regions": [
+        "limbal_ring"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_ring_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "iris-boundary band",
+      "explanation": "Limbal-ring support at the outer iris boundary inside the visible aperture.",
+      "group": "Optics",
+      "provider": "OCULATRIX ring mask",
+      "regions": [
+        "limbal_ring"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_sclera_light": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "aperture minus iris support",
+      "explanation": "Visible sclera support: aperture evidence outside the iris radius.",
+      "group": "Sclera",
+      "provider": "OCULATRIX sclera mask",
+      "regions": [
+        "sclera"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_sclera_neutral": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "aperture minus iris support",
+      "explanation": "Visible sclera support: aperture evidence outside the iris radius.",
+      "group": "Sclera",
+      "provider": "OCULATRIX sclera mask",
+      "regions": [
+        "sclera"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_sclera_red": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "aperture minus iris support",
+      "explanation": "Visible sclera support: aperture evidence outside the iris radius.",
+      "group": "Sclera",
+      "provider": "OCULATRIX sclera mask",
+      "regions": [
+        "sclera"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_strength": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "global geometry",
+      "construction": "union of ocular subsystem support",
+      "explanation": "Master gain for every active OCULATRIX eye, brow, lash, sclera and orbital effect.",
+      "group": "Master",
+      "provider": "OCULATRIX gain",
+      "regions": [
+        "eye_aperture",
+        "upper_eyelid",
+        "lower_eyelid",
+        "brows"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_symmetry": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Measured bilateral balancing support; activation depends on stable frontal ocular evidence.",
+      "group": "Balance",
+      "provider": "landmark-mask",
+      "regions": [
+        "eye_aperture",
+        "upper_eyelid",
+        "lower_eyelid",
+        "brows"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_texture": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "under-eye photometric support",
+      "explanation": "Texture-preserving under-eye correction support below the aperture.",
+      "group": "Orbit",
+      "provider": "OCULATRIX texture mask",
+      "regions": [
+        "under_eye"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_trough": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "angled under-eye bump support",
+      "explanation": "Tear-trough support angled beneath the lower lid toward the medial under-eye region.",
+      "group": "Orbit",
+      "provider": "OCULATRIX trough mask",
+      "regions": [
+        "tear_trough"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_under_light": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "eye-local lower falloff",
+      "explanation": "Under-eye brightening support below the lower eyelid.",
+      "group": "Orbit",
+      "provider": "OCULATRIX orbit mask",
+      "regions": [
+        "under_eye"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_upper_arch": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Upper-lid arch support concentrated near the upper aperture margin.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "upper_eyelid"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_upper_lash": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "lash-line bump support",
+      "explanation": "Upper lash-line darkening support.",
+      "group": "Lashes",
+      "provider": "OCULATRIX lash mask",
+      "regions": [
+        "upper_lash_line"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_upper_open": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Upper-lid opening support centered on the upper aperture margin.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "upper_eyelid"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_upper_shadow": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "upper orbital falloff",
+      "explanation": "Upper orbital shadow support between brow and upper eyelid.",
+      "group": "Orbit",
+      "provider": "OCULATRIX orbit mask",
+      "regions": [
+        "upper_orbit"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_fx_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "eye-local bump/falloff support",
+      "explanation": "Horizontal deformation support across each eye aperture and lid zone.",
+      "group": "Morph",
+      "provider": "OCULATRIX inverse field",
+      "regions": [
+        "eye_aperture"
+      ],
+      "subsystem": "oculatrix",
+      "tab": "Eyes"
+    },
+    "eye_height": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical ocular-lobe support, attenuated by measured aperture openness.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "neotrix_eye_lobe"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "eye_roundness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical roundness support concentrated toward the center of each ocular lobe.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "neotrix_eye_lobe"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "eye_spacing": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Medial/lateral translation support of both complete ocular lobes.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "neotrix_eye_lobe"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "eye_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Horizontal expansion support of both ocular lobes, including falloff beyond the visible aperture.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "neotrix_eye_lobe"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "eyebrow_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Eyebrow hair mask following the brow contour.",
+      "group": "COSMETRIX Eyebrows",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyebrow_hair"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyebrow_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Eyebrow hair mask following the brow contour.",
+      "group": "COSMETRIX Eyebrows",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyebrow_hair"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyebrow_geometry": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical eyebrow lobe support with falloff across both brow contours.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "neotrix_brow_lobe"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "eyebrow_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Eyebrow hair mask following the brow contour.",
+      "group": "COSMETRIX Eyebrows",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyebrow_hair"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_coverage": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_feathering": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_finish": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_gradient": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_primary_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "eyeshadow_secondary_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Upper-eyelid eyeshadow support lifted above the aperture contour.",
+      "group": "COSMETRIX Eyeshadow",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "eyeshadow_zone"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Eyes"
+    },
+    "fluxshadow_strength": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Shadow/tone strength is a frame-wide facial rendering control; no single local morphology target exists.",
+      "group": "Shadow & Tone",
+      "provider": "FLUXSHADOW",
+      "regions": [
+        "full_face"
+      ],
+      "subsystem": "fluxshadow",
+      "tab": "Skin"
+    },
+    "forehead": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical forehead lobe between the brow line and upper face oval.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "forehead"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "gpen_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for GPEN restoration; the blend strength carries the conditional full-face meaning.",
+      "group": "Restoration",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "restoration_master",
+      "tab": "Skin"
+    },
+    "gpen_strength": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "GPEN restoration blending affects the restored face globally and conditionally rather than a fixed local region.",
+      "group": "Restoration",
+      "provider": "GPEN blend",
+      "regions": [
+        "full_face"
+      ],
+      "subsystem": "restoration",
+      "tab": "Skin"
+    },
+    "hybratrix_brightness": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Full-frame exposure compensation applied after privacy validation; it lightens or darkens the whole frame equally rather than any facial region.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "none",
+      "regions": [],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
+    "hybratrix_contrast": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Full-frame contrast around a mid pivot applied after privacy validation; it affects the whole frame, not a facial region.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "none",
+      "regions": [],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
+    "hybratrix_lighting_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Master state of the full-frame software lighting treatment; it has no anatomical support and does not move any facial region.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "none",
+      "regions": [],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
+    "hybratrix_warmth": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Full-frame color temperature shift applied after privacy validation; it rebalances channels across the whole frame, not a facial region.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "none",
+      "regions": [],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
+    "iris_scale": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Localized iris-centered scaling support inside each ocular aperture.",
+      "group": "Upper Face & Eyes",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "iris"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "jaw_taper": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Opposing lateral jaw support that changes lower-face taper.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "jawline",
+        "chin_lateral"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "jaw_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Lateral support along both jawline lobes.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "jawline"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "lip_color_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_edge_softness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_finish": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_finish_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_opacity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_saturation": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_color_specular": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion cosmetic mask between the outer lip contour and inner-lip aperture.",
+      "group": "COSMETRIX Lip Color",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_corner_lift": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Localized support around both oral commissures and adjacent deformation falloff.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "lip_corners"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "lip_cupid_definition": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Central upper-lip support: twin Cupid peaks rise while the notch remains comparatively fixed.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "cupids_bow"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "lip_edge_soften": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Thin photometric support along the outer vermilion border, excluding the mouth cavity.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "lip_border"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "lip_gradient_color": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion gradient cosmetic mask weighted through the lips.",
+      "group": "COSMETRIX Gradient Lip",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_gradient_enabled": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion gradient cosmetic mask weighted through the lips.",
+      "group": "COSMETRIX Gradient Lip",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_gradient_intensity": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "cosmetic mask",
+      "construction": "cosmetic alpha mask",
+      "explanation": "Vermilion gradient cosmetic mask weighted through the lips.",
+      "group": "COSMETRIX Gradient Lip",
+      "provider": "COSMETRIX mask",
+      "regions": [
+        "lips"
+      ],
+      "subsystem": "cosmetrix",
+      "tab": "Lips"
+    },
+    "lip_lower_fullness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Lower-vermilion fullness support between the outer and inner lower lip contours.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "lower_lip"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "lip_upper_fullness": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Upper-vermilion fullness support between the outer and inner upper lip contours.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "upper_lip"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "lip_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "mouth-frame ribbon or contour support",
+      "explanation": "Horizontal lip support across the vermilion ribbon with reduced aperture stretching.",
+      "group": "LIPTRIX",
+      "provider": "LIPTRIX displacement/mask",
+      "regions": [
+        "lips",
+        "lip_corners"
+      ],
+      "subsystem": "liptrix",
+      "tab": "Lips"
+    },
+    "liptrix_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for LIPTRIX lip refinement; individual lip controls carry the spatial meaning.",
+      "group": "LIPTRIX",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "liptrix_master",
+      "tab": "Lips"
+    },
+    "look_brightness": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_contour_softness": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_contrast": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_redness": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_texture_preservation": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_under_eye": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Under-eye complexion support in the infraorbital regions.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "under_eye"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_uniformity": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "look_warmth": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Facial-skin photometric support inside the face oval, represented at complexion scale rather than pixel-exact content dependence.",
+      "group": "Complexion",
+      "provider": "NEOTRIX complexion",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "neotrix_complexion",
+      "tab": "Skin"
+    },
+    "lower_face_compression": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical lower-face support whose strength is attenuated by mouth opening.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "lower_face",
+        "jawline",
+        "chin"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "midface_compression": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical midface translation support around the nose-to-cheek structure.",
+      "group": "Midface & Nose",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "midface",
+        "nose_bridge"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "midline_align": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Conditional midline alignment of the facial frame; influence depends on detected pose and active geometry.",
+      "group": "Master",
+      "provider": "landmark-mask",
+      "regions": [
+        "full_face"
+      ],
+      "subsystem": "midline",
+      "tab": "Appearance"
+    },
+    "midline_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for midline alignment; the strength control carries the spatial meaning.",
+      "group": "Master",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "midline_master",
+      "tab": "Appearance"
+    },
+    "neotrix_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Master execution switch for NEOTRIX geometry and complexion; it bypasses the pass rather than marking a region.",
+      "group": "Master",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "neotrix_master",
+      "tab": "Appearance"
+    },
+    "neotrix_geometry_stage": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Pipeline ordering control: it determines when geometry is applied rather than a local anatomical region.",
+      "group": "Master",
+      "provider": "pipeline",
+      "regions": [],
+      "subsystem": "neotrix_master",
+      "tab": "Appearance"
+    },
+    "neotrix_pose_adaptation": {
+      "accuracy": "conditional",
+      "bilateral": true,
+      "classification": "conditional or dependent",
+      "construction": "canonical-region",
+      "explanation": "Pose-dependent attenuation of NEOTRIX support; it has no separate local target.",
+      "group": "Master",
+      "provider": "landmark-mask",
+      "regions": [
+        "full_face"
+      ],
+      "subsystem": "neotrix_master",
+      "tab": "Appearance"
+    },
+    "neotrix_strength": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "global geometry",
+      "construction": "union of active deformation support",
+      "explanation": "Master gain for every active NEOTRIX deformation lobe across the facial oval.",
+      "group": "Master",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "full_face"
+      ],
+      "subsystem": "neotrix_master",
+      "tab": "Appearance"
+    },
+    "nose_length": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Vertical nasal support extending over the bridge and central nose.",
+      "group": "Midface & Nose",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "nose_bridge",
+        "nose_contour"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "nose_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Horizontal nasal-ala lobe centered between the nostril landmarks.",
+      "group": "Midface & Nose",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "nose_contour"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    },
+    "oculatrix_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for OCULATRIX optical refinement; individual eye controls carry the spatial meaning.",
+      "group": "Master",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "oculatrix_master",
+      "tab": "Eyes"
+    },
+    "philtrix_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Execution switch for PHILTRIX philtrum refinement; individual philtrum controls carry the spatial meaning.",
+      "group": "PHILTRIX",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "philtrix_master",
+      "tab": "Lips"
+    },
+    "philtrum_flatten": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "feathered philtrum skin/column/groove support",
+      "explanation": "Photometric support in the central philtrum groove.",
+      "group": "PHILTRIX",
+      "provider": "PHILTRIX column mask",
+      "regions": [
+        "philtrum_groove"
+      ],
+      "subsystem": "philtrix",
+      "tab": "Lips"
+    },
+    "philtrum_shadow_reduce": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "feathered philtrum skin/column/groove support",
+      "explanation": "Under-nose shadow support in the upper philtrum, excluding nostril and lip colors.",
+      "group": "PHILTRIX",
+      "provider": "PHILTRIX column mask",
+      "regions": [
+        "philtrum_upper_shadow"
+      ],
+      "subsystem": "philtrix",
+      "tab": "Lips"
+    },
+    "philtrum_shorten": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "feathered philtrum skin/column/groove support",
+      "explanation": "Vertical shortening support inside the feathered philtrum mask, ramping toward the upper lip and excluding nostrils.",
+      "group": "PHILTRIX",
+      "provider": "PHILTRIX column mask",
+      "regions": [
+        "philtrum"
+      ],
+      "subsystem": "philtrix",
+      "tab": "Lips"
+    },
+    "philtrum_soften": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "feathered philtrum skin/column/groove support",
+      "explanation": "Photometric support on the two philtrum columns, preserving pores and surrounding skin.",
+      "group": "PHILTRIX",
+      "provider": "PHILTRIX column mask",
+      "regions": [
+        "philtrum_columns"
+      ],
+      "subsystem": "philtrix",
+      "tab": "Lips"
+    },
+    "philtrum_width": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "feathered philtrum skin/column/groove support",
+      "explanation": "Signed lateral scaling support inside the philtrum skin mask while the vermilion border stays fixed.",
+      "group": "PHILTRIX",
+      "provider": "PHILTRIX column mask",
+      "regions": [
+        "philtrum"
+      ],
+      "subsystem": "philtrix",
+      "tab": "Lips"
+    },
+    "refinement_enabled": {
+      "accuracy": "non-spatial",
+      "bilateral": true,
+      "classification": "non-spatial",
+      "construction": "none",
+      "explanation": "Master execution switch for post-swap landmark refinement (OCULATRIX, PHILTRIX, LIPTRIX, midline, crease).",
+      "group": "Master",
+      "provider": "pipeline switch",
+      "regions": [],
+      "subsystem": "refinement_master",
+      "tab": "Appearance"
+    },
+    "temples": {
+      "accuracy": "derived",
+      "bilateral": true,
+      "classification": "local geometry",
+      "construction": "elliptical deformation support",
+      "explanation": "Bilateral lateral temple lobes.",
+      "group": "Jaw & Chin",
+      "provider": "NEOTRIX build_field",
+      "regions": [
+        "temples"
+      ],
+      "subsystem": "neotrix_geometry",
+      "tab": "Appearance"
+    }
+  },
+  "name": "FLUX//SPECTRIX influence registry",
+  "region_primitives": {
+    "blush_zone": {
+      "label": "Blush zone"
+    },
+    "brow_inner": {
+      "label": "Medial eyebrow"
+    },
+    "brow_tail": {
+      "label": "Lateral eyebrow"
+    },
+    "brows": {
+      "label": "Eyebrows"
+    },
+    "cheek_hollows": {
+      "label": "Cheek hollows"
+    },
+    "cheeks": {
+      "label": "Cheeks"
+    },
+    "chin": {
+      "label": "Chin"
+    },
+    "chin_lateral": {
+      "label": "Lateral chin"
+    },
+    "complexion": {
+      "label": "Facial complexion"
+    },
+    "concealer_zone": {
+      "label": "Under-eye concealer zone"
+    },
+    "contour_zone": {
+      "label": "Contour zone"
+    },
+    "cupids_bow": {
+      "label": "Cupid's bow"
+    },
+    "eye_aperture": {
+      "label": "Eye aperture"
+    },
+    "eyebrow_hair": {
+      "label": "Eyebrow hair"
+    },
+    "eyeshadow_zone": {
+      "label": "Eyeshadow zone"
+    },
+    "face_oval": {
+      "label": "Face oval"
+    },
+    "forehead": {
+      "label": "Forehead"
+    },
+    "freckle_zone": {
+      "label": "Freckle placement zone"
+    },
+    "full_face": {
+      "label": "Full facial system"
+    },
+    "highlight_zone": {
+      "label": "Highlight zone"
+    },
+    "inner_canthus": {
+      "label": "Inner canthus"
+    },
+    "iris": {
+      "label": "Iris"
+    },
+    "jawline": {
+      "label": "Jawline"
+    },
+    "left_eye_system": {
+      "label": "Anatomical left eye system"
+    },
+    "limbal_ring": {
+      "label": "Limbal ring"
+    },
+    "lip_border": {
+      "label": "Vermilion border"
+    },
+    "lip_corners": {
+      "label": "Oral commissures"
+    },
+    "lips": {
+      "label": "Lips"
+    },
+    "lower_eyelid": {
+      "label": "Lower eyelid"
+    },
+    "lower_face": {
+      "label": "Lower face"
+    },
+    "lower_lash_line": {
+      "label": "Lower lash line"
+    },
+    "lower_lip": {
+      "label": "Lower lip"
+    },
+    "midface": {
+      "label": "Midface"
+    },
+    "neotrix_brow_lobe": {
+      "label": "NEOTRIX brow deformation lobe"
+    },
+    "neotrix_eye_lobe": {
+      "label": "NEOTRIX ocular deformation lobe"
+    },
+    "nose_bridge": {
+      "label": "Nose bridge"
+    },
+    "nose_contour": {
+      "label": "Nose contour"
+    },
+    "outer_canthus": {
+      "label": "Outer canthus"
+    },
+    "outer_lash_line": {
+      "label": "Outer lash line"
+    },
+    "perioral": {
+      "label": "Perioral region"
+    },
+    "philtrum": {
+      "label": "Philtrum"
+    },
+    "philtrum_columns": {
+      "label": "Philtrum columns"
+    },
+    "philtrum_groove": {
+      "label": "Philtrum groove"
+    },
+    "philtrum_upper_shadow": {
+      "label": "Upper philtrum shadow"
+    },
+    "repair_domain": {
+      "label": "Repair detection domain"
+    },
+    "right_eye_system": {
+      "label": "Anatomical right eye system"
+    },
+    "sclera": {
+      "label": "Sclera"
+    },
+    "tear_trough": {
+      "label": "Tear trough"
+    },
+    "temples": {
+      "label": "Temples"
+    },
+    "under_eye": {
+      "label": "Under-eye"
+    },
+    "upper_eyelid": {
+      "label": "Upper eyelid"
+    },
+    "upper_lash_line": {
+      "label": "Upper lash line"
+    },
+    "upper_lip": {
+      "label": "Upper lip"
+    },
+    "upper_orbit": {
+      "label": "Upper orbital shadow"
+    }
+  },
+  "schema_version": 1
+}

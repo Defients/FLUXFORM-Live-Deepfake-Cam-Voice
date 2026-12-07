@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "_comment": "FLUXFORM portable build input configuration. Copy this file to portable-build.config.json and edit the paths for your machine. portable-build.config.json is machine-local and must never be redistributed or committed. Paths may be absolute or relative to the FLUXFORM workspace root. inputs.runtime/dot/models/rc3 are required; there are no machine-local fallback defaults in build_portable.py. outputs may be null to use workspace-relative defaults.",
+  "inputs": {
+    "runtime": "C:/path/to/python-runtime-env",
+    "dot": "C:/path/to/audited-dot-source",
+    "models": "C:/path/to/saved_models",
+    "rc3": "C:/path/to/fluxrefine/rc3",
+    "demo_avatar": "tests/generated/art0.png",
+    "voice_python": "C:/path/to/python-3.12-base",
+    "voice_venv": "C:/path/to/voice-venv",
+    "voice_host": "C:/path/to/voxtrix-host.exe",
+    "voice_worker": "C:/path/to/voxtrix/worker"
+  },
+  "outputs": {
+    "app": null,
+    "dest": null,
+    "zip": null,
+    "voice_tree": null,
+    "voice_zip": null
+  }
+}

@@ -1,0 +1,28 @@
+{
+ "schema_version": 2,
+ "operation": "FLUX//CONTINUUM restoration source-manifest partition and provider seam",
+ "created_utc": "2026-12-06T04:15:24Z",
+ "prior_constants": {
+  "SOURCE_MANIFEST": "a9cc60a0232dffc04819c357ce7946e1ca7f0c2847e0077f740242f1a1aef03c",
+  "UPDATE_MANIFEST": "fb37441930131786924b10af7f6fd625785f9ce1a125faa294d4db1c34bdb69a"
+ },
+ "current_file_hashes": {
+  "vendor/fluxrefine/rc3/source_hashes.json": "2d6ab40a99c1c02a39e42608bc65b1456074c6dbdeae8c2e8b1f611460f37c9f",
+  "vendor/fluxrefine/rc3/update_hashes.json": "d0147c9d9108353af80d855a8cae64b7d8a654573433f52e6c6c6534bb3e68a1",
+  "vendor/fluxrefine/rc3/restricted_gpen_hashes.json": "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857",
+  "engine/heartlink.py": "a9769e1719d4bf1db0377785396ba24da21b12a00373d102ed3010ad8d55d89a",
+  "engine/portable_runtime.py": "01652ba2374e7847b77c9a49dfb7b84c3d71e2a9cbc4407b4f59af00275ac9d4",
+  "tests/benchmark_parity.py": "1fe225edfb0be6f0434df4458ab56546506f0779dac6a0ad25eab5cb8d4f44a0"
+ },
+ "manifest_semantics": {
+  "source_hashes.json": "public DOT baseline including the separately classified gpen/retinaface implementation subtree; GPEN restoration glue/model code removed",
+  "restricted_gpen_hashes.json": "private permission-required GPEN restoration glue/model implementation only, verified when face_enhancement.py or face_model is present",
+  "update_hashes.json": "first-party RC3 overlay including restoration provider boundary and dynamic model_option bridge"
+ },
+ "paired_constant_files": [
+  "engine/heartlink.py",
+  "engine/portable_runtime.py",
+  "tests/benchmark_parity.py"
+ ],
+ "rollback": "Restore the continuum baseline checkpoint artifacts/continuum/continuum-baseline-20261206T034356Z.zip or the shadow file copies recorded in its JSON manifest."
+}

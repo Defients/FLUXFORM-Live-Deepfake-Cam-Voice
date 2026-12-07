@@ -1,0 +1,252 @@
+---
+# DOT - VERITRIX Live (2026-11-28).
+# If spots persist, use d to mark manually; n/m set radius; Enter saves.
+# Stronger automatic detection may misclassify skin details; inspect in motion.
+# Backup the original before replacing it. All original keys and model paths retained.
+# Live starts with DERMATRIX and the existing facial refinements enabled.
+# For an optional body-effects test, k enables LIMBTRIX and r enables TRACHEATRIX.
+# Press b and step out of the frame to calibrate VOIDPLATE for arm width edits.
+# Validated with offline replay and synthetic fixtures. Recheck framing and motion live.
+swap_type: simswap
+parsing_model_path: saved_models/simswap/parsing_model/checkpoint/79999_iter.pth
+arcface_model_path: saved_models/simswap/arcface_model/arcface_checkpoint.tar
+checkpoints_dir: saved_models/simswap/checkpoints
+
+# geometric feminization warp (pixel-space, applied to the composited frame
+# after swap + GPEN; fractions of face dimensions, 0.0 = off).
+#   jaw_narrow    : narrows jawline sides (keep LOW, 0.10 = 10%)
+#   chin_lift     : lifts chin subtly (keep VERY LOW, 0.04 = 4%)
+#   neck_thin     : thins neck below chin (0.15 = 15%)
+#   face_compress : compresses face vertically, fixes stretching +
+#                   reduces mouth-to-nose spacing (0.06 = 6%)
+#   face_scale    : shrinks the WHOLE face toward its center — smaller face
+#                   on same head reads younger (0.05 = 5%). Use with the
+#                   baby/young sources; keep modest or it looks uncanny.
+# If face looks alien/pointy: reduce jaw_narrow + chin_lift.
+# If face looks stretched tall: increase face_compress.
+# If face looks too wide/big for the head: increase face_scale.
+jaw_narrow: 0.035
+neck_thin: 0.115
+chin_lift: 0.010
+face_compress: 0.080
+face_scale: 0.015
+
+# midline alignment (0.0 = off, 1.0 = full correction).
+# On a frontal face, slides the philtrum and mouth under the nose. The
+# nasal bridge and tip are not moved — shifting them kinked the bridge.
+# Turned heads are left alone. The slide is capped at 6% of the
+# eye-to-eye distance.
+midline_align: 0.055
+
+# perioral crease smoothing (0.0 = off, 0.65 = default, 1.0 = max).
+# Removes shadow-trough creases in the philtrum (nose-to-upper-lip),
+# nasolabial/side-of-lip "()" arcs, and under-lip/labiomental zone —
+# both pre-swap (so SimSwap doesn't bake target/baby-filter creases into
+# the face) and post-swap (damping lines GPEN sharpens). Eyes, nostrils,
+# and the lip vermilion border stay untouched.
+# Live camera hotkeys: [ / - decrease, ] / = increase, c toggle on/off.
+# If skin looks flat/waxy: lower it. If creases persist: raise toward 0.8.
+crease_smooth: 0.68
+
+# PHILTRIX — localized philtrum refinement. 0.0 disables each term.
+# Does not change jaw_narrow / neck_thin / chin_lift / face_compress / face_scale.
+#   philtrum_shorten        : fraction of philtrum height to close (0..0.20).
+#                             Nasal base stays put; the upper lip moves up.
+#   philtrum_soften         : mid-frequency ridge contrast (0..0.50). Not a blur.
+#   philtrum_flatten        : low-frequency central groove only (0..0.40).
+#   philtrum_width          : signed width of the philtrum skin (-0.15..0.15).
+#                             Negative narrows, positive widens. Lips stay.
+#   philtrum_shadow_reduce  : broad shadow under the nose (0..0.50).
+#                             Nostrils are excluded. The three photometric
+#                             terms share a luminance budget so they cannot
+#                             stack into a white patch.
+# Presets (see philtrix.PRESETS): off, subtle (these values), moderate.
+# Live keys: comma / period nudge shorten, p toggles the debug inset.
+# philtrum_debug draws only on the camera preview, not into the swap itself
+# when the flag is off.
+philtrum_shorten: 0.095
+philtrum_soften: 0.21
+philtrum_flatten: 0.18
+philtrum_width: 0.025
+philtrum_shadow_reduce: 0.25
+philtrum_debug: false
+
+# LIPTRIX — localized lip refinement. 0.0 preserves the current mouth.
+# Negative fullness thins a lip. Positive fullness thickens it.
+# Jaw settings and PHILTRIX values above are not part of this block.
+#   lip_width            : fraction of corner-to-corner width (-0.15..0.15)
+#   lip_upper_fullness   : fraction of upper vermilion thickness (-0.25..0.25)
+#   lip_lower_fullness   : fraction of lower vermilion thickness (-0.25..0.25)
+#   lip_cupid_definition : bow peaks vs the central notch (-0.15..0.15)
+#   lip_corner_lift      : corner shift as a fraction of mouth width (-0.08..0.08)
+#   lip_edge_soften      : vermilion-border contrast only (0..0.30)
+# Presets in liptrix.PRESETS: off, natural, delicate (these values), petite, full.
+# Live keys: u / j nudge upper fullness, l toggles the debug inset.
+# The inset is drawn on the camera preview only while lip_debug is on.
+# Delicate is the starting calibration, not a finished look.
+lip_width: -0.010
+lip_upper_fullness: -0.115
+lip_lower_fullness: -0.195
+lip_cupid_definition: 0.025
+lip_corner_lift: 0.005
+lip_edge_soften: 0.010
+lip_debug: false
+
+# DERMATRIX — cosmetic spot removal on the finished frame.
+# Disabled in code unless derma_enabled is true. This block is the
+# starting calibration for this profile, not a medical setting.
+# Sizes: derma_max_spot_size is a fraction of face width (diameter).
+# The neck/chest detector permits up to 1.45 times that diameter.
+# derma_max_coverage is a fraction of that zone's area.
+# derma_min_persistence is detection passes. This profile scans every four frames.
+# Arms and hands are ignored: there is no limb tracker.
+# Live keys: g toggles processing, d toggles click-to-mark,
+# n / m change the mark radius, Enter saves it, Esc cancels, x deletes the nearest.
+# Debug circles are drawn on the camera window only while derma_debug is on.
+derma_enabled: true
+derma_mode: hybrid
+derma_auto_detect: true
+derma_manual_targets: true
+derma_mole_remove: 1.000
+derma_freckle_remove: 0.150
+derma_acne_remove: 0.550
+derma_spot_remove: 1.000
+derma_detection_sensitivity: 0.900
+derma_confidence_threshold: 0.600
+derma_max_spot_size: 0.050
+derma_min_persistence: 4
+derma_texture_preserve: 0.880
+derma_color_match: 0.980
+derma_lighting_preserve: 0.970
+derma_edge_feather: 0.300
+derma_max_coverage: 0.080
+derma_temporal_stability: 0.880
+derma_tracking_confidence: 0.750
+derma_reacquire: true
+derma_face: true
+derma_neck: true
+derma_chest: true
+derma_arms: false
+derma_hands: false
+derma_protect_lips: true
+derma_protect_eyes: true
+derma_protect_eyebrows: true
+derma_protect_hair: true
+derma_protect_nostrils: true
+derma_protect_facial_hair: true
+derma_protect_tattoos: true
+derma_protect_clothing: true
+derma_debug: false
+
+# TRACHEATRIX — apparent laryngeal prominence, on the finished frame.
+# Off until trachea_enabled is true. Does not change neck_thin, PHILTRIX,
+# or LIPTRIX. projection_reduce is a fraction of the visible bulge that
+# can be flattened in the image, not a change to the body.
+# region_width and region_height are fractions of the neck, not a strength.
+# Positive vertical_offset moves the target down the neck.
+# Positive horizontal_offset moves it toward the subject's anatomical right
+# in the image the camera is already showing (including a mirrored preview).
+# Live keys: r toggles the pass, t toggles click-to-mark,
+# Enter keeps the mark, Esc drops it.
+# trachea_debug draws on the camera window only.
+# Presets in trachea.PRESETS: off, light_only, subtle, natural, soft_neck, strong.
+trachea_enabled: false
+trachea_mode: hybrid
+trachea_projection_reduce: 0.20
+trachea_contour_smooth: 0.25
+trachea_shadow_reduce: 0.35
+trachea_highlight_reduce: 0.25
+trachea_texture_preserve: 0.95
+trachea_region_width: 0.25
+trachea_region_height: 0.30
+trachea_vertical_offset: 0.0
+trachea_horizontal_offset: 0.0
+trachea_edge_feather: 0.40
+trachea_tracking_confidence: 0.85
+trachea_temporal_stability: 0.90
+trachea_auto_reacquire: true
+trachea_swallow_protect: true
+trachea_speech_protect: true
+trachea_motion_attenuation: 0.75
+trachea_pose_adaptive: true
+trachea_frontal_strength: 1.0
+trachea_oblique_strength: 0.80
+trachea_profile_strength: 0.65
+trachea_protect_jaw: true
+trachea_protect_clothing: true
+trachea_protect_background: true
+trachea_debug: false
+
+# LIMBTRIX — arm width, shading, and fine-ridge refinement on the finished frame.
+# Off until limb_enabled is true. Does not change jaw, neck, PHILTRIX, LIPTRIX,
+# DERMATRIX, TRACHEATRIX, the swap, or GPEN.
+# Thin values are fractions of that segment's visible width (0.10 ≈ 10%).
+# They follow the limb axis. A horizontal squeeze is not used.
+# Shoulder narrowing is experimental and stays at 0 here.
+# limb_hair_reduce fades thin dark ridges. It is not hair removal.
+# limb_skin_color_match does nothing until a reference is clicked (key e).
+# Photometric terms work without a background plate. Width terms do not:
+# they wait for VOIDPLATE. Presets: off, soft_only, natural, delicate, petite.
+# Live keys: k toggle, h debug, o cycle comparison, e skin reference, b calibrate.
+# Debug and comparison are drawn on the camera window only.
+limb_enabled: false
+limb_left_arm: true
+limb_right_arm: true
+limb_upper_arm: true
+limb_forearm: true
+limb_wrist: true
+limb_shoulder: false
+limb_upper_arm_thin: 0.180
+limb_forearm_thin: 0.160
+limb_wrist_thin: 0.080
+limb_shoulder_narrow: 0.0
+limb_muscle_contour_reduce: 0.380
+limb_contour_smooth: 0.420
+limb_vein_reduce: 0.500
+limb_hair_reduce: 0.400
+limb_muscle_shadow_reduce: 0.450
+limb_muscle_highlight_reduce: 0.280
+limb_texture_preserve: 0.880
+limb_skin_color_match: 0.200
+limb_tracking_confidence: 0.820
+limb_temporal_stability: 0.900
+limb_motion_adaptive: true
+limb_motion_attenuation: 0.680
+limb_auto_reacquire: true
+limb_joint_protect: true
+limb_hand_protect: true
+limb_clothing_protect: true
+limb_tattoo_protect: true
+limb_background_protect: true
+limb_background_mode: clean_plate
+limb_background_confidence: 0.880
+limb_debug: false
+limb_compare: "off"
+limb_skin_pick: false
+
+# VOIDPLATE — shared background plate for silhouette edits (limbs, and the
+# neck when this block is enabled). Off by default. Not written to disk
+# unless voidplate_persist is true. Delete with the w key.
+# Modes: off, clean_plate, adaptive_plate, local_inpaint, virtual_background, auto.
+# clean_plate is a median of eight consecutive clear frames (key b).
+# adaptive_plate never writes pixels the foreground mask calls a person.
+# local_inpaint only fills gaps inside voidplate_max_inpaint_distance pixels.
+# virtual_background needs voidplate_virtual_path. auto refuses rather than
+# inventing a fill when none of those is confident.
+# Calibration: press b, leave the frame, wait until the banner says ready.
+voidplate_enabled: false
+voidplate_mode: clean_plate
+voidplate_auto_update: true
+voidplate_update_confidence: 0.98
+voidplate_update_rate: 0.015
+voidplate_motion_protect: true
+voidplate_exposure_match: true
+voidplate_registration: true
+voidplate_edge_feather: 0.220
+voidplate_local_inpaint: true
+voidplate_max_inpaint_distance: 8
+voidplate_reconstruction_confidence: 0.900
+voidplate_persist: false
+voidplate_debug: false
+voidplate_virtual_path: ""
+voidplate_calibrating: false

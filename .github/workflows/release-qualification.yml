@@ -1,0 +1,98 @@
+name: release-qualification
+
+# GPU-dependent release qualification. This workflow runs ONLY on an
+# authorized self-hosted Windows + NVIDIA runner that has the private build
+# inputs configured (packaging/portable-build.config.json — never committed).
+# It validates a candidate and uploads evidence as workflow artifacts; it
+# never publishes a GitHub Release — promotion remains a human decision
+# after the release gate and the license scan both pass.
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: 'Existing candidate id (leave empty to build a new one)'
+        required: false
+        default: ''
+      voice_model:
+        description: 'Absolute path to authorized RVC .pth on the runner'
+        required: false
+        default: ''
+      voice_index:
+        description: 'Absolute path to matching .index on the runner'
+        required: false
+        default: ''
+      reference_dot:
+        description: 'Audited reference DOT checkout on the runner (FLUXFORM_DOT_ROOT); env var also honored'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  qualify:
+    runs-on: [self-hosted, windows, gpu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Preflight — private build inputs exist
+        shell: powershell
+        run: |
+          if (-not (Test-Path packaging/portable-build.config.json)) {
+            throw 'packaging/portable-build.config.json missing on runner — private inputs are not configured'
+          }
+      - name: Build GUI staging tree
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File ./Build.ps1
+      - name: Build candidate (when no candidate id supplied)
+        if: ${{ inputs.candidate == '' }}
+        shell: powershell
+        run: python -B packaging/build_portable.py
+      - name: Resolve candidate id
+        id: cand
+        shell: powershell
+        run: |
+          $id = '${{ inputs.candidate }}'
+          if ([string]::IsNullOrWhiteSpace($id)) {
+            $id = (Get-ChildItem artifacts/candidates -Directory | Sort-Object Name -Descending | Select-Object -First 1).Name
+          }
+          "id=$id" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Output "candidate: $id"
+      - name: Base validation matrix (in-place; stamps inference evidence)
+        shell: powershell
+        run: |
+          $dargs = @()
+          if ('${{ inputs.reference_dot }}' -ne '') { $dargs += @('--reference-dot', '${{ inputs.reference_dot }}') }
+          python -B tests/validate_release.py --candidate "artifacts/candidates/${{ steps.cand.outputs.id }}" --json "artifacts/candidates/${{ steps.cand.outputs.id }}/release-validation-base.json" --prefix "${{ steps.cand.outputs.id }}" @dargs
+      - name: Combined base+voice validation (extracted archives)
+        if: ${{ inputs.voice_model != '' }}
+        shell: powershell
+        run: |
+          $id = '${{ steps.cand.outputs.id }}'
+          $tmp = Join-Path $env:RUNNER_TEMP 'fluxform-combined'
+          $vargs = @('--voice-model', '${{ inputs.voice_model }}')
+          if ('${{ inputs.voice_index }}' -ne '') { $vargs += @('--voice-index', '${{ inputs.voice_index }}') }
+          if ('${{ inputs.reference_dot }}' -ne '') { $vargs += @('--reference-dot', '${{ inputs.reference_dot }}') }
+          python -B tests/extract_release_archives.py --base "artifacts/candidates/$id/FLUXFORM-Portable-Win64.zip" --voice "artifacts/candidates/$id/FLUXFORM-VOXTRIX-Addon-Win64.zip" --dest $tmp
+          python -B tests/validate_release.py --candidate "$tmp/FLUXFORM" --json "artifacts/candidates/$id/release-validation-combined.json" --prefix $id --record-combined "artifacts/candidates/$id" @vargs
+      - name: Release gate
+        shell: powershell
+        run: python -B packaging/release_gate.py --candidate "artifacts/candidates/${{ steps.cand.outputs.id }}"
+      - name: License + privacy inventory
+        shell: powershell
+        run: python -B packaging/release_inventory.py --candidate "artifacts/candidates/${{ steps.cand.outputs.id }}"
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qualification-${{ steps.cand.outputs.id }}
+          path: |
+            artifacts/candidates/${{ steps.cand.outputs.id }}/candidate.json
+            artifacts/candidates/${{ steps.cand.outputs.id }}/release-validation*.json
+            artifacts/candidates/${{ steps.cand.outputs.id }}/release-inventory.json
+            artifacts/candidates/${{ steps.cand.outputs.id }}/SHA256SUMS.txt
+            artifacts/candidates/${{ steps.cand.outputs.id }}/*.parts.json
+          if-no-files-found: warn

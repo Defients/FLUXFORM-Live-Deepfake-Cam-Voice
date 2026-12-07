@@ -1,0 +1,17 @@
+[package]
+name = "voxtrix-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOXTRIX native-to-neural shared-memory transport validation harness"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+hound = { workspace = true }
+windows-sys = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_System_Memory",
+  "Win32_System_Threading",
+  "Win32_Security"
+] }

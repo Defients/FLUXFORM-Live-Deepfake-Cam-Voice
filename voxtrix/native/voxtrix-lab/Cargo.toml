@@ -1,0 +1,16 @@
+[package]
+name = "voxtrix-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VOXTRIX RESONANCE LAB validation harness"
+
+[dependencies]
+defreal-dsp = { workspace = true }
+defreal-audio = { workspace = true }
+voxtrix-neural = { path = "../voxtrix-neural" }
+ringbuf = { workspace = true }
+arc-swap = "1.7"
+hound = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }

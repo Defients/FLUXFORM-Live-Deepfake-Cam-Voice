@@ -1,0 +1,230 @@
+FLUXFORM PORTAL 0.4.0-rc1 · REAL-TIME IDENTITY STUDIO
+CORRUPTURE Edition · portable Windows x64 release candidate
+Created and maintained by Deffy Pyah Urz · https://deffy.me
+
+REALITY IS EDITABLE.
+
+WHAT FLUXFORM IS
+FLUXFORM is a local-first, real-time identity studio. It captures a camera,
+transforms the live image with locally installed inference models, lets you
+refine geometry, restoration, eyes, lips, skin, color and COSMETRIX makeup, can
+convert voice locally through VOXTRIX when its optional runtime is present, and
+publishes clean output surfaces for creative production.
+
+FLUX//IDENTITY turns those settings into a personal wardrobe. An identity is
+more than a source face: it preserves the source reference, transformation and
+refinement parameters, makeup state/preset, metadata, optional VOXTRIX voice
+conversion settings and an optional preview captured from the real transformed
+output. Identities are local JSON documents; they are never uploaded by the
+application. Voice model files remain external user data and are referenced,
+never embedded or copied.
+
+SYSTEM REQUIREMENTS
+• Windows x64.
+• A user-writable folder for the complete portable tree.
+• A compatible physical camera for normal capture.
+• A CUDA-capable NVIDIA GPU is strongly recommended for the real-time SimSwap
+  and restoration pipeline. Detection alone is not a compatibility guarantee;
+  use the built-in portable validation result.
+• No global Python, Conda, CUDA toolkit, installer or administrator launch is
+  required for the portable application itself.
+
+INSTALL / PORTABLE EXECUTION
+1. Extract the complete FLUXFORM folder and keep it together.
+2. Run FLUXFORM.exe from that folder.
+3. Do not move FLUXFORM.exe by itself. runtime\, vendor\, engine\, assets\ and
+   repair\ must remain beside it.
+4. User data is local: identities\, profiles\, settings\, faces\ and
+   diagnostics\. Treat these as private.
+
+FIRST TRANSFORMATION
+On a genuine first run, FLUXFORM offers the First Transformation wizard. It is
+skippable and replayable from Help. The guided sequence is:
+
+1. Validate the portable runtime and inspect camera/GPU/memory capability.
+2. Choose a physical camera and a conservative starting mode.
+3. Use the bundled procedural demonstration source or import an image you own
+   or have clear consent to use.
+4. Start camera transformation. FLUXFORM does not claim success until a valid
+   transformed output frame is produced.
+5. Save the appearance as your first identity and optionally capture a real
+   transformed-output preview.
+6. Learn how to connect the clean output to OBS or Discord.
+
+Experienced users can skip setup immediately. Interruption does not mark the
+wizard complete; it can be resumed by launching it again from Help.
+
+IDENTITIES
+Use Identities → Save identity after configuring an appearance. If a voice
+model is selected in the Voice workspace, the save dialog can deliberately
+include VOXTRIX voice settings; inclusion is optional and stores references,
+never the model bytes. Identity cards support Apply, Edit, Rename, Duplicate,
+Relink source, voice repair actions, Capture/Recapture preview, Remove preview,
+Export, Delete, search and sorting. One-click apply restores the complete
+appearance without restarting the camera or visual inference worker when the
+existing architecture permits a hot reload.
+
+Applying an identity never starts microphone capture by itself. If voice
+conversion is already running, live voice parameters retune at conversion block
+boundaries; model/index or quality-geometry changes restart the voice path
+through the fail-closed native host. If conversion is idle, voice state is only
+restored as configuration. Visual-only identities leave voice unmanaged.
+
+Unsaved changes are marked unobtrusively. You can update the active identity,
+save a new identity, revert, or discard changes after confirmation.
+
+Export choices:
+• Configuration only — small JSON, but source images/previews and voice model
+  references may be missing on another machine.
+• Portable copy — explicitly embeds the source image and transformed preview
+  within documented size limits. Voice .pth/.index files are never embedded or
+  copied and may need relinking. Export only imagery you are authorized to
+  redistribute, and treat voice references as private user data.
+
+Imported identities are untrusted configuration data. They are schema-checked,
+size-limited, image-validated, hash-checked when embedded, protected against
+relative path traversal and never executed. Imports receive fresh identifiers
+and never silently overwrite local identities. Legacy appearance profile schema
+v1/v2 files remain readable and can be converted into identities.
+
+REFINEMENT AND FLUX//SPECTRIX
+Refinement exposes the complete registry-backed geometry, eye, lip, skin,
+restoration and color-control surface. FLUX//SPECTRIX anatomical awareness is
+available in that workspace while offline: hover or keyboard-focus a category
+or individual control and the canonical facial instrument shows the anatomical
+influence as restrained crimson geometry. The visualization describes potential
+influence, not current displacement, and honestly distinguishes derived,
+approximate, conditional and non-spatial controls.
+
+SPECTRIX requires no camera, identity, neural inference, checkpoint, network
+or worker startup. It is an editor-only presentation surface and never appears
+in live output, transformed frames, clean output, screenshots, identity
+previews, shared-memory payloads or recordings. Starting live visual processing
+suspends it immediately. Use the SPECTRIX — Anatomical Awareness toggle at the
+top of Refinement to enable or disable the feature; this is an application
+preference, not an identity or transformation parameter.
+
+MAKEUP
+COSMETRIX makeup is free and local. Makeup state, preset and individual
+registry-backed adjustments are part of an identity. Makeup-only switching is
+a configuration revision and does not reload face models or restart the camera.
+Disabling Makeup bypasses the cosmetic compositor where the pipeline supports
+that bypass. Identity Swap can also be disabled explicitly for camera-only
+cosmetics; this is a deliberate mode and is visually disclosed.
+
+DERMATRIX BLEMISH REMOVAL
+DERMATRIX is an independent Skin refinement for small facial blemishes. Hybrid
+mode combines conservative automatic acne/spot detection with explicit click-to-
+mark removal on the live preview; automatic mode does not intentionally target
+freckles or beauty marks. Manual targets are stored as face-relative coordinates
+in machine-local settings/blemish-targets.json, never inside shareable identity
+or cosmetic-look exports. Left-click adds a mark while mark mode is armed,
+right-click removes the nearest manual mark, and Escape exits mark mode.
+
+VOXTRIX VOICE CONVERSION
+The Voice workspace controls the local VOXTRIX conversion chain: user-supplied
+RVC model/index selection, endpoint routing, input conditioning, monitoring,
+pitch/formant/retrieval/RMS settings, quality/latency geometry and voice-video
+sync delay. Conversion is fail-closed: a failure produces silence rather than
+raw microphone passthrough. Voice models are never bundled with FLUXFORM.
+
+This development-validated feature requires the VOXTRIX host, isolated Python
+audio runtime, worker and vendored RVC core to be present. The current portable
+release layout is not yet a self-contained voice runtime package; do not treat
+development-tree parent discovery as portable validation. Real microphone and
+virtual-cable behavior must be verified on the target machine. The synthetic
+validation source exercises the production conversion path without claiming
+hardware validation.
+
+CAMERA, PERFORMANCE AND OUTPUT
+Capture exposes endpoint discovery, advertised/negotiated modes and conservative
+presets. Performance exposes measured FLUXSCOPE telemetry rather than invented
+numbers, including throughput, latency, memory, scheduler state and identity
+switch timings after those operations are used. FLUX//TEMPO turns the measured
+pipeline window into a cost atlas and reversible operator advice; it never
+changes appearance values automatically.
+
+Black output is a privacy-safe fallback, not a successful transformation. It is
+used for startup, invalid/stale frames, tracking loss after the configured hold,
+hard appearance barriers, missing output and shutdown. Balanced/Continuity
+policies can hold the last verified frame only within explicit bounded policy.
+The separate Live Camera output policy is an explicit opt-in: during non-fatal
+tracking loss it shows the live unmodified camera image, which can reveal your
+real appearance. Stale frames, camera loss, worker errors, avatar failures and
+shutdown still black out. Ctrl+B is a different deliberate operator comparison:
+while enabled it sends fresh unmodified camera video with explicit provenance
+and a visible comparison state, then Ctrl+B or Restore transformed output
+returns to the verified transformation boundary. The output menu's split
+comparison is a third deliberate mode: while it is armed, the Studio preview
+and the clean output both show raw input beside the transformation so
+receivers can audit the difference, and the Studio warns until it is disarmed.
+
+DISCORD AND OBS
+FLUXFORM does not secretly register a system camera or claim automatic receiver
+integration. To connect output:
+
+OBS:
+1. Open FLUXFORM Clean Output.
+2. In OBS, add Window Capture.
+3. Select the FLUXFORM Clean Output window.
+4. Crop/resize in OBS as required. Use OBS Virtual Camera if you need a virtual
+   camera device.
+
+Discord:
+Select the virtual camera exposed by OBS (or another receiver) in Discord's
+camera settings. If the receiver shows black, verify that FLUXFORM is actively
+transforming and that the correct clean-output window is captured.
+
+TROUBLESHOOTING
+• Camera cannot open: close other camera applications, check Windows camera
+  privacy permission, then rediscover cameras.
+• Runtime validation fails: open Settings → Validate portable runtime or Repair
+  portable runtime. If large runtime DLLs or model checkpoints are corrupt or
+  missing, re-extract the original package.
+• No face / tracking loss: improve lighting, center the face and reduce
+  occlusion. Black output after the hold is deliberate unless Live Camera was
+  explicitly selected and unmodified camera passthrough is acceptable.
+• Identity missing assets: open Edit → Relink source image, restore the file,
+  or import a portable copy with embedded assets.
+• Receiver shows black: confirm that the preview is live, open the clean-output
+  window and verify the receiver's selected window/camera.
+• Detailed local evidence: Help → Troubleshooting summary, Session diagnostics
+  and Settings diagnostics.
+
+PRIVACY AND RESPONSIBLE USE
+FLUXFORM is local-first. Camera frames, microphone audio, identity previews,
+face assets, voice model references and appearance/voice settings are not
+uploaded by FLUX//IDENTITY, onboarding or the help system. Exporting an
+identity or sharing video/voice is a deliberate user action.
+
+Use imagery only with consent. Disclose transformed video when sharing. Do not
+use FLUXFORM to impersonate, deceive, harass or evade verification systems.
+Validate receiving scenes privately before using them publicly.
+
+ADVANCED RUNTIME
+The portable layout is self-contained:
+  runtime\                  private Python runtime and CUDA-enabled libraries
+  vendor\dot\               audited DOT source, configuration and pinned models
+  vendor\fluxrefine\rc3\    hash-pinned FLUXREFINE RC3 overlay
+  engine\                   PORTAL worker, validator and registry source of truth
+  assets\                   generated demonstration source material
+  identities\ profiles\     local appearance data; do not share carelessly
+  settings\ diagnostics\    local preferences and validation evidence
+
+Repair restores small audited source/configuration files from the bounded local
+repair payload, recreates missing mutable folders and cleans stale staging.
+Large Python DLLs and checkpoints are integrity-verified but not duplicated.
+Manual path overrides remain for development/troubleshooting only; use Reset
+portable defaults before normal operation.
+
+LICENSING AND DISTRIBUTION
+License and provenance restrictions are material. Read THIRD-PARTY.txt before
+copying or sharing this package. FLUXFORM's original code, third-party code,
+model checkpoints, runtimes, fonts, artwork and demonstration assets do not all
+share one license. This release candidate remains private/non-commercial unless
+and until the documented upstream redistribution questions are resolved.
+
+SUPPORT
+Project maintainer: https://deffy.me
+Use Help inside the application for First Transformation, interface tours,
+troubleshooting, diagnostics and third-party notices.

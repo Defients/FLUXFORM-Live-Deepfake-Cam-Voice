@@ -1,0 +1,33 @@
+* text=auto
+
+*.cs    text eol=crlf
+*.ps1   text eol=crlf
+*.bat   text eol=crlf
+*.py    text eol=lf
+*.rs    text eol=lf
+*.toml  text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+
+*.png   binary
+*.ico   binary
+*.ttf   binary
+*.jpg   binary
+*.jpeg  binary
+*.pth   binary
+*.pt    binary
+*.bin   binary
+*.tar   binary
+*.onnx  binary
+*.tflite binary
+*.zip   binary
+
+# Hash-pinned/vendored trees must round-trip byte-exact (SHA-256 manifests
+# verify them) - no end-of-line conversion.  These rules must come AFTER the
+# extension rules above: the last matching pattern wins per attribute, so an
+# earlier vendor/** -text would be overridden back to text by *.py et al.
+vendor/**    -text
+voxtrix/**   -text
+tests/generated/** -text

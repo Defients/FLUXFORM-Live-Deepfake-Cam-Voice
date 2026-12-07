@@ -1,0 +1,1238 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace Fluxform
+{
+    // PRISMATIX IV shell: three persistent destinations (Studio, Identities,
+    // Voice), Settings and command search in fixed utility positions, and a
+    // deterministic layout engine.  Every legacy workspace name remains a
+    // navigation alias so keyboard commands, tours and validation entry points
+    // keep reaching the same capability (see docs/prismatix4/ACTION-MAP.md).
+    //
+    // Navigation is presentation only: it never starts a device, applies an
+    // identity, discards edits, restarts a worker or interrupts output.
+    internal sealed partial class Portal
+    {
+        private const string DestStudio = "Studio", DestIdentities = "Identities", DestVoice = "Voice", DestSettings = "Settings";
+        private const string EditFace = "Face source", EditRefinement = "Refinement", EditMakeup = "Makeup";
+        // EditHybratrix is declared in HybratrixWorkspace.cs.
+
+        private Panel header, body;
+        private BrandMark brandMark;
+        private PrismTabs destinationTabs;
+        private FluxButton searchButton, helpButton, settingsButton;
+        private StatusChip headerSession, headerVoice;
+        private FluxButton headerStop;
+        private string destination = DestStudio;
+        private string editor;              // null = Studio overview; otherwise the Edit look editor
+        private string settingsSection = "Camera";
+        private bool compactLayout, sheetOpen, editShowsPreview;
+        private Panel sheetScrim;
+        private bool shellBuilt;
+        private Panel settingsNav;
+        private readonly List<FluxButton> settingsNavButtons = new List<FluxButton>();
+        private NoticeToast notice;
+        private Label inspectorHeading;
+
+        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Help", "About" };
+
+        private sealed class WorkspaceItem
+        {
+            public string Name, Description;
+            public FluxIcon Icon;
+        }
+
+        // Command-palette and audit inventory.  Names are the user-facing
+        // routes; Navigate() resolves each to its PRISMATIX IV location.
+        private static readonly WorkspaceItem[] Workspaces = {
+            new WorkspaceItem { Name = "Studio", Icon = FluxIcon.Studio, Description = "Live camera, your look and clean output" },
+            new WorkspaceItem { Name = "Identities", Icon = FluxIcon.Profiles, Description = "Saved identities: browse, use, update, import and export" },
+            new WorkspaceItem { Name = "Voice", Icon = FluxIcon.Voice, Description = "VOXTRIX microphone → voice model → output" },
+            new WorkspaceItem { Name = "Avatars", Icon = FluxIcon.Avatars, Description = "Edit look › Face source" },
+            new WorkspaceItem { Name = "Refinement", Icon = FluxIcon.Refinement, Description = "Edit look › Refinement with FLUX//SPECTRIX" },
+            new WorkspaceItem { Name = "Makeup", Icon = FluxIcon.Makeup, Description = "Edit look › Makeup presets and customization" },
+            new WorkspaceItem { Name = "Capture", Icon = FluxIcon.Capture, Description = "Settings › Camera details: backend, modes, discovery" },
+            new WorkspaceItem { Name = "Output", Icon = FluxIcon.Output, Description = "Settings › Clean output policy and window" },
+            new WorkspaceItem { Name = "Performance", Icon = FluxIcon.Performance, Description = "Settings › Performance profile and telemetry" },
+            new WorkspaceItem { Name = "Settings", Icon = FluxIcon.Settings, Description = "Settings › last visited section" },
+            new WorkspaceItem { Name = "About", Icon = FluxIcon.Info, Description = "Settings › About: version, runtime, dependencies and diagnostics" },
+            new WorkspaceItem { Name = "Help", Icon = FluxIcon.Info, Description = "Settings › Help, first-run guide, tour and demo" }
+        };
+
+        // Inspector rows are built before the viewport reaches its final size
+        // (navigation constructs, layout assigns widths afterwards).  Whenever the
+        // viewport size actually changes, sections and precision rows re-measure
+        // against the live width instead of keeping their construction-time guess —
+        // this is what lets compact stacked editors fill the wide canvas.
+        private void ReflowInspectorWidths()
+        {
+            if (right == null || right.IsDisposed || closing) return;
+            int width = Math.Max(250, RowWidth - 4);
+            foreach (Control control in right.Controls)
+            {
+                // Region-studio rows are added directly to the inspector flow at
+                // creation-time RowWidth; they must track the live width exactly
+                // like section-embedded rows.
+                if (control is PrecisionControl || Equals(control.Tag, "reflow_row")) { control.Width = Math.Max(250, RowWidth); continue; }
+                var section = control as FluxSection;
+                if (section == null) continue;
+                section.Width = width;
+                foreach (Control child in section.Body.Controls)
+                    if (child is PrecisionControl || child is Panel) child.Width = width - 4;
+            }
+        }
+
+        // Exact arithmetic from the real layout chain: scroll viewport minus the
+        // permanent track reservation minus the content padding.  Measured live
+        // when the viewport is sized so rows use the full usable width without
+        // ever clipping into the track.
+        private int RowWidth
+        {
+            get
+            {
+                int padding = right == null ? Ui.S(30) : right.Padding.Horizontal;
+                if (rightScroll != null && rightScroll.Width > Ui.S(40))
+                    return Math.Max(Ui.S(220), rightScroll.Width - Ui.S(20) - padding - Ui.S(2));
+                int host = inspectorPanel != null && inspectorPanel.Width > 0 ? inspectorPanel.Width - Ui.S(4) : Ui.S(inspectorWidth);
+                return Math.Max(Ui.S(220), host - Ui.S(20) - padding - Ui.S(2));
+            }
+        }
+
+        // ---------------- construction ----------------
+
+        private void BuildShell()
+        {
+            SuspendLayout();
+            header = new Panel { Dock = DockStyle.Top, Height = Ui.S(60), BackColor = Ui.Void };
+            header.Paint += HeaderPaint;
+            body = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Void };
+            body.Resize += (s, e) => LayoutShell();
+            Controls.Add(body);
+            Controls.Add(header);
+
+            brandMark = new BrandMark { BackColor = Ui.Void };
+            header.Controls.Add(brandMark);
+            destinationTabs = new PrismTabs { Style = PrismTabStyle.Destination, BackColor = Ui.Void,
+                AccessibleName = "Destinations" };
+            destinationTabs.SetItems(
+                new PrismTabs.Item { Text = "Studio", Description = "Camera, your look and clean output (Ctrl+1)" },
+                new PrismTabs.Item { Text = "Identities", Description = "Saved identities (Ctrl+2)" },
+                new PrismTabs.Item { Text = "Voice", Description = "Voice conversion (Ctrl+3)" });
+            destinationTabs.SelectedIndexChanged += (s, e) => GoDestination(destinationTabs.SelectedText);
+            header.Controls.Add(destinationTabs);
+
+            headerSession = new StatusChip { BackColor = Ui.Void, Visible = false, Cursor = Cursors.Hand, Font = Ui.SmallStrong };
+            headerSession.Click += (s, e) => GoDestination(DestStudio);
+            hints.SetToolTip(headerSession, "Camera session state. Click to return to Studio.");
+            headerStop = new FluxButton { Icon = FluxIcon.Stop, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+                Visible = false, AccessibleName = "Stop camera" };
+            headerStop.Click += (s, e) => UserStopCamera();
+            hints.SetToolTip(headerStop, "Stop camera (Ctrl+Enter). Preview and clean output turn black.");
+            headerVoice = new StatusChip { BackColor = Ui.Void, Visible = false, Cursor = Cursors.Hand, Font = Ui.SmallStrong };
+            headerVoice.Click += (s, e) => GoDestination(DestVoice);
+            hints.SetToolTip(headerVoice, "Voice conversion state. Click to open Voice.");
+            header.Controls.Add(headerSession);
+            header.Controls.Add(headerStop);
+            header.Controls.Add(headerVoice);
+
+            searchButton = new FluxButton { Icon = FluxIcon.Search, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+                AccessibleName = "Search commands and settings (Ctrl+K)" };
+            searchButton.Click += (s, e) => OpenCommandPalette();
+            hints.SetToolTip(searchButton, "Search commands, destinations and exact parameters (Ctrl+K).");
+            helpButton = new FluxButton { Icon = FluxIcon.Help, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+                AccessibleName = "Help (F1)" };
+            helpButton.Click += (s, e) => Navigate("Help");
+            hints.SetToolTip(helpButton, "Help, first-run guide, feature tour and the optional demo (F1).");
+            settingsButton = new FluxButton { Icon = FluxIcon.Settings, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+                AccessibleName = "Settings (Ctrl+,)" };
+            settingsButton.Click += (s, e) => Navigate("Settings");
+            hints.SetToolTip(settingsButton, "Settings: camera details, clean output, performance, runtime and diagnostics (Ctrl+,).");
+            captionButtons = new CaptionButtonStrip { BackColor = Ui.Void, AccessibleName = "Window controls" };
+            captionButtons.MinimizeRequested += (s, e) => WindowState = FormWindowState.Minimized;
+            captionButtons.MaximizeToggleRequested += (s, e) => ToggleMaximized();
+            captionButtons.CloseRequested += (s, e) => Close();
+            foreach (Control c in new Control[] { searchButton, helpButton, settingsButton, captionButtons }) header.Controls.Add(c);
+            header.Resize += (s, e) => LayoutHeader();
+            Resize += (s, e) => { if (captionButtons != null) captionButtons.Maximized = WindowState == FormWindowState.Maximized; };
+
+            // Hidden carriers retained for state ownership and validation.
+            session = new Label { Text = "OFFLINE", Visible = false };
+            status = new Label { Text = "Camera standby", Visible = false, AutoSize = false };
+            diag = new Label { Text = "", Visible = false };
+            Controls.Add(session);
+            Controls.Add(status);
+            Controls.Add(diag);
+
+            BuildPreviewCard();
+            BuildLookPanel();
+            BuildDirectorPanel();
+            BuildStudioBar();
+            BuildEditChrome();
+            BuildInspectorHost();
+            BuildWorkspaceCanvas();
+            BuildSettingsNav();
+            BuildWardrobe();
+            BuildVoiceStudio();
+            notice = new NoticeToast { Visible = false };
+            notice.Dismissed += (s, e) => LayoutShell();
+            body.Controls.Add(notice);
+            // Modal scrim for compact floating sheets: an opaque pre-blended dim
+            // layer that makes the sheet read as intentional focus rather than
+            // accidental occlusion of the stage beneath it.
+            sheetScrim = new Panel { Visible = false, BackColor = Ui.Blend(Ui.Void, Color.Black, .62) };
+            sheetScrim.Click += (s, e) => { if (sheetOpen) ToggleSheet(); };
+            body.Controls.Add(sheetScrim);
+
+            shellBuilt = true;
+            Shown += (s, e) => { FitToWorkingArea(); LayoutShell(); };
+            ResumeLayout(false);
+        }
+
+        // A first launch on a 1280×720 display at 150% would otherwise open
+        // larger than the screen; fit the restored bounds to the work area.
+        private void FitToWorkingArea()
+        {
+            if (WindowState != FormWindowState.Normal) return;
+            var area = Screen.FromControl(this).WorkingArea;
+            int w = Math.Min(Width, area.Width), h = Math.Min(Height, area.Height);
+            if (w != Width || h != Height || !area.Contains(Bounds))
+                Bounds = new Rectangle(area.Left + Math.Max(0, (area.Width - w) / 2), area.Top + Math.Max(0, (area.Height - h) / 2), w, h);
+        }
+
+        private void BuildInspectorHost()
+        {
+            inspectorPanel = new PrismPanel { Seed = 71, Padding = new Padding(Ui.S(2), Ui.S(8), Ui.S(2), Ui.S(6)) };
+            inspectorHeading = new Label { Dock = DockStyle.Top, Height = Ui.S(44), Font = Prism.Display, ForeColor = Prism.Text,
+                BackColor = Prism.Panel, Padding = new Padding(Ui.S(16), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft,
+                UseMnemonic = false, AutoEllipsis = true, Visible = false };
+            rightScroll = new FluxScrollView { Dock = DockStyle.Fill, BackColor = Prism.Panel };
+            rightScroll.Resize += (s, e) => ReflowInspectorWidths();
+            right = rightScroll.Content;
+            right.BackColor = Prism.Panel;
+            right.Padding = new Padding(Ui.S(14), Ui.S(6), Ui.S(16), Ui.S(10));
+            inspectorPanel.Controls.Add(rightScroll);
+            inspectorPanel.Controls.Add(inspectorHeading);
+            body.Controls.Add(inspectorPanel);
+        }
+
+        private void BuildWorkspaceCanvas()
+        {
+            workspaceCanvas = new PrismPanel { Seed = 31, Padding = new Padding(Ui.S(2)) };
+            var scroll = new FluxScrollView { Dock = DockStyle.Fill, BackColor = Prism.Panel };
+            workspaceContent = scroll.Content;
+            workspaceContent.BackColor = Prism.Panel;
+            workspaceContent.Padding = new Padding(Ui.S(16), Ui.S(14), Ui.S(16), Ui.S(14));
+            workspaceCanvas.Controls.Add(scroll);
+            body.Controls.Add(workspaceCanvas);
+            workspaceResizeClock.Tick += (s, e) => {
+                workspaceResizeClock.Stop();
+                if (!closing && workspaceCanvas.Visible) RenderWorkspaceSurface(page);
+            };
+        }
+
+        private void BuildSettingsNav()
+        {
+            settingsNav = new PrismPanel { Seed = 23, Padding = new Padding(Ui.S(10), Ui.S(14), Ui.S(10), Ui.S(10)) };
+            var title = new Label { Text = "Settings", Font = Prism.Display, ForeColor = Prism.Text, BackColor = Prism.Panel,
+                Dock = DockStyle.Top, Height = Ui.S(46), UseMnemonic = false, Padding = new Padding(Ui.S(6), 0, 0, 0),
+                TextAlign = ContentAlignment.MiddleLeft };
+            var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+                BackColor = Prism.Panel };
+            var icons = new Dictionary<string, FluxIcon> {
+                { "Camera", FluxIcon.Camera }, { "Clean output", FluxIcon.Output },
+                { "Performance", FluxIcon.Performance }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
+            var descriptions = new Dictionary<string, string> {
+                { "Camera", "Camera details: backend, advertised formats, requested and negotiated mode, discovery" },
+                { "Clean output", "Clean output window, output policy and preview display options" },
+                { "Performance", "Performance profile, capture preset, scheduler and live telemetry" },
+                { "Help", "First-run guide, feature tour, demo, troubleshooting" },
+                { "About", "Version, runtime, model dependencies, diagnostics, workspace preferences and licenses" } };
+            foreach (string section in SettingsSections)
+            {
+                string local = section;
+                var button = new FluxButton { Text = section, Icon = icons[section], Kind = FluxButtonKind.Nav, BackColor = Prism.Panel,
+                    Height = Ui.S(42), Width = Ui.S(180), Margin = new Padding(0, 0, 0, Ui.S(3)), Font = Ui.Button,
+                    AccessibleName = section + " settings", AccessibleDescription = descriptions[section] };
+                button.Click += (s, e) => Navigate(SectionPage(local));
+                hints.SetToolTip(button, descriptions[section]);
+                settingsNavButtons.Add(button);
+                list.Controls.Add(button);
+            }
+            var back = new FluxButton { Text = "Back to Studio", Icon = FluxIcon.Back, Kind = FluxButtonKind.Ghost, BackColor = Prism.Panel,
+                Dock = DockStyle.Bottom, Height = Ui.S(38), AccessibleName = "Back to Studio" };
+            back.Click += (s, e) => GoDestination(DestStudio);
+            settingsNav.Controls.Add(list);
+            settingsNav.Controls.Add(title);
+            settingsNav.Controls.Add(back);
+            settingsNav.Resize += (s, e) => {
+                foreach (var b in settingsNavButtons) b.Width = Math.Max(Ui.S(60), list.ClientSize.Width - Ui.S(2));
+            };
+            body.Controls.Add(settingsNav);
+        }
+
+        private static string SectionPage(string section)
+        {
+            switch (section)
+            {
+                case "Camera": return "Capture";
+                case "Clean output": return "Output";
+                case "Performance": return "Performance";
+                case "Help": return "Help";
+                default: return "About";
+            }
+        }
+
+        // ---------------- header ----------------
+
+        private void HeaderPaint(object sender, PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            Materials.PaintSurface(g, header.ClientRectangle, MaterialKind.Obsidian, 11);
+            Materials.PaintAmbient(g, header.ClientRectangle, false);
+            using (var brush = new LinearGradientBrush(header.ClientRectangle, Color.FromArgb(112, Ui.Void), Color.FromArgb(194, Ui.Void), 90f))
+                g.FillRectangle(brush, header.ClientRectangle);
+            int y = header.Height - 1;
+            using (var brush = new SolidBrush(Ui.StructureSoft)) g.FillRectangle(brush, 0, y, header.Width, 1);
+            // Violet edge-light along the foot, strongest beneath the tabs.
+            var glow = new Rectangle(0, y, header.Width, 1);
+            using (var brush = new LinearGradientBrush(new Rectangle(0, y, Math.Max(2, header.Width), 2), Color.Transparent, Color.Transparent, 0f))
+            {
+                brush.InterpolationColors = new ColorBlend(3) {
+                    Colors = new[] { Color.FromArgb(0, Prism.EdgeLight), Color.FromArgb(150, Prism.EdgeLight), Color.FromArgb(0, Prism.EdgeLight) },
+                    Positions = new[] { 0f, .5f, 1f } };
+                g.FillRectangle(brush, glow);
+            }
+            if (destinationTabs != null && settingsButton != null)
+            {
+                int x1 = destinationTabs.Left - Ui.S(10), x2 = settingsButton.Left - Ui.S(8);
+                using (var pen = new Pen(Ui.StructureSoft))
+                {
+                    if (!compactLayout) g.DrawLine(pen, x1, Ui.S(16), x1, header.Height - Ui.S(16));
+                    g.DrawLine(pen, captionButtons.Left - Ui.S(10), Ui.S(16), captionButtons.Left - Ui.S(10), header.Height - Ui.S(16));
+                }
+            }
+        }
+
+        private void LayoutHeader()
+        {
+            if (header == null || captionButtons == null) return;
+            int h = header.Height;
+            int capW = Ui.S(138), capH = Ui.S(32);
+            captionButtons.SetBounds(header.Width - capW - Ui.S(10), (h - capH) / 2, capW, capH);
+            int icon = Ui.S(36);
+            int x = captionButtons.Left - Ui.S(20) - icon;
+            settingsButton.SetBounds(x, (h - icon) / 2, icon, icon);
+            x -= icon + Ui.S(4);
+            helpButton.SetBounds(x, (h - icon) / 2, icon, icon);
+            x -= icon + Ui.S(4);
+            searchButton.SetBounds(x, (h - icon) / 2, icon, icon);
+            int utilitiesLeft = x - Ui.S(8);
+
+            bool narrow = header.Width < Ui.S(1060);
+            brandMark.Compact = narrow;
+            int brandWidth = brandMark.PreferredWidth();
+            brandMark.SetBounds(Ui.S(10), 0, brandWidth, h - Ui.S(3));
+
+            // Session indicators sit just left of the utilities.
+            int chipH = Ui.S(28);
+            int right = utilitiesLeft;
+            if (headerVoice.Visible)
+            {
+                int w = Math.Min(Ui.S(200), headerVoice.PreferredWidthFor(headerVoice.Text));
+                headerVoice.SetBounds(right - w, (h - chipH) / 2, w, chipH);
+                right -= w + Ui.S(8);
+            }
+            if (headerStop.Visible)
+            {
+                headerStop.SetBounds(right - icon, (h - icon) / 2, icon, icon);
+                right -= icon + Ui.S(2);
+            }
+            if (headerSession.Visible)
+            {
+                int w = Math.Min(Ui.S(240), headerSession.PreferredWidthFor(headerSession.Text));
+                headerSession.SetBounds(right - w, (h - chipH) / 2, w, chipH);
+                right -= w + Ui.S(8);
+            }
+
+            int tabsWidth = destinationTabs.PreferredWidth() + Ui.S(16);
+            int left = brandMark.Right + Ui.S(18);
+            int center = (header.Width - tabsWidth) / 2;
+            int tabsX = Math.Max(left, Math.Min(center, right - tabsWidth));
+            destinationTabs.SetBounds(tabsX, 0, Math.Max(Ui.S(120), Math.Min(tabsWidth, right - tabsX)), h - Ui.S(3));
+            header.Invalidate();
+        }
+
+        // ---------------- layout engine ----------------
+
+        private void LayoutShell()
+        {
+            if (!shellBuilt || body == null || closing) return;
+            body.SuspendLayout();
+            try { LayoutShellCore(); }
+            finally { body.ResumeLayout(false); }
+            LayoutHeader();
+        }
+
+        private void LayoutShellCore()
+        {
+            int pad = Ui.S(14), gap = Ui.S(12);
+            var r = new Rectangle(pad, Ui.S(12), Math.Max(10, body.Width - pad * 2), Math.Max(10, body.Height - Ui.S(12) - pad));
+            // Notices are floating overlays: they never participate in layout,
+            // so a transient result cannot compress or reflow the studio beneath it.
+            bool wasCompact = compactLayout;
+            compactLayout = body.Width < Ui.S(1000) || body.Height < Ui.S(500);
+            if (!compactLayout) sheetOpen = false;
+            bool editing = destination == DestStudio && editor != null;
+
+            var visible = new HashSet<Control>();
+            Action<Control, Rectangle> place = (control, bounds) => {
+                if (control == null) return;
+                control.Bounds = bounds;
+                visible.Add(control);
+            };
+            int barH = compactLayout ? Ui.S(58) : Ui.S(66);
+
+            if (destination == DestStudio && !editing)
+            {
+                var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
+                place(studioBar, bar);
+                int cueH = compactLayout ? Ui.S(64) : Ui.S(78);
+                Rectangle stage;
+                if (directorCuesExpanded)
+                {
+                    var cue = new Rectangle(r.X, bar.Top - gap - cueH, r.Width, cueH);
+                    place(cueDeck, cue);
+                    stage = new Rectangle(r.X, r.Y, r.Width, cue.Top - gap - r.Y);
+                }
+                else stage = new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y);
+                int lookW = Ui.S(320);
+                if (!compactLayout)
+                {
+                    place(previewCard, new Rectangle(stage.X, stage.Y, stage.Width - lookW - gap, stage.Height));
+                    place(lookPanel, new Rectangle(stage.Right - lookW, stage.Y, lookW, stage.Height));
+                }
+                else
+                {
+                    place(previewCard, stage);
+                    if (sheetOpen)
+                        place(lookPanel, new Rectangle(stage.Right - Math.Min(lookW, stage.Width - Ui.S(24)), stage.Y,
+                            Math.Min(lookW, stage.Width - Ui.S(24)), stage.Height));
+                }
+                LayoutStudioBar();
+            }
+            else if (editing)
+            {
+                int headH = Ui.S(50);
+                place(editHeader, new Rectangle(r.X, r.Y, r.Width, headH));
+                var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
+                place(editBar, bar);
+                var stage = new Rectangle(r.X, r.Y + headH + Ui.S(8), r.Width, bar.Top - gap - (r.Y + headH + Ui.S(8)));
+                int inspectorW = Math.Max(Ui.S(360), Math.Min(Ui.S(440), stage.Width * 38 / 100));
+                if (!compactLayout)
+                {
+                    place(previewCard, new Rectangle(stage.X, stage.Y, stage.Width - inspectorW - gap, stage.Height));
+                    place(inspectorPanel, new Rectangle(stage.Right - inspectorW, stage.Y, inspectorW, stage.Height));
+                }
+                else if (editShowsPreview) place(previewCard, stage);
+                else place(inspectorPanel, stage);
+                LayoutEditChrome();
+            }
+            else if (destination == DestIdentities)
+            {
+                int wardrobeBarH = compactLayout ? Ui.S(70) : Ui.S(84);
+                var bar = new Rectangle(r.X, r.Bottom - wardrobeBarH, r.Width, wardrobeBarH);
+                place(wardrobeBar, bar);
+                place(wardrobeMain, new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y));
+                LayoutWardrobe();
+            }
+            else if (destination == DestVoice)
+            {
+                var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
+                place(voiceBar, bar);
+                var stage = new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y);
+                int tuneW = Ui.S(340);
+                // Without the add-on there is nothing to tune; the studio
+                // takes the full width instead of framing an empty column.
+                bool tune = VoiceRuntimeProblem() == null;
+                if (!compactLayout)
+                {
+                    if (tune)
+                    {
+                        place(voiceStudio, new Rectangle(stage.X, stage.Y, stage.Width - tuneW - gap, stage.Height));
+                        place(voiceTuning, new Rectangle(stage.Right - tuneW, stage.Y, tuneW, stage.Height));
+                    }
+                    else place(voiceStudio, stage);
+                }
+                else
+                {
+                    place(voiceStudio, stage);
+                    if (tune && sheetOpen)
+                        place(voiceTuning, new Rectangle(stage.Right - Math.Min(tuneW, stage.Width - Ui.S(24)), stage.Y,
+                            Math.Min(tuneW, stage.Width - Ui.S(24)), stage.Height));
+                }
+                LayoutVoiceStudio();
+            }
+            else
+            {
+                int navW = compactLayout ? Ui.S(170) : Ui.S(214);
+                place(settingsNav, new Rectangle(r.X, r.Y, navW, r.Height));
+                var rest = new Rectangle(r.X + navW + gap, r.Y, r.Width - navW - gap, r.Height);
+                // Section-adaptive geometry: control-dense sections (the dependency
+                // center, About) give the inspector primary width instead of cramping
+                // it beside decorative canvas space; surface-led sections keep the
+                // balanced split.  When width runs out the canvas yields entirely
+                // rather than trapping controls in a narrow strip.
+                bool denseInspector = settingsSection == "About" || page == "Settings";
+                int inspectorW = denseInspector
+                    ? Math.Max(Ui.S(340), Math.Min(Ui.S(620), rest.Width * 56 / 100))
+                    : Math.Max(Ui.S(300), Math.Min(Ui.S(420), rest.Width * 44 / 100));
+                int canvasW = rest.Width - inspectorW - gap;
+                bool hideCanvas = denseInspector && canvasW < Ui.S(240);
+                if (hideCanvas)
+                {
+                    inspectorW = rest.Width;
+                    workspaceCanvas.Visible = false;
+                    place(inspectorPanel, rest);
+                }
+                else
+                {
+                    workspaceCanvas.Visible = true;
+                    place(workspaceCanvas, new Rectangle(rest.X, rest.Y, canvasW, rest.Height));
+                    place(inspectorPanel, new Rectangle(rest.Right - inspectorW, rest.Y, inspectorW, rest.Height));
+                }
+            }
+
+            foreach (Control control in new Control[] { previewCard, lookPanel, cueDeck, studioBar, editHeader, editBar, inspectorPanel,
+                workspaceCanvas, settingsNav, wardrobeMain, wardrobeBar, voiceStudio, voiceTuning, voiceBar })
+                if (control != null) control.Visible = visible.Contains(control);
+            // Compact sheets float above the stage they cover.
+            if (compactLayout && sheetOpen && sheetScrim != null)
+            {
+                sheetScrim.Bounds = r;
+                sheetScrim.Visible = true;
+                sheetScrim.BringToFront();
+                if (lookPanel.Visible) lookPanel.BringToFront();
+                if (voiceTuning.Visible) voiceTuning.BringToFront();
+            }
+            else if (sheetScrim != null) sheetScrim.Visible = false;
+            if (notice != null && notice.Visible)
+            {
+                Control host = previewCard.Visible ? previewCard :
+                    wardrobeMain != null && wardrobeMain.Visible ? wardrobeMain :
+                    voiceStudio != null && voiceStudio.Visible ? voiceStudio :
+                    workspaceCanvas.Visible ? workspaceCanvas :
+                    inspectorPanel.Visible ? inspectorPanel : null;
+                int hostX = host != null ? host.Left : r.X;
+                int hostTop = host != null ? host.Top : r.Y;
+                int hostW = host != null ? host.Width : r.Width;
+                int hostBottom = host != null ? host.Bottom : r.Bottom;
+                int widthLimit = Math.Max(Ui.S(180), hostW - Ui.S(24));
+                int w = Math.Min(Ui.S(460), widthLimit);
+                w = Math.Min(w, r.Width);
+                int h = Math.Min(notice.PreferredHeight(w), Math.Max(Ui.S(56), r.Height - Ui.S(16)));
+                int x = hostX + Math.Max(0, hostW - w - Ui.S(12));
+                x = Math.Max(r.X, Math.Min(x, r.Right - w));
+                // Float at the upper-right of the active content surface, below
+                // that surface's own header.  It reads as a transient overlay rather
+                // than a layout band and stays clear of the cue deck, transport
+                // controls, side rails and editor chrome.
+                int topInset = host == previewCard ? Ui.S(54) :
+                    host == wardrobeMain ? Ui.S(88) :
+                    host == voiceStudio ? (voiceStudio.Width < Ui.S(650) ? Ui.S(96) : Ui.S(66)) :
+                    Ui.S(12);
+                int y = hostTop + topInset;
+                int maxY = Math.Max(hostTop + Ui.S(4), hostBottom - h - Ui.S(8));
+                y = Math.Min(y, maxY);
+                notice.SetBounds(x, y, w, h);
+                notice.BringToFront();
+            }
+            if (wasCompact != compactLayout && shellBuilt) RefreshContextChips();
+            ReflowInspectorWidths();
+        }
+
+        private void ToggleSheet()
+        {
+            sheetOpen = !sheetOpen;
+            LayoutShell();
+            if (sheetOpen)
+            {
+                Control target = destination == DestVoice ? (Control)voiceTuning : lookPanel;
+                target.SelectNextControl(target, true, true, true, false);
+            }
+            else if (studioBar.Visible && lookButton != null) lookButton.Focus();
+            else if (voiceBar.Visible && voiceTuningButton != null) voiceTuningButton.Focus();
+        }
+
+        // ---------------- navigation ----------------
+
+        private string CanonicalPage(string name)
+        {
+            switch (name)
+            {
+                case "Appearance":
+                case "Eyes":
+                case "Skin":
+                case "Lips":
+                    refinementFocus = name;
+                    return "Refinement";
+                case "Camera": return "Capture";
+                case "Profiles": return "Identities";
+                case "Advanced":
+                case "About":
+                case "Runtime": return "Settings";
+                default:
+                    if (name != "Refinement") refinementFocus = null;
+                    return name;
+            }
+        }
+
+        private void GoDestination(string name)
+        {
+            if (name == DestStudio) Navigate(editor == null ? "Studio" : EditorPage(editor));
+            else if (name == DestIdentities) Navigate("Identities");
+            else if (name == DestVoice) Navigate("Voice");
+            else Navigate("Settings");
+        }
+
+        private static string EditorPage(string editorName)
+        {
+            return editorName == EditFace ? "Avatars" : editorName == EditMakeup ? "Makeup" :
+                editorName == EditHybratrix ? "HYBRATRIX" : "Refinement";
+        }
+
+        private void DismissForeignNotice()
+        {
+            if (notice != null && notice.Visible && notice.DestinationTag != null && notice.DestinationTag != destination)
+                notice.Dismiss();
+        }
+
+        private void Navigate(string name)
+        {
+            if (!shellBuilt) return;
+            string previousSection = settingsSection;
+            string requested = name;
+            if (requested == "Refinement" && page == "Refinement" && refinementFocus != null)
+                requested = refinementFocus;
+            if (requested == "Settings")
+                requested = SectionPage(settingsSection);
+            name = CanonicalPage(requested);
+            if (name == "Settings") settingsSection = "About";
+            bool focusInTabs = destinationTabs.Focused;
+            string previousDestination = destination;
+            string previousPage = page;
+            page = name;
+            switch (name)
+            {
+                case "Studio": destination = DestStudio; editor = null; break;
+                case "Avatars": destination = DestStudio; editor = EditFace; break;
+                case "Refinement": destination = DestStudio; editor = EditRefinement; break;
+                case "Makeup": destination = DestStudio; editor = EditMakeup; break;
+                case "HYBRATRIX": destination = DestStudio; editor = EditHybratrix; break;
+                case "Identities": destination = DestIdentities; break;
+                case "Voice": destination = DestVoice; break;
+                case "Capture": destination = DestSettings; settingsSection = "Camera"; break;
+                case "Output": destination = DestSettings; settingsSection = "Clean output"; break;
+                case "Performance": destination = DestSettings; settingsSection = "Performance"; break;
+                case "Help": destination = DestSettings; settingsSection = "Help"; break;
+                default: destination = DestSettings; page = "Settings"; break;
+            }
+            if (previousDestination != destination) { sheetOpen = false; DismissForeignNotice(); }
+            brandMark.Subline = destination == DestVoice ? "VOXTRIX™" : "REAL-TIME IDENTITY STUDIO";
+            destinationTabs.SelectedIndex = destination == DestStudio ? 0 : destination == DestIdentities ? 1 : destination == DestVoice ? 2 : -1;
+            foreach (var button in settingsNavButtons)
+            {
+                button.Selected = destination == DestSettings && button.Text == settingsSection;
+                button.Invalidate();
+            }
+            settingsButton.Selected = destination == DestSettings;
+            settingsButton.Kind = destination == DestSettings ? FluxButtonKind.Nav : FluxButtonKind.Ghost;
+            settingsButton.Invalidate();
+
+            // Navigation rebuilds surfaces in place; without a veil the half-torn
+            // composition paints strip by strip over the stale preview.  Capture
+            // the departing surface now so it can dissolve over the arrival
+            // instead.  Harnesses and reduced-motion modes keep the instant cut.
+            Bitmap transitionFrom = null;
+            if (Visible && !closing && !testRun && Motion.InteractionEnabled && body.Width > 0 &&
+                (previousPage != page || previousDestination != destination))
+            {
+                transitionFrom = new Bitmap(Math.Max(1, body.Width), Math.Max(1, body.Height));
+                body.DrawToBitmap(transitionFrom, new Rectangle(0, 0, body.Width, body.Height));
+            }
+
+            // Reconstruction invalidates every hover/focus owner; clear the
+            // semantic interaction state before disposing those controls.
+            SpectrixClearInteraction();
+            LayoutShell();
+            right.SuspendLayout();
+            while (right.Controls.Count != 0)
+                right.Controls[0].Dispose();
+            if (previousDestination != destination || previousPage != page || previousSection != settingsSection)
+                rightScroll.ResetScroll();
+            inspectorHeading.Visible = destination == DestSettings;
+            inspectorHeading.Text = settingsSection;
+            switch (page)
+            {
+                case "Avatars": DrawFaceSourceEditor(); break;
+                case "Refinement": DrawRefinementStudio(refinementFocus); break;
+                case "Makeup": DrawMakeupStudio(); break;
+                case "HYBRATRIX": DrawHybratrixStudio(); break;
+                case "Capture": DrawCamera(); break;
+                case "Performance": DrawPerformance(); break;
+                case "Output": DrawOutput(); break;
+                case "Settings": DrawSettingsWorkspace(requested); break;
+                case "Help": DrawHelp(); break;
+            }
+            right.ResumeLayout(true);
+            RenderWorkspaceSurface(page);
+            if (destination == DestIdentities) RefreshWardrobe();
+            if (destination == DestVoice) RefreshVoiceStudio();
+            RefreshEditChrome();
+            LayoutShell();
+            ShowPageTip();
+            if (transitionFrom != null)
+            {
+                try
+                {
+                    // The arrival surface is already fully composed: capture it
+                    // without a paint round-trip, then let the veil dissolve the
+                    // departure over it.  Everything before the next paint is
+                    // hidden behind the veil, so no half-built frame can show.
+                    var transitionTo = new Bitmap(Math.Max(1, body.Width), Math.Max(1, body.Height));
+                    body.DrawToBitmap(transitionTo, new Rectangle(0, 0, body.Width, body.Height));
+                    var transition = new WorkspaceTransition(transitionFrom, transitionTo) {
+                        Bounds = new Rectangle(0, 0, body.Width, body.Height) };
+                    body.Controls.Add(transition);
+                    transition.BringToFront();
+                    // Floating layers live above the page surface, not inside it.
+                    if (sheetScrim != null && sheetScrim.Visible) sheetScrim.BringToFront();
+                    if (notice != null && notice.Visible) notice.BringToFront();
+                }
+                catch { transitionFrom.Dispose(); }
+            }
+            SpectrixUpdateViewportMode();
+            RefreshContextChips();
+            if (focusInTabs && destinationTabs.Visible) destinationTabs.Focus();
+        }
+
+        private void ShowPageTip()
+        {
+            if (destination == DestIdentities)
+                ShowFirstTip("identities", "Identities are saved looks you can switch between live. Relinking a voice model or index only points to your files; nothing is copied.", wardrobeMain);
+            else if (destination == DestVoice)
+                ShowFirstTip("voice", "VOXTRIX is optional. The camera studio never depends on it, and if conversion fails the microphone stays silent rather than passing through raw audio.", voiceStudio);
+            else if (page == "Refinement")
+                ShowFirstTip("refinement", "Changes apply to the running transformation after a short pause. Collapse finished sections to keep this long list manageable.", rightScroll);
+            else if (page == "Output")
+                ShowFirstTip("output_policy", "Strict blacks the clean output during tracking loss. The hold and passthrough policies change what receivers see then, so choose deliberately before going live.", rightScroll);
+            else if (page == "Performance")
+                ShowFirstTip("performance", "TEMPO turns measured stage costs into plain-language, reversible guidance; the interface never invents unavailable telemetry.", rightScroll);
+        }
+
+        private void RenderWorkspaceSurface(string name)
+        {
+            while (workspaceContent.Controls.Count != 0)
+                workspaceContent.Controls[0].Dispose();
+            if (destination != DestSettings) return;
+            workspaceContent.SuspendLayout();
+            switch (name)
+            {
+                case "Capture": DrawCaptureSurface(); break;
+                case "Performance": DrawPerformanceSurface(); break;
+                case "Output": DrawOutputSurface(); break;
+                case "Help": DrawHelpSurface(); break;
+                default: DrawSettingsSurface(); break;
+            }
+            workspaceContent.ResumeLayout(true);
+        }
+
+        // Shared refresh of every context surface from authoritative state.
+        // Cheap and idempotent; called after navigation, edits and session
+        // transitions (never per frame).
+        private void RefreshContextChips()
+        {
+            if (!shellBuilt) return;
+            RefreshLookPanel();
+            RefreshStudioBar();
+            RefreshEditChrome();
+            RefreshSessionPresentation();
+            RefreshSplitCompareButton();
+            if (destination == DestIdentities) RefreshWardrobeSelection();
+            if (previewMeta != null)
+            {
+                string previewMode = SpectrixViewportActive ? "Anatomy preview  •  camera off" :
+                    preview.NativeSize ? "Native size" : "Fit to frame";
+                if (splitCompareArmed) previewMode += "  •  split raw/transformed";
+                previewMeta.Text = previewMode;
+            }
+        }
+
+        // ---------------- keyboard ----------------
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape)
+            {
+                if (blemishPickArmed) { SetBlemishPickArmed(false); return true; }
+                if (notice != null && notice.Visible && notice.ContainsFocus) { notice.Dismiss(); return true; }
+                if (compactLayout && sheetOpen) { ToggleSheet(); return true; }
+                if (destination == DestStudio && editor != null && !(ActiveControl is TextBox)) { Navigate("Studio"); return true; }
+            }
+            Keys cueKey = keyData & Keys.KeyCode;
+            if ((keyData & Keys.Modifiers) == (Keys.Control | Keys.Shift) && !(ActiveControl is TextBox))
+            {
+                int cueSlot = -1;
+                if (cueKey >= Keys.D1 && cueKey <= Keys.D8) cueSlot = (int)(cueKey - Keys.D1);
+                else if (cueKey >= Keys.NumPad1 && cueKey <= Keys.NumPad8) cueSlot = (int)(cueKey - Keys.NumPad1);
+                if (cueSlot >= 0 && cueSlot < DirectorCueCount)
+                {
+                    ActivateDirectorCue(cueSlot);
+                    return true;
+                }
+            }
+            if (keyData == (Keys.Control | Keys.K)) { OpenCommandPalette(); return true; }
+            if (keyData == (Keys.Control | Keys.D1)) { GoDestination(DestStudio); return true; }
+            if (keyData == (Keys.Control | Keys.D2)) { GoDestination(DestIdentities); return true; }
+            if (keyData == (Keys.Control | Keys.D3)) { GoDestination(DestVoice); return true; }
+            if (keyData == (Keys.Control | Keys.Oemcomma)) { Navigate("Settings"); return true; }
+            if (keyData == Keys.F1) { Navigate("Help"); return true; }
+            if (keyData == (Keys.Control | Keys.E)) { Navigate(editor == null ? "Refinement" : EditorPage(editor)); return true; }
+            if (keyData == (Keys.Control | Keys.Enter)) { ToggleCamera(); return true; }
+            if (keyData == (Keys.Control | Keys.B) && !(ActiveControl is TextBox)) { ToggleTransformationBypass(); return true; }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveLiveScreenshot(); return true; }
+            if (keyData == (Keys.Control | Keys.Z) && !(ActiveControl is TextBox))
+            {
+                if (UndoAppearance()) return true;
+            }
+            if ((keyData == (Keys.Control | Keys.Y) || keyData == (Keys.Control | Keys.Shift | Keys.Z)) && !(ActiveControl is TextBox))
+            {
+                if (RedoAppearance()) return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // ---------------- notices ----------------
+
+        private bool inSessionPoll;
+        private static readonly string[] SessionStatePrefixes = {
+            "Camera standby", "Starting engine", "Transformed output", "Generated input", "Applying appearance",
+            "Updating appearance", "Switching identity", "Live camera passthrough", "Tracking lost", "Waiting for",
+            "Expired transformed", "Applying identity configuration", "Unreadable transformed", "No verified",
+            "Synthetic tracking", "Adjust geometry", "Models and avatar", "Stale camera", "Portable runtime validated",
+            "Identity ready · camera standby", "Avatar selected · camera standby" };
+
+        // Result and recovery messages surface as a dismissible floating notice.
+        // High-frequency session state (frame freshness, holds) belongs to the
+        // session presenter and never toasts.
+        private void ShowNotice(string text, bool error)
+        {
+            ShowNotice(text, error, null);
+        }
+
+        // Technical detail travels separately from the plain-language message:
+        // the operator reads what happened, and can copy the exact engine text
+        // for support without it dominating the notice.
+        private void ShowNotice(string text, bool error, string detail)
+        {
+            if (notice == null || closing || string.IsNullOrEmpty(text)) return;
+            if (!error)
+                foreach (string prefix in SessionStatePrefixes)
+                    if (text.StartsWith(prefix, StringComparison.Ordinal)) return;
+            // Voice endpoint enumeration can complete after the operator has
+            // already left Voice.  That asynchronous result belongs to the Voice
+            // destination; do not let it occlude unrelated Settings or Studio work.
+            if (!error && destination != DestVoice &&
+                text.StartsWith("Voice endpoints:", StringComparison.Ordinal)) return;
+            notice.DestinationTag = destination;
+            notice.Show(text, error, detail);
+            LayoutShell();
+        }
+    }
+
+    // Dismissible single-message floating notice.  Confirmations fade after a
+    // short dwell and problems dwell longer.  Keyboard reachable.
+    internal sealed class NoticeToast : Control
+    {
+        private readonly Timer dwell = new Timer();
+        private readonly Timer progress = new Timer();
+        private bool error;
+        private string detail;
+        private Rectangle detailLink;
+        private Rectangle closeLink;
+        private bool detailCopied;
+        private bool closeHot, detailHot;
+        private DateTime shownUtc;
+        private int dwellMilliseconds;
+        // Notices are scoped to the destination that raised them: a Voice device
+        // enumeration never leaks into Studio or Identities, and navigating away
+        // dismisses rather than occluding unrelated work.
+        public string DestinationTag;
+        public event EventHandler Dismissed;
+
+        public NoticeToast()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            BackColor = Ui.Void;
+            TabStop = true;
+            Cursor = Cursors.Hand;
+            AccessibleRole = AccessibleRole.Alert;
+            dwell.Tick += (s, e) => Dismiss();
+            progress.Interval = 80;
+            progress.Tick += (s, e) => { if (Visible) Invalidate(); };
+        }
+
+        public bool IsError { get { return error; } }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (Width <= 0 || Height <= 0) return;
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width, Height), Ui.S(12)))
+                Region = new Region(path);
+        }
+
+        public void Show(string text, bool isError)
+        {
+            Show(text, isError, null);
+        }
+
+        public void Show(string text, bool isError, string technicalDetail)
+        {
+            Text = text;
+            error = isError;
+            detail = string.IsNullOrEmpty(technicalDetail) ? null : technicalDetail;
+            detailCopied = false;
+            closeHot = false;
+            detailHot = false;
+            shownUtc = DateTime.UtcNow;
+            dwellMilliseconds = isError ? 16000 : 5200;
+            AccessibleName = (isError ? "Problem: " : "Notice: ") + text +
+                (detail == null ? "" : "  Technical details can be copied from this notice.");
+            Visible = true;
+            dwell.Stop();
+            dwell.Interval = dwellMilliseconds;
+            dwell.Start();
+            progress.Stop();
+            progress.Start();
+            Invalidate();
+            AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+        }
+
+        public void Dismiss()
+        {
+            dwell.Stop();
+            progress.Stop();
+            if (!Visible) return;
+            Visible = false;
+            var handler = Dismissed;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+
+        private int MessageWidth(int width)
+        {
+            return Math.Max(Ui.S(80), width - Ui.S(104));
+        }
+
+        public int PreferredHeight(int width)
+        {
+            var size = TextRenderer.MeasureText(Text ?? "", Ui.Body, new Size(MessageWidth(width), 400),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            int extra = detail == null ? 0 : Ui.S(22);
+            int height = Ui.S(29) + size.Height + Ui.S(10) + extra + Ui.S(5);
+            // No ceiling: the toast always grows to fit its full message —
+            // clipping only happens when the host region itself is shorter.
+            return Math.Max(Ui.S(64), height);
+        }
+
+        private double RemainingFraction()
+        {
+            if (dwellMilliseconds <= 0) return 0;
+            double elapsed = (DateTime.UtcNow - shownUtc).TotalMilliseconds;
+            return Math.Max(0, Math.Min(1, 1 - elapsed / dwellMilliseconds));
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool overClose = closeLink.Contains(e.Location);
+            bool overDetail = detail != null && detailLink.Contains(e.Location);
+            if (overClose != closeHot || overDetail != detailHot)
+            {
+                closeHot = overClose;
+                detailHot = overDetail;
+                Invalidate();
+            }
+            base.OnMouseMove(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (closeHot || detailHot)
+            {
+                closeHot = false;
+                detailHot = false;
+                Invalidate();
+            }
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (detail != null && detailLink.Contains(e.Location))
+            {
+                try { Clipboard.SetText(detail); } catch { }
+                detailCopied = true;
+                Invalidate();
+                base.OnMouseDown(e);
+                return;
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnClick(EventArgs e)
+        {
+            if (detail != null && detailLink.Contains(PointToClient(Cursor.Position))) return;
+            Dismiss();
+            base.OnClick(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space || e.KeyCode == Keys.Escape) { Dismiss(); e.Handled = true; }
+            base.OnKeyDown(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                dwell.Dispose();
+                progress.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            bool highContrast = Prism.HighContrast;
+            Color accent = error ? Ui.Error : Ui.Gold;
+            Color textColor = highContrast ? SystemColors.WindowText : Prism.Text;
+            Color quietColor = highContrast ? SystemColors.GrayText : Ui.Muted;
+
+            if (highContrast)
+                using (var brush = new SolidBrush(SystemColors.Window)) g.FillRectangle(brush, ClientRectangle);
+            else
+            {
+                // Level-4 floating surface: deepest scar glass with mineral grain,
+                // a restrained accent bloom and an opaque depth gradient inside
+                // the card rather than a simulated transparent drop shadow.
+                Materials.PaintSurface(g, ClientRectangle, MaterialKind.ScarGlass, error ? 91 : 90);
+                using (var shade = new LinearGradientBrush(ClientRectangle,
+                    Color.FromArgb(16, Ui.Spectral), Color.FromArgb(58, Ui.Ink), 58f))
+                    g.FillRectangle(shade, ClientRectangle);
+                Materials.PaintGlow(g, ClientRectangle, accent, error ? 18 : 12, .05, .02, .46, .82);
+                Materials.PaintGlow(g, ClientRectangle, Ui.Corruption, 14, .96, .08, .38, .76);
+                using (var brush = new SolidBrush(Color.FromArgb(34, Ui.Ink)))
+                    g.FillRectangle(brush, 0, Math.Max(0, Height - Ui.S(5)), Width, Ui.S(5));
+            }
+
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int railWidth = Math.Max(3, Ui.S(3));
+            if (!highContrast)
+            {
+                var rail = new Rectangle(0, 0, railWidth, Height);
+                using (var brush = new LinearGradientBrush(rail,
+                    Ui.Blend(accent, Color.White, .14), Ui.Blend(accent, Ui.Ink, .30), 90f))
+                    g.FillRectangle(brush, rail);
+            }
+
+            int closeSize = Ui.S(24);
+            closeLink = new Rectangle(Width - closeSize - Ui.S(10), Ui.S(10), closeSize, closeSize);
+            int textX = Ui.S(56);
+            int textWidth = Math.Max(Ui.S(60), closeLink.Left - Ui.S(10) - textX);
+            int emblemSize = Ui.S(28);
+            var emblem = new Rectangle(Ui.S(15), Ui.S(14), emblemSize, emblemSize);
+            using (var path = Ui.CutPanel(emblem, Ui.S(7)))
+            {
+                Ui.FillPath(g, path, highContrast ? SystemColors.Window : Ui.Blend(Ui.ScarDeep, accent, .16));
+                Ui.StrokePath(g, path, highContrast ? SystemColors.WindowText : Ui.Blend(Ui.Structure, accent, .58), 1f);
+            }
+            int icon = Ui.S(16);
+            FluxIcons.Draw(g, error ? FluxIcon.Warning : FluxIcon.Info,
+                new Rectangle(emblem.X + (emblem.Width - icon) / 2, emblem.Y + (emblem.Height - icon) / 2, icon, icon),
+                highContrast ? textColor : accent, Math.Max(1.4f, Ui.S(1.5f)));
+
+            string heading = error ? "PROBLEM" : "NOTICE";
+            DisplayText.Draw(g, heading, Ui.SmallStrong,
+                new Rectangle(textX, Ui.S(10), textWidth, Ui.S(14)),
+                highContrast ? textColor : accent, 1, false);
+
+            int messageY = Ui.S(27);
+            int detailReserve = detail == null ? 0 : Ui.S(22);
+            int bottomReserve = Ui.S(10) + detailReserve;
+            var messageRect = new Rectangle(textX, messageY, textWidth,
+                Math.Max(Ui.S(14), Height - messageY - bottomReserve));
+            TextRenderer.DrawText(g, Text ?? "", Ui.Body, messageRect, textColor,
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+
+            if (detail != null)
+            {
+                string action = detailCopied ? "Technical details copied" : "Copy technical details";
+                var size = TextRenderer.MeasureText(action, Ui.Small);
+                detailLink = new Rectangle(textX, Height - Ui.S(25), size.Width + Ui.S(8), Ui.S(17));
+                Color linkColor = detailCopied ? Ui.Success : detailHot ? Ui.Spectral : Ui.Cyan;
+                if (highContrast) linkColor = SystemColors.HotTrack;
+                TextRenderer.DrawText(g, action, Ui.Small, detailLink, linkColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                if (detailHot && !detailCopied)
+                    using (var pen = new Pen(linkColor, 1f))
+                        g.DrawLine(pen, detailLink.Left, detailLink.Bottom - 2, detailLink.Left + size.Width, detailLink.Bottom - 2);
+            }
+            else detailLink = Rectangle.Empty;
+
+            if (closeHot && !highContrast)
+                using (var path = Ui.Rounded(closeLink, Ui.S(5)))
+                {
+                    Ui.FillPath(g, path, Ui.Blend(Ui.ScarDeep, Ui.Spectral, .09));
+                    Ui.StrokePath(g, path, Ui.Blend(Ui.Structure, Ui.Spectral, .20), 1f);
+                }
+            int closeIcon = Ui.S(18);
+            FluxIcons.Draw(g, FluxIcon.Close,
+                new Rectangle(closeLink.X + (closeLink.Width - closeIcon) / 2,
+                    closeLink.Y + (closeLink.Height - closeIcon) / 2, closeIcon, closeIcon),
+                closeHot ? textColor : quietColor, Math.Max(1.3f, Ui.S(1.4f)));
+
+            if (!highContrast)
+            {
+                int progressHeight = Math.Max(2, Ui.S(2));
+                var track = new Rectangle(Ui.S(14), Height - progressHeight - 1,
+                    Math.Max(1, Width - Ui.S(28)), progressHeight);
+                using (var brush = new SolidBrush(Ui.Blend(Ui.StructureSoft, Ui.Ink, .35)))
+                    g.FillRectangle(brush, track);
+                int fillWidth = (int)Math.Round(track.Width * RemainingFraction());
+                if (fillWidth > 0)
+                    using (var brush = new SolidBrush(Ui.Blend(accent, Color.White, .08)))
+                        g.FillRectangle(brush, track.X, track.Y, fillWidth, track.Height);
+
+                var topLine = new Rectangle(Ui.S(14), 0, Math.Max(2, Width - Ui.S(28)), 1);
+                using (var brush = new LinearGradientBrush(new Rectangle(topLine.X, 0, topLine.Width, 2),
+                    Color.FromArgb(0, accent), Color.FromArgb(0, accent), 0f))
+                {
+                    brush.InterpolationColors = new ColorBlend(3) {
+                        Colors = new[] { Color.FromArgb(0, accent), Color.FromArgb(145, Ui.Blend(accent, Color.White, .12)), Color.FromArgb(0, accent) },
+                        Positions = new[] { 0f, .5f, 1f } };
+                    g.FillRectangle(brush, topLine);
+                }
+                using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Ui.S(12)))
+                    Ui.StrokePath(g, path, Ui.Blend(Prism.Edge, accent, error ? .42 : .30), 1f);
+            }
+            else using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Ui.S(12)))
+                Ui.StrokePath(g, path, SystemColors.WindowText, 1f);
+
+            if (Focused) Prism.FocusRing(g, new Rectangle(Ui.S(2), Ui.S(2), Width - Ui.S(5), Height - Ui.S(5)));
+        }
+    }
+
+    // Opaque dissolve veil between workspace compositions.  It covers the
+    // content region with the departing snapshot, then crossfades to the
+    // arrival snapshot on a wall-clock envelope so the in-between rebuild can
+    // never paint torn.  Self-removing; a mid-fade resize or re-navigation
+    // snaps the veil to completion rather than stranding it.
+    internal sealed class WorkspaceTransition : Control
+    {
+        private readonly Timer clock = new Timer { Interval = 30 };
+        private readonly int started = Environment.TickCount;
+        private Image before, after;
+        private bool finishing;
+
+        public WorkspaceTransition(Image oldImage, Image newImage)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.Opaque, true);
+            BackColor = Ui.Void;
+            before = oldImage;
+            after = newImage;
+            clock.Tick += (s, e) => Tick();
+            clock.Start();
+        }
+
+        protected override void OnParentChanged(EventArgs e)
+        {
+            base.OnParentChanged(e);
+            // The veil is not part of the layout engine; a resize mid-fade would
+            // leave it covering the wrong bounds, so snap to completion instead.
+            if (Parent != null) Parent.Resize += (s2, e2) => Finish();
+        }
+
+        private double Progress()
+        {
+            int duration = Motion.WorkspaceFadeMs;
+            double raw = duration <= 0 ? 1.0 : (Environment.TickCount - started) / (double)duration;
+            return raw >= 1.0 ? 1.0 : Motion.EaseInOutCubic(Math.Max(0.0, raw));
+        }
+
+        private void Tick()
+        {
+            if (finishing || IsDisposed || Parent == null) { Finish(); return; }
+            if (Progress() >= 1.0) Finish();
+            else Invalidate();
+        }
+
+        private void Finish()
+        {
+            if (finishing) return;
+            finishing = true;
+            clock.Stop();
+            var parent = Parent;
+            if (parent != null) parent.Controls.Remove(this);
+            Dispose();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (after != null && (Width != after.Width || Height != after.Height)) Finish();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (after != null)
+                g.DrawImage(after, new Rectangle(0, 0, Width, Height));
+            else
+                g.Clear(BackColor);
+            double remaining = 1.0 - Progress();
+            if (before != null && remaining > 0)
+            {
+                var matrix = new System.Drawing.Imaging.ColorMatrix { Matrix33 = (float)remaining };
+                using (var attributes = new System.Drawing.Imaging.ImageAttributes())
+                {
+                    attributes.SetColorMatrix(matrix);
+                    g.DrawImage(before, new Rectangle(0, 0, Width, Height),
+                        0, 0, before.Width, before.Height, GraphicsUnit.Pixel, attributes);
+                }
+            }
+            base.OnPaint(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                clock.Stop();
+                clock.Dispose();
+                if (before != null) before.Dispose();
+                if (after != null) after.Dispose();
+                before = null;
+                after = null;
+            }
+            base.Dispose(disposing);
+        }
+    }
+
+}

@@ -1,0 +1,59 @@
+FLUXFORM PORTAL HEARTLINK · portable third-party and provenance notice
+
+FLUXFORM PORTAL and CORRUPTURE
+Created and maintained by Deffy Pyah Urz, https://deffy.me.
+First-party application source is licensed under Apache-2.0 (see LICENSE in the repository).
+
+This portable private build bundles the previously external runtime so it can
+run without global Python, Conda or development directories. It includes the
+Python runtime and Python package dependencies, audited DOT source, FLUXREFINE
+RC3 overlay files, CUDA-enabled PyTorch binary libraries, OpenCV, NumPy,
+PyYAML, SciPy/scikit-image components, Kornia, Pillow, MediaPipe and their
+embedded runtime assets. Package licenses remain in the corresponding
+runtime\Lib\site-packages *.dist-info or package license files where supplied
+by upstream. Python's license is runtime\LICENSE_PYTHON.txt.
+
+DOT by Sensity B.V. is BSD 3-Clause; its license is vendor\dot\LICENSE.
+FLUXREFINE RC3, CAMTRIX, NEOTRIX and the PORTAL bridge are private local
+integration work by the maintainer. Windows provides .NET Framework, WinForms
+and Segoe UI. NVIDIA hardware requires a separately installed NVIDIA driver;
+the driver itself is not bundled.
+
+UI TYPOGRAPHY
+Creature Display (`assets/fonts/creature.ttf`) is bundled as the interface display font.
+The maintainer attests that the required rights for this use and redistribution are
+secured. The font metadata references the Prototype upstream notice; the exact
+`Prototype.txt` file is included beside the font and must remain with any
+redistribution. This notice documents provenance and obligations; it is not a
+legal clearance opinion.
+
+MODEL / WEIGHT PROVENANCE AND REDISTRIBUTION STATUS
+The runtime uses pinned SimSwap 224 generator, ArcFace identity, BiSeNet
+parsing, GPEN-BFR-256 restoration and RetinaFace detector checkpoints. Their
+SHA-256 values are recorded in engine\portable_runtime.py and verified at
+startup. These artifacts are included for this private non-commercial portable
+review build from the existing local audited installation.
+
+Upstream public notices are restrictive and are not interchangeable:
+- SimSwap is publicly marked CC-BY-NC 4.0 / academic and non-commercial use.
+  Attribution and non-commercial compliance are required.
+- InsightFace-style recognition checkpoints are publicly described as
+  non-commercial research models; commercial use requires separate licensing.
+- GPEN materials carry academic/non-commercial notices and the upstream
+  redistribution grant for exact checkpoint artifacts is not as clear as a
+  standard OSI license. Treat redistribution as unresolved unless the rights
+  holder or counsel confirms otherwise.
+- MediaPipe code and documented face-model assets are Apache-2.0 according to
+  upstream notices, but the exact wheel and model-card set should still be
+  retained with any redistribution review.
+
+This ZIP therefore must not be represented as a commercial redistribution or
+as a completed legal clearance of every checkpoint. Public distribution,
+tester handoff, commercial use, or removal of notices requires a separate
+rights review and, where necessary, permission from the relevant owners.
+Use only consented imagery, disclose synthetic/transformed video, and follow
+applicable law and platform rules.
+
+The package does not include personal avatars, personal profiles, camera IDs,
+OBS, an installer, or a virtual camera driver. The included demo avatar is
+locally generated synthetic artwork for privacy-safe startup testing.

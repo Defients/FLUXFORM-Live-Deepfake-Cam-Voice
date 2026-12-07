@@ -1,0 +1,466 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Windows.Forms;
+using System.Xml;
+
+namespace Fluxform
+{
+    internal sealed partial class Portal
+    {
+        private string rc3, avatar, lastCameraId, lastCameraBackend;
+        private decimal gpen = 70;
+        private string testPrefsFile;
+        private string PrefsFile { get { return testPrefsFile ?? Path.Combine(root, "settings", "heartlink.xml"); } }
+        private bool automaticDiscovery;
+        private bool onboardingCompleted, onboardingSkipped;
+
+        private string PortablePath(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            if (value.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                return value.Substring(root.Length);
+            return value;
+        }
+
+        private string LoadPath(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return null;
+            return Path.GetFullPath(Path.IsPathRooted(value) ? value : Path.Combine(root, value));
+        }
+
+        private void Remember()
+        {
+            if (testRun && testPrefsFile == null) return;
+            var values = new Dictionary<string, string> {
+                { "python", PortablePath(python) }, { "source", PortablePath(source) }, { "rc3", PortablePath(rc3) },
+                { "avatar", PortablePath(avatar) }, { "profile", PortablePath(activeFile) },
+                { "identity", PortablePath(activeIdentityFile) },
+                { "camera", lastCameraId ?? "" }, { "backend", lastCameraBackend ?? "" }, { "preset", preset },
+                { "hardware_target", hardwareTargetId ?? "" },
+                { "width", width.ToString(CultureInfo.InvariantCulture) }, { "height", height.ToString(CultureInfo.InvariantCulture) },
+                { "fps", fps.ToString(CultureInfo.InvariantCulture) }, { "gpen", gpen.ToString(CultureInfo.InvariantCulture) },
+                { "output_policy", outputPolicy.ToString() },
+                { "continuity_hold_ms", continuityHoldMs.ToString(CultureInfo.InvariantCulture) },
+                { "scheduler_profile", schedulerProfile },
+                { "scheduler_priority", schedulerPriority },
+                { "scheduler_affinity", schedulerAffinity },
+                { "compositor_mode", compositorMode },
+                { "motion_mode", Motion.Mode.ToString() },
+                { "nav_collapsed", navCollapsed ? "true" : "false" },
+                { "inspector_width", inspectorWidth.ToString(CultureInfo.InvariantCulture) },
+                { "inspector_visible", inspectorVisible ? "true" : "false" },
+                { "favorite_params", string.Join(",", favoriteParams.OrderBy(x => x, StringComparer.Ordinal)) },
+                { "refinement_filter", refinementFilter },
+                { "spectrix_enabled", spectrixEnabled ? "true" : "false" },
+                { "collapsed_refinement_sections", string.Join(",", collapsedRefinementSections.OrderBy(x => x, StringComparer.Ordinal)) },
+                { "onboarding_completed", onboardingCompleted ? "true" : "false" },
+                { "onboarding_skipped", onboardingSkipped ? "true" : "false" },
+                { "voice_model", PortablePath(voiceModelPath) }, { "voice_index", PortablePath(voiceIndexPath) },
+                { "voice_pitch", voicePitch.ToString(CultureInfo.InvariantCulture) },
+                { "voice_formant", voiceFormant.ToString(CultureInfo.InvariantCulture) },
+                { "voice_index_rate", voiceIndexRate.ToString(CultureInfo.InvariantCulture) },
+                { "voice_rms_mix", voiceRmsMix.ToString(CultureInfo.InvariantCulture) },
+                { "voice_synthetic", voiceSynthetic ? "true" : "false" },
+                { "voice_input_device", voiceInputDevice ?? "" }, { "voice_output_device", voiceOutputDevice ?? "" },
+                { "voice_monitor", voiceMonitorEnabled ? "true" : "false" },
+                { "voice_monitor_device", voiceMonitorDevice ?? "" },
+                { "voice_monitor_gain_db", voiceMonitorGainDb.ToString(CultureInfo.InvariantCulture) },
+                { "voice_monitor_muted", voiceMonitorMuted ? "true" : "false" },
+                { "voice_echo_cancel", voiceEchoCancel ? "true" : "false" },
+                { "voice_noise_suppress", voiceNoiseSuppress ? "true" : "false" },
+                { "voice_output_delay_ms", voiceOutputDelayMs.ToString(CultureInfo.InvariantCulture) },
+                { "video_delay_ms", CleanOutputHost.VideoDelayMs.ToString(CultureInfo.InvariantCulture) },
+                { "voice_block_ms", voiceBlockMs.ToString(CultureInfo.InvariantCulture) },
+                { "voice_crossfade_ms", voiceCrossfadeMs.ToString(CultureInfo.InvariantCulture) },
+                { "voice_extra_ms", voiceExtraMs.ToString(CultureInfo.InvariantCulture) },
+                { "voice_latency_blocks", voiceLatencyBlocks.ToString(CultureInfo.InvariantCulture) },
+                { "identity_cues", SerializeDirectorCues() },
+                { "director_cues_expanded", directorCuesExpanded ? "true" : "false" },
+                { "split_compare_position", splitComparePosition.ToString("0.###", CultureInfo.InvariantCulture) },
+                { "tips_enabled", tipsEnabled ? "true" : "false" },
+                { "tips_seen", string.Join(",", seenTips.OrderBy(x => x, StringComparer.Ordinal)) }
+            };
+            string temp = null;
+            try
+            {
+                string path = PrefsFile;
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    using (var writer = XmlWriter.Create(stream, new XmlWriterSettings {
+                        Encoding = new UTF8Encoding(false), Indent = true }))
+                    {
+                        writer.WriteStartElement("heartlink");
+                        writer.WriteAttributeString("version", "1");
+                        foreach (var pair in values) writer.WriteElementString(pair.Key, pair.Value);
+                        writer.WriteEndElement();
+                    }
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
+                else File.Move(temp, path);
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException)) throw;
+                SetStatus("Could not save PORTAL preferences. Check the settings folder permissions.", true);
+            }
+            finally { if (temp != null) { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
+        }
+
+        private static int PreferenceNumber(Dictionary<string, string> values, string name, int min, int max)
+        {
+            int result;
+            string value;
+            if (!values.TryGetValue(name, out value) || !int.TryParse(value, NumberStyles.None,
+                CultureInfo.InvariantCulture, out result) || result < min || result > max)
+                throw new FormatException("Preferences " + name + " received '" + value +
+                    "'. Expected an integer from " + min + " to " + max + ".");
+            return result;
+        }
+
+        private void ReadPreferences(string path)
+        {
+            var document = new XmlDocument { XmlResolver = null };
+            using (var reader = XmlReader.Create(path, new XmlReaderSettings {
+                DtdProcessing = DtdProcessing.Prohibit, MaxCharactersInDocument = 16384 }))
+                document.Load(reader);
+            var node = document.DocumentElement;
+            if (node == null || node.Name != "heartlink" || node.GetAttribute("version") != "1")
+                throw new FormatException("Preferences version must be 1.");
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (XmlNode child in node.ChildNodes)
+            {
+                if (child.NodeType != XmlNodeType.Element) continue;
+                if (values.ContainsKey(child.Name) || child.ChildNodes.Cast<XmlNode>().Any(n => n.NodeType == XmlNodeType.Element))
+                    throw new FormatException("Invalid or duplicate preference '" + child.Name + "'.");
+                values.Add(child.Name, child.InnerText);
+            }
+            string selected = values["preset"];
+            string backend = values["backend"], id = values["camera"];
+            if (!new[] { "Performance", "Balanced", "Fidelity", "Custom" }.Contains(selected) ||
+                !new[] { "", "msmf", "dshow" }.Contains(backend) ||
+                id.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(id, "^cam-[0-9a-f]{24}$"))
+                throw new FormatException("Invalid saved capture preset or camera.");
+            int w = PreferenceNumber(values, "width", 320, 1920);
+            int h = PreferenceNumber(values, "height", 240, 1080);
+            int rate = PreferenceNumber(values, "fps", 1, 60);
+            decimal restoration;
+            string savedBlend = values["gpen"];
+            if (!decimal.TryParse(savedBlend, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out restoration) ||
+                restoration < 0 || restoration > 100)
+                throw new FormatException("Preferences gpen must be a percentage from 0 to 100.");
+            // v1 files predate these elements — absent means the defaults.
+            string savedPolicy;
+            OutputPolicy parsedPolicy = OutputPolicy.Balanced;
+            if (values.TryGetValue("output_policy", out savedPolicy) &&
+                (!Enum.TryParse(savedPolicy, out parsedPolicy) || !Enum.IsDefined(typeof(OutputPolicy), parsedPolicy)))
+                throw new FormatException("Preferences output_policy must be Strict, Balanced, Continuity, Persistent or Passthrough.");
+            int savedHold = 750;
+            string holdText;
+            if (values.TryGetValue("continuity_hold_ms", out holdText) &&
+                (!int.TryParse(holdText, NumberStyles.None, CultureInfo.InvariantCulture, out savedHold) ||
+                savedHold < 0 || savedHold > 1500))
+                throw new FormatException("Preferences continuity_hold_ms must be an integer from 0 to 1500.");
+            string savedSchedulerProfile, savedPriority, savedAffinity, savedComposite;
+            if (values.TryGetValue("scheduler_profile", out savedSchedulerProfile) &&
+                !new[] { "Balanced", "Accelerated", "UNLEASHED Parity", "Custom" }.Contains(savedSchedulerProfile))
+                throw new FormatException("Preferences scheduler_profile must be Balanced, Accelerated, UNLEASHED Parity or Custom.");
+            if (values.TryGetValue("scheduler_priority", out savedPriority) &&
+                !new[] { "normal", "above_normal", "high" }.Contains(savedPriority))
+                throw new FormatException("Preferences scheduler_priority must be normal, above_normal or high.");
+            if (values.TryGetValue("scheduler_affinity", out savedAffinity) &&
+                !System.Text.RegularExpressions.Regex.IsMatch(savedAffinity, "^(os|unleashed|first_8|first_16|0x[0-9A-Fa-f]+)$"))
+                throw new FormatException("Preferences scheduler_affinity must be os, unleashed, first_8, first_16 or a hex mask.");
+            if (values.TryGetValue("compositor_mode", out savedComposite) &&
+                !new[] { "full", "roi_bucket" }.Contains(savedComposite))
+                throw new FormatException("Preferences compositor_mode must be full or roi_bucket.");
+            string savedMotion;
+            MotionMode parsedMotion = Motion.OperatingSystemDefault();
+            if (values.TryGetValue("motion_mode", out savedMotion) &&
+                (!Enum.TryParse(savedMotion, out parsedMotion) || !Enum.IsDefined(typeof(MotionMode), parsedMotion)))
+                throw new FormatException("Preferences motion_mode must be Living, Reduced or Static.");
+            // v1 files predate VOXTRIX — absent voice elements mean the defaults.
+            string voiceText;
+            double savedPitch = 0, savedFormant = 0, savedIndexRate = 0, savedRmsMix = 0.5;
+            if (values.TryGetValue("voice_pitch", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedPitch) || savedPitch < -24 || savedPitch > 24))
+                throw new FormatException("Preferences voice_pitch must be semitones from -24 to 24.");
+            if (values.TryGetValue("voice_formant", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedFormant) || savedFormant < -4 || savedFormant > 4))
+                throw new FormatException("Preferences voice_formant must be from -4 to 4.");
+            if (values.TryGetValue("voice_index_rate", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedIndexRate) || savedIndexRate < 0 || savedIndexRate > 1))
+                throw new FormatException("Preferences voice_index_rate must be from 0 to 1.");
+            if (values.TryGetValue("voice_rms_mix", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedRmsMix) || savedRmsMix < 0 || savedRmsMix > 1))
+                throw new FormatException("Preferences voice_rms_mix must be from 0 to 1.");
+            voicePitch = savedPitch; voiceFormant = savedFormant; voiceIndexRate = savedIndexRate; voiceRmsMix = savedRmsMix;
+            if (values.TryGetValue("voice_model", out voiceText)) voiceModelPath = LoadPath(voiceText);
+            if (values.TryGetValue("voice_index", out voiceText)) voiceIndexPath = LoadPath(voiceText);
+            if (values.TryGetValue("voice_synthetic", out voiceText)) voiceSynthetic = voiceText != "false";
+            double savedMonGain = -12, savedDelay = 0, savedBlock = 130, savedCrossfade = 80, savedExtra = 2000;
+            int savedLatencyBlocks = 2;
+            if (values.TryGetValue("voice_monitor_gain_db", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedMonGain) || savedMonGain < -40 || savedMonGain > 0))
+                throw new FormatException("Preferences voice_monitor_gain_db must be dB from -40 to 0.");
+            if (values.TryGetValue("voice_output_delay_ms", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedDelay) || savedDelay < 0 || savedDelay > 2000))
+                throw new FormatException("Preferences voice_output_delay_ms must be milliseconds from 0 to 2000.");
+            if (values.TryGetValue("voice_block_ms", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedBlock) || savedBlock < 40 || savedBlock > 250))
+                throw new FormatException("Preferences voice_block_ms must be milliseconds from 40 to 250.");
+            if (values.TryGetValue("voice_crossfade_ms", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedCrossfade) || savedCrossfade < 20 || savedCrossfade > 120))
+                throw new FormatException("Preferences voice_crossfade_ms must be milliseconds from 20 to 120.");
+            if (values.TryGetValue("voice_extra_ms", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedExtra) || savedExtra < 250 || savedExtra > 4000))
+                throw new FormatException("Preferences voice_extra_ms must be milliseconds from 250 to 4000.");
+            if (values.TryGetValue("voice_latency_blocks", out voiceText) &&
+                (!int.TryParse(voiceText, NumberStyles.None, CultureInfo.InvariantCulture, out savedLatencyBlocks) ||
+                savedLatencyBlocks < 1 || savedLatencyBlocks > 4))
+                throw new FormatException("Preferences voice_latency_blocks must be an integer from 1 to 4.");
+            double savedVideo;
+            if (values.TryGetValue("video_delay_ms", out voiceText) &&
+                double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedVideo) && savedVideo >= 0 && savedVideo <= 5000)
+                CleanOutputHost.VideoDelayMs = (int)savedVideo;
+            voiceMonitorGainDb = savedMonGain; voiceOutputDelayMs = savedDelay;
+            voiceBlockMs = savedBlock; voiceCrossfadeMs = savedCrossfade; voiceExtraMs = savedExtra;
+            voiceLatencyBlocks = savedLatencyBlocks;
+            if (values.TryGetValue("voice_input_device", out voiceText)) voiceInputDevice = voiceText.Length == 0 ? null : voiceText;
+            if (values.TryGetValue("voice_output_device", out voiceText)) voiceOutputDevice = voiceText.Length == 0 ? null : voiceText;
+            if (values.TryGetValue("voice_monitor_device", out voiceText)) voiceMonitorDevice = voiceText.Length == 0 ? null : voiceText;
+            if (values.TryGetValue("voice_monitor", out voiceText)) voiceMonitorEnabled = voiceText == "true";
+            if (values.TryGetValue("voice_monitor_muted", out voiceText)) voiceMonitorMuted = voiceText == "true";
+            if (values.TryGetValue("voice_echo_cancel", out voiceText)) voiceEchoCancel = voiceText == "true";
+            if (values.TryGetValue("voice_noise_suppress", out voiceText)) voiceNoiseSuppress = voiceText == "true";
+            string savedPython = LoadPath(values["python"]), savedSource = LoadPath(values["source"]);
+            string savedRc3 = LoadPath(values["rc3"]), savedAvatar = LoadPath(values["avatar"]);
+            string savedProfile = LoadPath(values["profile"]);
+            string savedIdentity = values.ContainsKey("identity") ? LoadPath(values["identity"]) : null;
+            string onboardingText;
+            bool hasCompleted = values.TryGetValue("onboarding_completed", out onboardingText);
+            if (hasCompleted) onboardingCompleted = onboardingText == "true";
+            bool hasSkipped = values.TryGetValue("onboarding_skipped", out onboardingText);
+            if (hasSkipped) onboardingSkipped = onboardingText == "true";
+            if (!hasCompleted && !hasSkipped && (!string.IsNullOrEmpty(savedIdentity) || !string.IsNullOrEmpty(savedProfile) || !string.IsNullOrEmpty(values["camera"])))
+                onboardingCompleted = true;
+            width = w; height = h; fps = rate; gpen = restoration; preset = selected;
+            outputPolicy = parsedPolicy; continuityHoldMs = savedHold;
+            if (values.ContainsKey("scheduler_profile")) schedulerProfile = savedSchedulerProfile;
+            if (values.ContainsKey("scheduler_priority")) schedulerPriority = savedPriority;
+            if (values.ContainsKey("scheduler_affinity")) schedulerAffinity = savedAffinity;
+            if (values.ContainsKey("compositor_mode")) compositorMode = savedComposite;
+            Motion.ApplyMode(parsedMotion);
+            string uiText;
+            if (values.TryGetValue("nav_collapsed", out uiText)) navCollapsed = uiText == "true";
+            if (values.TryGetValue("inspector_visible", out uiText)) inspectorVisible = uiText != "false";
+            if (values.TryGetValue("inspector_width", out uiText))
+            {
+                int savedInspectorWidth;
+                if (int.TryParse(uiText, NumberStyles.None, CultureInfo.InvariantCulture, out savedInspectorWidth))
+                    inspectorWidth = Math.Max(320, Math.Min(560, savedInspectorWidth));
+            }
+            favoriteParams.Clear();
+            if (values.TryGetValue("favorite_params", out uiText))
+                foreach (string item in uiText.Split(','))
+                {
+                    ParamDef favoriteDefinition;
+                    if (!string.IsNullOrWhiteSpace(item) && Registry.TryGet(item, out favoriteDefinition)) favoriteParams.Add(item);
+                }
+            if (values.TryGetValue("refinement_filter", out uiText) &&
+                (uiText == "all" || uiText == "favorites" || uiText == "modified"))
+                refinementFilter = uiText;
+            if (values.TryGetValue("identity_cues", out uiText)) ParseDirectorCues(uiText);
+            directorCuesExpanded = values.TryGetValue("director_cues_expanded", out uiText) && uiText == "true";
+            if (values.TryGetValue("split_compare_position", out uiText))
+            {
+                double savedSplitPosition;
+                if (!double.TryParse(uiText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                        CultureInfo.InvariantCulture, out savedSplitPosition) ||
+                    savedSplitPosition < .05 || savedSplitPosition > .95)
+                    throw new FormatException("Preferences split_compare_position must be a fraction from 0.05 to 0.95.");
+                splitComparePosition = savedSplitPosition;
+            }
+            // v1/v2 preference files predate SPECTRIX — absent means the feature default (enabled).
+            if (values.TryGetValue("spectrix_enabled", out uiText))
+                spectrixEnabled = uiText != "false";
+            collapsedRefinementSections.Clear();
+            if (values.TryGetValue("collapsed_refinement_sections", out uiText))
+                foreach (string item in uiText.Split(','))
+                    if (!string.IsNullOrWhiteSpace(item) && item.Length <= 96)
+                        collapsedRefinementSections.Add(item);
+            // v1/v2 preference files predate first-run tips — absent means the
+            // feature default (tips shown).
+            if (values.TryGetValue("tips_enabled", out uiText))
+                tipsEnabled = uiText != "false";
+            seenTips.Clear();
+            if (values.TryGetValue("tips_seen", out uiText))
+                foreach (string item in uiText.Split(','))
+                    if (!string.IsNullOrWhiteSpace(item) && item.Length <= 48 &&
+                        System.Text.RegularExpressions.Regex.IsMatch(item, "^[a-z0-9_]+$"))
+                        seenTips.Add(item);
+            lastCameraId = id; lastCameraBackend = backend;
+            // Optional and stable: older preference files simply have no target.
+            string hardwareId;
+            if (values.TryGetValue("hardware_target", out hardwareId) &&
+                System.Text.RegularExpressions.Regex.IsMatch(hardwareId ?? "", "^(cam-[0-9a-f]{24})?$"))
+                hardwareTargetId = string.IsNullOrEmpty(hardwareId) ? null : hardwareId;
+            python = savedPython ?? python; source = savedSource ?? source; rc3 = savedRc3 ?? rc3;
+            avatar = savedAvatar;
+            if (savedProfile != null)
+            {
+                try
+                {
+                    if (!string.Equals(Path.GetDirectoryName(savedProfile), ProfilesFolder, StringComparison.OrdinalIgnoreCase))
+                        throw new FormatException("The last profile must be inside the portable profiles folder.");
+                    geometry = Profiles.Load(savedProfile);
+                    saved = Profiles.Clone(geometry);
+                    activeFile = savedProfile;
+                }
+                catch (Exception error)
+                {
+                    SetStatus("Last appearance profile could not be opened. " + error.Message, true);
+                }
+            }
+            if (savedIdentity != null) RestoreIdentityPreference(savedIdentity);
+            automaticDiscovery = File.Exists(python) && Directory.Exists(source) && Directory.Exists(rc3) && !string.IsNullOrEmpty(id);
+        }
+
+        private void RestorePreferences()
+        {
+            string path = PrefsFile;
+            if (!File.Exists(path) && !File.Exists(path + ".bak")) return;
+            try { ReadPreferences(path); }
+            catch (Exception error)
+            {
+                try
+                {
+                    ReadPreferences(path + ".bak");
+                    SetStatus("Recovered the prior PORTAL preferences.", false);
+                }
+                catch (Exception)
+                {
+                    SetStatus("Could not load saved PORTAL preferences. " + error.Message, true);
+                }
+            }
+        }
+
+        // One-time first-run tips: each tip renders once per id while "Show
+        // tips" is on; ids are persisted in tips_seen.
+        private string FirstRunTip(string id, string text)
+        {
+            return tipsEnabled && !seenTips.Contains(id) ? text : null;
+        }
+
+        private void MarkTipSeen(string id)
+        {
+            if (seenTips.Add(id)) Remember();
+        }
+
+        // A page tip counts as seen only once the user closes it; replacing it
+        // with another tip leaves it unseen so it appears again later.
+        private void ShowFirstTip(string id, string text, Control anchor)
+        {
+            if (testRun || anchor == null || !anchor.Visible) return;
+            string tip = FirstRunTip(id, text);
+            if (tip == null) return;
+            if (activeTip != null && !activeTip.IsDisposed) activeTip.Close();
+            activeTip = FluxTipBubble.ShowAt(this, anchor.RectangleToScreen(anchor.ClientRectangle), tip);
+            activeTip.Dismissed += () => MarkTipSeen(id);
+        }
+
+        // "Show tips" also gates the only two tooltip surfaces in the app: the
+        // native control hints and the themed shared precision tooltip.
+        private void ApplyTipsPreference()
+        {
+            hints.Active = tipsEnabled;
+            Ui.SharedTooltip().Active = tipsEnabled;
+        }
+
+
+        // Copies a consented source image into the curated faces library so it
+        // remains a permanent gallery entry regardless of later selections.
+        private string ImportAvatarToLibrary(string path)
+        {
+            try
+            {
+                string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                if (Path.GetFullPath(path).StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
+                    return path;
+                string library = IdentityStore.FaceLibraryFolder(root);
+                Directory.CreateDirectory(library);
+                string name = Path.GetFileName(path);
+                string target = Path.Combine(library, name);
+                int suffix = 1;
+                while (File.Exists(target) &&
+                    !string.Equals(Path.GetFullPath(target), Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+                {
+                    target = Path.Combine(library, Path.GetFileNameWithoutExtension(name) +
+                        "-" + suffix.ToString(CultureInfo.InvariantCulture) + Path.GetExtension(name));
+                    suffix++;
+                }
+                if (!File.Exists(target)) File.Copy(path, target);
+                return target;
+            }
+            catch (Exception)
+            {
+                return path;
+            }
+        }
+
+        private void ChooseConsentedAvatar()
+        {
+            using (var dialog = new OpenFileDialog {
+                Title = "Choose an avatar image you have consent to use",
+                Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp", RestoreDirectory = true })
+                if (dialog.ShowDialog(this) == DialogResult.OK)
+                {
+                    string chosen = ImportAvatarToLibrary(dialog.FileName);
+                    if (engine != null && !synthetic)
+                    {
+                        // Live hot-swap: hard privacy barrier, dispatched
+                        // immediately without restarting the worker.
+                        SwitchAvatarLive(chosen);
+                        Navigate(page);
+                    }
+                    else
+                    {
+                        avatar = chosen;
+                        Clear("Avatar selected · camera standby");
+                        Remember();
+                        Navigate(page);
+                    }
+                }
+        }
+
+        private void DrawAvatars()
+        {
+            TextBlock(avatar == null ? "Select a source image you have consent to use." :
+                Path.GetFileName(avatar) + (File.Exists(avatar) ? "" : " (file missing)"), Theme.Gold);
+            Add("Choose consented avatar", ChooseConsentedAvatar, !synthetic && !querying);
+            Add("Forget saved avatar", () => {
+                avatar = null;
+                Remember();
+                Navigate(page);
+            }, avatar != null && engine == null && !querying);
+            TextBlock("Choosing an avatar while the engine runs hot-swaps it live with an " +
+                "immediate privacy blackout during the switch. Disclose transformed video when sharing.", Theme.Ash);
+        }
+    }
+}

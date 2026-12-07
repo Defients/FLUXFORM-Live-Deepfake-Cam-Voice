@@ -1,0 +1,18 @@
+{
+ "schema_version": 1,
+ "purpose": "NULLTRIX II explicit SANCTUM reconciliation record; not a re-run of the one-shot migration script",
+ "timestamp": "2026-12-05T18:45:00Z",
+ "actions": [
+  "established canonical independently owned root vendor tree",
+  "applied the exact ledgered sanitized run_omnitrix.bat and rc3 README bytes after sandbox hash verification",
+  "restored source_hashes.json to the ledgered post-SANCTUM manifest",
+  "coordinated SOURCE_MANIFEST constants in heartlink, portable_runtime and benchmark_parity",
+  "preserved Generation I GPEN overlay bytes and UPDATE_MANIFEST migration"
+ ],
+ "verified_artifacts": {
+  "vendor/dot/run_omnitrix.bat": "7904728472fc74130e1caff4f411170b8ce3dc04c3575c80342b381ab8f10877",
+  "vendor/fluxrefine/rc3/README.txt": "5146377323ea453f06e743fdf1fd793e99110f09d6662071fc48ba5ff1be6a9e",
+  "vendor/fluxrefine/rc3/source_hashes.json": "a9cc60a0232dffc04819c357ce7946e1ca7f0c2847e0077f740242f1a1aef03c"
+ },
+ "provenance": "docs/sanctum/PURIFICATION_MIGRATION.json and recovery/nulltrix2-topology-migration.json"
+}

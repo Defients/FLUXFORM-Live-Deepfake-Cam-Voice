@@ -1,0 +1,20 @@
+FLUXFORM PORTAL — CORRUPTURE Edition
+Created and maintained by Deffy Pyah Urz — https://deffy.me
+Project site: https://fluxform.live
+
+This product includes software developed by third parties. See
+THIRD_PARTY_NOTICES for the aggregated attribution record, THIRD-PARTY.txt
+for the packaged-runtime provenance notice, and docs/commercialix/ for the
+full dependency eligibility matrix.
+
+Vendored components retained under their own licenses:
+- DOT (Sensity B.V.) — BSD 3-Clause, vendor/dot/LICENSE
+- Retrieval-based Voice Conversion (RVC-Project upstream extraction) — MIT,
+  voxtrix/worker/rvc_core/RVC_UPSTREAM_LICENSE
+- RVCRealtimeVST worker reference (RVC-BOSS) — MIT,
+  voxtrix/worker/RVC_REALTIME_VST_LICENSE.txt
+- Opus (Xiph.Org) — BSD 3-Clause, voxtrix/native/vendor/opus
+
+CORRUPTURE and the FLUXFORM logo are trademarks of the project owner. The
+Apache-2.0 license does not grant permission to use them for branding
+derivative distributions.

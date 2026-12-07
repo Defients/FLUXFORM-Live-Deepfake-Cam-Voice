@@ -1,0 +1,20 @@
+{
+  "created_utc": "2026-12-01T16:30:43Z",
+  "source": "<PRIVATE-PROJECTS>/DEFREAL",
+  "source_git_head": "aea2f1d (local main, one commit ahead of public origin/main) plus uncommitted SONITRIX/OPUSCOPE working tree",
+  "public_origin_main": "5e51ec5434da048f846cc22ff78bbe533a27d755",
+  "extracted_components": [
+    "crates/defreal-dsp",
+    "crates/defreal-audio"
+  ],
+  "excluded_components": [
+    "Tauri application",
+    "React frontend",
+    "installer packaging",
+    "development assets",
+    "target directory"
+  ],
+  "license": "MIT OR Apache-2.0 as declared by the DefReal workspace Cargo metadata",
+  "source_tree_fingerprint_sha256": "e2a0766b8b9155bd9f5836a2ee086c59a261e7baf71f1debcf807a5fc935dcdc",
+  "file_count": 44
+}

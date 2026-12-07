@@ -1,0 +1,11 @@
+# VOXTRIX isolated inference runtime — direct dependency pins (Python 3.12 x64)
+# Torch pair is installed separately from the official PyTorch CUDA 12.8 index:
+#   python -m pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+numpy==1.26.4
+scipy==1.13.1
+librosa==0.10.2.post1
+soundfile==0.13.1
+transformers==4.49.0
+praat-parselmouth==0.4.5
+faiss-cpu==1.13.0
+torchfcpe==0.0.4

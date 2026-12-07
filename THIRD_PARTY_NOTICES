@@ -1,0 +1,19 @@
+THIRD PARTY NOTICES — FLUXFORM PORTAL 0.4.0-rc1
+
+This file is a commercial-readiness notice index generated during COMMERCIALIX. It supplements, and does not replace, the license texts retained inside the packaged runtime, vendor/dot/LICENSE, runtime/LICENSE_PYTHON.txt, and each *.dist-info license file.
+
+FLUXFORM PORTAL and CORRUPTURE are created and maintained by Deffy Pyah Urz. The first-party application source is licensed under Apache-2.0 (see LICENSE). This notice does not extend that license to vendored third-party components, model checkpoints or runtime binaries, which remain under their own terms.
+
+Primary bundled open-source components include Python 3.8 (PSF license family), PyTorch and torchvision (BSD-style), NumPy/SciPy/scikit-image/Numba/llvmlite (BSD-style), OpenCV (MIT), MediaPipe (Apache-2.0), Pillow (HPND), Kornia (Apache-2.0), PyYAML (MIT), protobuf/flatbuffers/absl (Apache/BSD-family), matplotlib (PSF-style), certifi/tqdm (MPL-2.0 notice obligations), and support packages under MIT/BSD/Apache/Unlicense terms. Exact versions and metadata classifications are recorded in COMMERCIALIX_SBOM.json and COMMERCIALIX_LICENSE_MATRIX.md.
+
+DOT by Sensity B.V. is BSD 3-Clause. FLUXREFINE RC3, CAMTRIX, NEOTRIX and the PORTAL bridge are private local integration work. Microsoft .NET Framework/WinForms and the NVIDIA driver are system-provided rather than bundled. CUDA/cuDNN binary libraries are bundled through the PyTorch cu118 wheel dependency set and their exact redistribution notices require counsel review before public release.
+
+UI FONT NOTICE
+
+Creature Display is bundled for FLUXFORM interface typography under maintainer-attested secured rights. The embedded font metadata references the Prototype upstream notice and requires Prototype.txt to accompany redistribution; that exact notice is retained at src/Resources/Prototype.txt and staged beside assets/fonts/creature.ttf. Preserve it in downstream copies.
+
+MODEL RESTRICTION NOTICE
+
+The pinned SimSwap generator, ArcFace identity, BiSeNet parsing, GPEN-BFR-256 restoration and RetinaFace detector checkpoints are not cleared for commercial redistribution by this audit. SimSwap materials are publicly marked non-commercial; InsightFace/RetinaFace public model terms are research/non-commercial; GPEN materials carry academic/non-commercial notices or unclear redistribution grants. Do not remove this notice or represent the package as commercially cleared. Rights must be obtained or models replaced before commercial/public release.
+
+Responsible use: use only imagery and likenesses you are authorized to use, obtain consent where required, disclose transformed/synthetic video where appropriate, and comply with law and platform rules.
