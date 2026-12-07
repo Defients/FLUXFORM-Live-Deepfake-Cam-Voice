@@ -33,7 +33,7 @@ ROOT = HERE.parent
 # Audited reference DOT checkout; FLUXFORM_DOT_ROOT overrides the vendored copy.
 DOT_ROOT = Path(os.environ.get("FLUXFORM_DOT_ROOT") or (ROOT / "vendor" / "dot"))
 SOURCE_MANIFEST = "2d6ab40a99c1c02a39e42608bc65b1456074c6dbdeae8c2e8b1f611460f37c9f"
-UPDATE_MANIFEST = "0023039b67defda226cc12c906112c867ab9f08df6a3d6acee1c7fb1d0900207"
+UPDATE_MANIFEST = "7d394c5c4974d4cb4ad7c66c11cfe1adfeee985a019f2a976b8198ebc62fd77d"
 GPEN_SOURCE_MANIFEST = "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857"
 
 

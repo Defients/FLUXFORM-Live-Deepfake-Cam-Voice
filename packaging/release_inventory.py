@@ -40,7 +40,9 @@ def sha256(path):
 
 def scan_zip(path):
     result = {"path": str(path), "name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size,
-              "file_count": 0, "uncompressed_bytes": 0, "user_state_entries": [], "machine_path_markers": []}
+              "file_count": 0, "uncompressed_bytes": 0, "user_state_entries": [], "machine_path_markers": [],
+              "root_executable_entries": [], "voice_payload_entries": 0,
+              "visual_checkpoint_entries": 0, "restricted_gpen_entries": 0}
     text_ext = (".py", ".json", ".txt", ".xml", ".cfg", ".pth", ".md", ".toml", ".ini", ".yaml", ".yml")
     with zipfile.ZipFile(str(path)) as archive:
         infos = archive.infolist()
@@ -51,6 +53,15 @@ def scan_zip(path):
             if name.startswith(USER_STATE_PREFIXES) and not name.endswith("README.txt") and \
                     name != "FLUXFORM/profiles/Neutral.json" and info.file_size:
                 result["user_state_entries"].append({"path": name, "bytes": info.file_size})
+            if name.startswith("FLUXFORM/") and name.count("/") == 1 and name.lower().endswith(".exe"):
+                result["root_executable_entries"].append(name)
+            if name.startswith("FLUXFORM/voxtrix/") and not name.endswith("/"):
+                result["voice_payload_entries"] += 1
+            if name.startswith("FLUXFORM/vendor/dot/saved_models/") and not name.endswith(("README.txt", "/")):
+                result["visual_checkpoint_entries"] += 1
+            if name.startswith("FLUXFORM/vendor/dot/src/dot/gpen/") and \
+                    not name.startswith("FLUXFORM/vendor/dot/src/dot/gpen/retinaface/") and not name.endswith("/"):
+                result["restricted_gpen_entries"] += 1
             if info.file_size and info.file_size < 32 * 1024 * 1024 and (name.lower().endswith(text_ext) or not name.lower().endswith((".dll", ".pyd", ".so", ".bin", ".pt", ".onnx", ".tflite"))):
                 try:
                     data = archive.read(info)
@@ -83,8 +94,8 @@ def component_inventory():
         {"component": "RetinaFace-R50 detector checkpoint", "source": "pinned build input", "license_or_grant": "research/non-commercial model terms", "disposition": "owner decision required; public redistribution blocked", "notice": "replacement or separate license required"},
         {"component": "RVC upstream inference tree", "source": "vendored rvc_core", "license_or_grant": "MIT", "disposition": "eligible with attribution", "notice": "RVC_UPSTREAM_LICENSE must ship"},
         {"component": "RVCRealtimeVST worker reference", "source": "adapted rvc_worker.py", "license_or_grant": "MIT", "disposition": "eligible with attribution", "notice": "RVC_REALTIME_VST_LICENSE.txt must ship; VST wrapper not extracted"},
-        {"component": "HuBERT base weights", "source": "worker/rvc_core/assets/hubert_base/pytorch_model.bin", "license_or_grant": "embedded fairseq/HuBERT weight terms unresolved; repo-level MIT tag insufficient", "disposition": "hard blocker for public redistribution", "notice": "written confirmation or replacement required"},
-        {"component": "RMVPE weights", "source": "worker/rvc_core/assets/rmvpe/rmvpe.pt", "license_or_grant": "weight-level license unresolved", "disposition": "hard blocker for public redistribution", "notice": "written confirmation or replacement required"},
+        {"component": "ContentVec-500 speech encoder weights", "source": "worker/rvc_core/assets/hubert_base/pytorch_model.bin", "license_or_grant": "MIT (upstream ContentVec); vendored file is tensor-identical to checkpoint_best_legacy_500.pt", "disposition": "eligible with attribution after owner release-license sign-off", "notice": "preserve ContentVec MIT attribution; engineering evidence is not legal advice"},
+        {"component": "RMVPE weights", "source": "worker/rvc_core/assets/rmvpe/rmvpe.pt", "license_or_grant": "unresolved: mirror tagged MIT but accompanying license file retains a research-only sentence and does not name RMVPE", "disposition": "hard blocker for public redistribution", "notice": "written confirmation or qualified replacement required"},
         {"component": "PyTorch / CUDA runtime", "source": "voice Python site-packages", "license_or_grant": "BSD-3-Clause plus NVIDIA CUDA library terms", "disposition": "engineering inventory only; owner license review required", "notice": "preserve licenses and NVIDIA notices"},
         {"component": "transformers", "source": "voice Python site-packages", "license_or_grant": "Apache-2.0", "disposition": "eligible with obligations", "notice": "include license and NOTICE"},
         {"component": "soundfile / bundled libsndfile", "source": "voice Python site-packages", "license_or_grant": "BSD-3-Clause / LGPL-2.1 dynamic binary", "disposition": "eligible only with LGPL obligations satisfied", "notice": "include LGPL notice and preserve relinkability"},
@@ -106,6 +117,14 @@ def main():
         if path.is_file():
             archives.append(scan_zip(path))
     privacy_failures = []
+    hygiene_failures = []
+    candidate_doc = {}
+    try:
+        candidate_doc = json.loads((root / "candidate.json").read_text(encoding="utf-8"))
+    except Exception:
+        pass
+    checkpoint_free = bool(candidate_doc.get("checkpoint_free") or
+                           candidate_doc.get("distribution_class") == "PUBLIC_CORE_CANDIDATE")
     for archive in archives:
         for entry in archive["user_state_entries"]:
             privacy_failures.append(archive["name"] + ": user-state payload " + entry["path"])
@@ -113,12 +132,29 @@ def main():
             if entry.get("classification") in ("personal_reference", "runtime_dependency"):
                 privacy_failures.append(archive["name"] + ": actionable machine-specific marker (" +
                     entry.get("classification", "unclassified") + ") in " + entry["path"])
+        if archive["name"] == "FLUXFORM-Portable-Win64.zip":
+            unexpected = [name for name in archive["root_executable_entries"] if name != "FLUXFORM/FLUXFORM.exe"]
+            if unexpected:
+                hygiene_failures.append(archive["name"] + ": unexpected root executables " + ", ".join(unexpected))
+            if archive["voice_payload_entries"]:
+                hygiene_failures.append(archive["name"] + ": base archive contains inherited VOXTRIX payload (%d files)" %
+                                        archive["voice_payload_entries"])
+            if checkpoint_free and archive["visual_checkpoint_entries"]:
+                hygiene_failures.append(archive["name"] + ": public-core archive contains visual checkpoints (%d files)" %
+                                        archive["visual_checkpoint_entries"])
+            if checkpoint_free and archive["restricted_gpen_entries"]:
+                hygiene_failures.append(archive["name"] + ": public-core archive contains restricted GPEN implementation files (%d files)" %
+                                        archive["restricted_gpen_entries"])
     report = {
         "schema_version": 1,
         "generated_utc": utcnow(),
         "candidate": str(root),
         "archives": archives,
         "components": component_inventory(),
+        "archive_hygiene": {
+            "status": "failed" if hygiene_failures else "passed",
+            "failures": hygiene_failures,
+        },
         "privacy_scan": {
             "status": "failed" if privacy_failures else "passed",
             "failures": privacy_failures,
@@ -131,10 +167,21 @@ def main():
     }
     args.json.parent.mkdir(parents=True, exist_ok=True)
     args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
-    sums = "".join("%s  %s\n" % (a["sha256"], a["name"]) for a in archives)
+    sum_entries = []
+    for archive in archives:
+        sum_entries.append((archive["sha256"], archive["name"]))
+        stem = archive["name"]
+        for part in sorted(root.glob(stem + ".part[0-9][0-9][0-9]")):
+            if part.is_file():
+                sum_entries.append((sha256(part), part.name))
+        manifest = root / (stem + ".parts.json")
+        if manifest.is_file():
+            sum_entries.append((sha256(manifest), manifest.name))
+    sums = "".join("%s  %s\n" % (digest, name) for digest, name in sum_entries)
     (args.json.parent / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
-    print(json.dumps({"archives": len(archives), "privacy": report["privacy_scan"]["status"], "json": str(args.json)}, indent=1))
-    return 2 if privacy_failures else 0
+    print(json.dumps({"archives": len(archives), "privacy": report["privacy_scan"]["status"],
+                      "archive_hygiene": report["archive_hygiene"]["status"], "json": str(args.json)}, indent=1))
+    return 2 if (privacy_failures or hygiene_failures) else 0
 
 
 if __name__ == "__main__":

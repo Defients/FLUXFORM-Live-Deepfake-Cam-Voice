@@ -57,11 +57,11 @@ def sha256(path):
     return h.hexdigest()
 
 
-def structural_recheck(tree):
+def structural_recheck(tree, validation_mode="full"):
     """Run the hardened portable probe against the tree right now."""
     try:
         proc = subprocess.run(
-            [sys.executable, str(PROBE), str(tree), "portable-check"],
+            [sys.executable, str(PROBE), str(tree), "portable-check", validation_mode],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=600)
         return proc.returncode == 0, "rc=%d" % proc.returncode
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -80,6 +80,9 @@ def evaluate(candidate_root):
     if candidate is None:
         return ["candidate.json missing or unreadable"], {}, {}
     detail["candidate"] = candidate
+    checkpoint_free = bool(candidate.get("checkpoint_free") or
+                           candidate.get("distribution_class") == "PUBLIC_CORE_CANDIDATE")
+    detail["checkpoint_free"] = checkpoint_free
 
     build_path = tree / "engine" / "portable-build.json"
     build = load_json(build_path)
@@ -125,21 +128,35 @@ def evaluate(candidate_root):
                             (tested_zip.get("sha256"), zip_ref.get("sha256")))
     detail["report"] = report
 
-    # 3. Inference evidence: candidate record + stamp file, both build-scoped.
-    inference = validation.get("inference") or {}
-    if inference.get("status") != "passed":
-        failures.append("inference evidence verdict is %r, not 'passed'" % inference.get("status"))
-    stamp_path = tree / "diagnostics" / "inference-healthy.json"
-    stamp = load_json(stamp_path)
-    if stamp is None:
-        failures.append("inference stamp missing or unreadable in the tree")
-    elif stamp.get("build_id") != build_id:
-        failures.append("inference stamp build_id %r does not match %r" % (stamp.get("build_id"), build_id))
-    detail["inference"] = inference
+    # 3. Inference evidence: full candidates require a candidate record and a
+    # build-scoped stamp. Checkpoint-free public-core candidates intentionally
+    # skip inference; for them the fresh evidence is the public-core validation
+    # mode plus the explicit degradation proof, and no stamp is fabricated.
+    stamp = None
+    if checkpoint_free:
+        if report is not None and report.get("validation_mode") != "public-core":
+            failures.append("checkpoint-free candidate validation mode is %r, not 'public-core'" %
+                            report.get("validation_mode"))
+        steps = (report or {}).get("steps") or []
+        degradation = [step for step in steps if step.get("name") == "core_degradation" and step.get("rc") == 0]
+        if report is not None and not degradation:
+            failures.append("public-core validation has no passing core_degradation step")
+        detail["inference"] = {"status": "not-applicable-public-core"}
+    else:
+        inference = validation.get("inference") or {}
+        if inference.get("status") != "passed":
+            failures.append("inference evidence verdict is %r, not 'passed'" % inference.get("status"))
+        stamp_path = tree / "diagnostics" / "inference-healthy.json"
+        stamp = load_json(stamp_path)
+        if stamp is None:
+            failures.append("inference stamp missing or unreadable in the tree")
+        elif stamp.get("build_id") != build_id:
+            failures.append("inference stamp build_id %r does not match %r" % (stamp.get("build_id"), build_id))
+        detail["inference"] = inference
 
     # 4. Freshness: the stamp must have been written inside the release validation
     #    window, proving the evidence comes from that run rather than history.
-    if stamp is not None and report is not None:
+    if not checkpoint_free and stamp is not None and report is not None:
         stamp_time = parse_utc(stamp.get("validated_utc"))
         run_start = parse_utc(report.get("started_utc"))
         run_end = parse_utc(report.get("generated_utc"))
@@ -227,7 +244,7 @@ def main():
 
     recheck_line = "skipped"
     if not failures and not args.skip_recheck:
-        ok, note = structural_recheck(root / "FLUXFORM")
+        ok, note = structural_recheck(root / "FLUXFORM", "core" if detail.get("checkpoint_free") else "full")
         recheck_line = "passed" if ok else "FAILED (" + note + ")"
         if not ok:
             failures.append("fresh structural validation of the tree failed right now: " + note)

@@ -1349,8 +1349,10 @@ namespace Fluxform
             voiceUpdatingControls = false;
 
             voiceTuningContent.ResumeLayout(true);
+            Action restoreVoiceScroll = () => { voiceTuningScroll.FitContent(); voiceTuningScroll.ScrollTo(scroll); };
+            restoreVoiceScroll();
+            if (voiceTuningScroll.IsHandleCreated) voiceTuningScroll.BeginInvoke(restoreVoiceScroll);
             UpdateVoiceInteractivity(running);
-            voiceTuningScroll.ScrollTo(scroll);
         }
 
         // Expert-settings payload: the acoustic authoring sections and the

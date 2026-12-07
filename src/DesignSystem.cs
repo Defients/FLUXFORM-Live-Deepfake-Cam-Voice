@@ -3258,7 +3258,7 @@ namespace Fluxform
         {
             int extent = 0;
             foreach (Control child in Content.Controls)
-                if (child.Visible) extent = Math.Max(extent, child.Bottom + child.Margin.Bottom);
+                extent = Math.Max(extent, child.Bottom + child.Margin.Bottom);
             return extent + Content.Padding.Bottom;
         }
 
@@ -3272,6 +3272,12 @@ namespace Fluxform
                 if (Content.Height != extent) Content.Height = extent;
             }
             finally { fittingContent = false; }
+        }
+
+        public void FitContent()
+        {
+            SyncContentHeight();
+            UpdateScroll();
         }
 
         public int ContentWidth { get { return Math.Max(Ui.S(80), Width - Ui.S(20)); } }
@@ -3346,11 +3352,10 @@ namespace Fluxform
 
         public void ScrollTo(int position)
         {
-            int max = Math.Max(0, ContentExtent() - Height + 8);
+            int max = Math.Max(0, Content.Height - Height + 8);
             int next = Math.Max(0, Math.Min(max, position));
-            if (next == scrollPosition) return;
             scrollPosition = next;
-            Content.Top = -scrollPosition;
+            if (Content.Top != -scrollPosition) Content.Top = -scrollPosition;
             track.Invalidate();
         }
 
@@ -3394,7 +3399,7 @@ namespace Fluxform
 
         private void UpdateScroll()
         {
-            int max = Math.Max(0, ContentExtent() - Height + 8);
+            int max = Math.Max(0, Content.Height - Height + 8);
             if (scrollPosition > max)
             {
                 scrollPosition = max;
@@ -3408,7 +3413,7 @@ namespace Fluxform
         {
             base.OnLayout(e);
             track.SetBounds(Width - Ui.S(9), 0, Ui.S(9), Height);
-            Content.SetBounds(0, Content.Top, ContentWidth, Math.Max(ContentExtent(), 1));
+            Content.SetBounds(0, Content.Top, ContentWidth, Math.Max(Content.Height, 1));
             UpdateScroll();
         }
 

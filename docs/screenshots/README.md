@@ -1,6 +1,6 @@
 # Repository screenshots
 
-Curated captures of FLUXFORM PORTAL **0.4.0-rc1**, taken on 2026-12-06 from the
+Curated captures of FLUXFORM PORTAL **1.0.0**, taken on 2026-12-06 from the
 executable built from this source (`Build.ps1` → `dist/HEARTLINK/FLUXFORM/FLUXFORM.exe`).
 Nothing here is a mock-up or a retouched render; every image is a `PrintWindow`
 capture of the real application window produced by one of the repository's own

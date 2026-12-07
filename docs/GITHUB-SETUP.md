@@ -26,7 +26,7 @@ checklist below is signed off.
 cd artifacts/publication/FLUXFORM
 git init -b main
 git add -A
-git commit -m "FLUXFORM PORTAL 0.4.0-rc1 source publication"
+git commit -m "FLUXFORM PORTAL 1.0.0 source publication"
 ```
 
 Create the GitHub repo (web UI or `gh`):

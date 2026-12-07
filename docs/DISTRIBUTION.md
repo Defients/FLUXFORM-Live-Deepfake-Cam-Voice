@@ -63,9 +63,10 @@ pass, in order:
 5. **Owner authorization** — a human publishes. No automated workflow may
    publish an unvalidated or ineligible release.
 
-Current status: checkpoint redistribution is unresolved for the visual
-pipeline and VOXTRIX assets, so binary archives remain **private** even when
-technically validated. See DEPENDENCY-ELIGIBILITY.md.
+Current status: visual checkpoint redistribution, RMVPE weight redistribution,
+the deffy starter-voice grant and CUDA/cuDNN packaging review remain unresolved,
+so binary archives remain **private** even when technically validated. See
+DEPENDENCY-ELIGIBILITY.md.
 
 ## Optimizations already in the pipeline
 

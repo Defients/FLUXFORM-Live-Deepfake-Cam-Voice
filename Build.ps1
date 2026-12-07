@@ -45,5 +45,6 @@ $genesisAssets = Join-Path $assets 'identities\genesis'
 Copy-Item -Path (Join-Path $PSScriptRoot 'src\Resources\genesis\GENESIS-*.png') -Destination $genesisAssets
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'engine\portal_worker.py'), (Join-Path $PSScriptRoot 'engine\heartlink.py'), (Join-Path $PSScriptRoot 'engine\dependencies.py'), (Join-Path $PSScriptRoot 'engine\cosmetrix.py'), (Join-Path $PSScriptRoot 'engine\hybratrix.py'), (Join-Path $PSScriptRoot 'engine\portable_runtime.py'), (Join-Path $PSScriptRoot 'engine\shm_transport.py'), (Join-Path $PSScriptRoot 'engine\registry.py'), (Join-Path $PSScriptRoot 'engine\parameter_registry.json'), (Join-Path $PSScriptRoot 'engine\spectrix_influence.json'), (Join-Path $PSScriptRoot 'engine\spectrix_landmarks.json') -Destination $engine
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'profiles\Neutral.json') -Destination $profiles
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt'), (Join-Path $PSScriptRoot 'THIRD-PARTY.txt'), (Join-Path $PSScriptRoot 'FLUXIDENTITY.md') -Destination $Destination
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt'), (Join-Path $PSScriptRoot 'THIRD-PARTY.txt'), (Join-Path $PSScriptRoot 'THIRD_PARTY_NOTICES'), (Join-Path $PSScriptRoot 'LICENSE'), (Join-Path $PSScriptRoot 'NOTICE'), (Join-Path $PSScriptRoot 'FLUXIDENTITY.md') -Destination $Destination
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'docs\RESPONSIBLE-USE.md') -Destination (Join-Path $Destination 'RESPONSIBLE-USE.md')
 Get-Item -LiteralPath $out | Select-Object FullName, Length

@@ -28,8 +28,8 @@ Ordered, blocking. No step may be skipped or reordered to manufacture readiness.
 
 ## VOXTRIX add-on publication
 
-- [ ] Byte-identification of ContentVec/RMVPE weights vs upstream artifacts
-- [ ] Owner decision: bundle-permitted weights vs user-import
+- [x] Byte/tensor identification of ContentVec/RMVPE weights vs upstream artifacts
+- [ ] Owner decision: ContentVec sign-off; RMVPE clarification/replacement; deffy voice attestation
 - [ ] Native host redistribution review (opus BSD, runtime libs)
 
 ## Website activation (FLUXFORM.LIVE)

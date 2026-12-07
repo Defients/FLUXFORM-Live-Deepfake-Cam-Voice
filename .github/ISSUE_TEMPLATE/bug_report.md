@@ -16,7 +16,7 @@ vulnerability — see SECURITY.md.
 
 ## Environment
 
-- FLUXFORM version (Settings › About, e.g. `0.4.0-rc1`):
+- FLUXFORM version (Settings › About, e.g. `1.0.0`):
 - Build origin: source build / portable archive (which build id?):
 - Windows version:
 - GPU + driver version:

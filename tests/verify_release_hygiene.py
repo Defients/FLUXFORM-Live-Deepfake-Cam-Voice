@@ -1,0 +1,126 @@
+"""Release-packaging hygiene and core-gate contract tests.
+
+These tests are deliberately lightweight: they use synthetic trees, never the
+multi-GiB runtime or checkpoints.  They pin two release-safety invariants:
+development staging contamination must be stripped before authoritative inputs
+are copied, and checkpoint-free core candidates must be gateable without a
+fabricated inference stamp.
+"""
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def load_module(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+sys.path.insert(0, str(ROOT / "packaging"))
+build_portable = load_module("fluxform_build_portable_test", ROOT / "packaging" / "build_portable.py")
+release_gate = load_module("fluxform_release_gate_test", ROOT / "packaging" / "release_gate.py")
+release_inventory = load_module("fluxform_release_inventory_test", ROOT / "packaging" / "release_inventory.py")
+
+errors = []
+
+
+def check(ok, name):
+    if not ok:
+        errors.append(name)
+        print("FAIL  " + name)
+    else:
+        print("ok    " + name)
+
+
+with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
+    dest = Path(tmp) / "FLUXFORM"
+    for rel in ("vendor/dot/saved_models", "voxtrix/voices/deffy", "runtime", "repair",
+                "engine/__pycache__", "assets"):
+        (dest / rel).mkdir(parents=True, exist_ok=True)
+    (dest / "FLUXFORM.exe").write_bytes(b"primary")
+    (dest / "FLUXFORM-TEST.exe").write_bytes(b"test-only")
+    (dest / "FLUXFORM.triad.exe").write_bytes(b"experiment")
+    (dest / "vendor/dot/saved_models/checkpoint.pth").write_bytes(b"checkpoint")
+    (dest / "voxtrix/voices/deffy/deffy.pth").write_bytes(b"voice")
+    (dest / "runtime/python.exe").write_bytes(b"python")
+    (dest / "repair/stale-file").write_bytes(b"stale")
+    (dest / "engine/heartlink.py").write_text("# engine\n", encoding="utf-8")
+    (dest / "engine/__pycache__/heartlink.cpython-38.pyc").write_bytes(b"pyc")
+    (dest / "assets/ff-icon.png").write_bytes(b"asset")
+
+    build_portable.clean_inherited_app_payload(dest)
+
+    check((dest / "FLUXFORM.exe").is_file(), "primary executable retained")
+    check(not (dest / "FLUXFORM-TEST.exe").exists(), "test executable stripped")
+    check(not (dest / "FLUXFORM.triad.exe").exists(), "experimental executable stripped")
+    check(not (dest / "vendor").exists(), "inherited vendor tree stripped")
+    check(not (dest / "voxtrix").exists(), "locally installed voice payload stripped")
+    check(not (dest / "runtime").exists(), "inherited runtime stripped")
+    check(not (dest / "repair").exists(), "stale repair payload stripped")
+    check(not (dest / "engine/__pycache__").exists(), "Python cache stripped")
+    check((dest / "engine/heartlink.py").is_file(), "engine source retained")
+    check((dest / "assets/ff-icon.png").is_file(), "application asset retained")
+
+
+def synthetic_candidate(root, checkpoint_free):
+    tree = root / "FLUXFORM"
+    (tree / "engine").mkdir(parents=True)
+    build_id = root.name
+    (tree / "engine/portable-build.json").write_text(json.dumps({"build_id": build_id}), encoding="utf-8")
+    mode = "public-core" if checkpoint_free else "full-inference"
+    report = {
+        "status": "passed",
+        "target": {"build_id": build_id},
+        "validation_mode": mode,
+        "steps": [{"name": "core_degradation", "rc": 0}] if checkpoint_free else [],
+    }
+    (root / "release-validation.json").write_text(json.dumps(report), encoding="utf-8")
+    candidate = {
+        "build_id": build_id,
+        "distribution_class": "PUBLIC_CORE_CANDIDATE" if checkpoint_free else "PRIVATE_REFERENCE",
+        "checkpoint_free": checkpoint_free,
+        "validation": {"release": {"status": "passed", "failures": [], "report": "release-validation.json"}},
+    }
+    (root / "candidate.json").write_text(json.dumps(candidate), encoding="utf-8")
+
+
+with tempfile.TemporaryDirectory(prefix="fluxform-core-gate-") as tmp:
+    root = Path(tmp) / "core-win64-test"
+    root.mkdir()
+    synthetic_candidate(root, True)
+    failures, _warnings, _detail = release_gate.evaluate(root)
+    check(failures == [], "checkpoint-free core gate does not require inference evidence: " + "; ".join(failures))
+
+with tempfile.TemporaryDirectory(prefix="fluxform-full-gate-") as tmp:
+    root = Path(tmp) / "portable-win64-test"
+    root.mkdir()
+    synthetic_candidate(root, False)
+    failures, _warnings, _detail = release_gate.evaluate(root)
+    check(any("inference" in failure for failure in failures),
+          "full candidate still requires inference evidence")
+
+with tempfile.TemporaryDirectory(prefix="fluxform-archive-inventory-") as tmp:
+    archive_path = Path(tmp) / "sample.zip"
+    with zipfile.ZipFile(str(archive_path), "w") as archive:
+        archive.writestr("FLUXFORM/FLUXFORM.exe", b"primary")
+        archive.writestr("FLUXFORM/FLUXFORM-TEST.exe", b"test-only")
+        archive.writestr("FLUXFORM/voxtrix/worker/payload.py", b"voice")
+        archive.writestr("FLUXFORM/vendor/dot/saved_models/model.pth", b"checkpoint")
+        archive.writestr("FLUXFORM/vendor/dot/src/dot/gpen/face_enhancement.py", b"restricted")
+    scan = release_inventory.scan_zip(archive_path)
+    check(scan["root_executable_entries"] == ["FLUXFORM/FLUXFORM.exe", "FLUXFORM/FLUXFORM-TEST.exe"],
+          "archive inventory records root executables")
+    check(scan["voice_payload_entries"] == 1, "archive inventory counts inherited voice payload")
+    check(scan["visual_checkpoint_entries"] == 1, "archive inventory counts visual checkpoints")
+    check(scan["restricted_gpen_entries"] == 1, "archive inventory counts restricted GPEN implementation")
+
+if errors:
+    raise SystemExit("release hygiene validation failed:\n" + "\n".join(errors))
+print("release hygiene validation passed")

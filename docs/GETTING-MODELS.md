@@ -27,9 +27,11 @@ License-position corrections established by the SANCTUM provenance audit
   research with modified configurations.
 - VOXTRIX's `hubert_base` weights are actually **ContentVec 500-class** (MIT),
   not Facebook HuBERT — redistribution position is far stronger than previously
-  recorded. RMVPE weights are Apache-2.0/MIT-lineage. Byte-identification of the
-  vendored copies against upstream artifacts is tracked in
-  `docs/sanctum/ARTIFACT_RIGHTS.json`.
+  recorded. RMVPE is byte-identical to the RVC mirror artifact, but that mirror
+  license file is internally conflicting (MIT text plus a research-only
+  sentence), so RMVPE redistribution remains blocked pending written
+  clarification or replacement. ContentVec tensor identity is proven;
+  MIT attribution and owner release sign-off are required.
 - GPEN carries **no license** upstream; acquisition is personal-use-only and
   FLUXFORM can never bundle it. The GFPGAN migration roadmap lives in
   `docs/sanctum/BACKEND_INDEPENDENCE_ROADMAP.md`.

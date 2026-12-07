@@ -14,21 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from functools import lru_cache
-
 import cv2
 import numpy as np
-_clip = np.core.umath.clip
-
-
-@lru_cache(maxsize=16)
-def _full_grid(h, w):
-    grid = np.mgrid[:h, :w].astype(np.float32)
-    grid.flags.writeable = False
-    return grid
 
 from dot.simswap.mediapipe.utils.mediapipe_landmarks import MediaPipeLandmarks
-from dot.fluxscope import run_stage
 
 # Recommended starting points. "off" is the backward-compatible baseline.
 PRESETS = {
@@ -77,7 +66,7 @@ _PHOTO_BUDGET = 12.0
 
 
 def _smoothstep(t):
-    t = _clip(t, 0.0, 1.0)
+    t = np.clip(t, 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
@@ -95,11 +84,11 @@ class PhiltrumParams:
 
     def clamped(self) -> "PhiltrumParams":
         return PhiltrumParams(
-            shorten=float(_clip(self.shorten, 0.0, 0.20)),
-            soften=float(_clip(self.soften, 0.0, 0.50)),
-            flatten=float(_clip(self.flatten, 0.0, 0.40)),
-            width=float(_clip(self.width, -0.15, 0.15)),
-            shadow_reduce=float(_clip(self.shadow_reduce, 0.0, 0.50)),
+            shorten=float(np.clip(self.shorten, 0.0, 0.20)),
+            soften=float(np.clip(self.soften, 0.0, 0.50)),
+            flatten=float(np.clip(self.flatten, 0.0, 0.40)),
+            width=float(np.clip(self.width, -0.15, 0.15)),
+            shadow_reduce=float(np.clip(self.shadow_reduce, 0.0, 0.50)),
             debug=bool(self.debug),
         )
 
@@ -223,7 +212,7 @@ def analyze_philtrum(landmarks):
         "half": half,
         "mouth_w": float(mouth_w),
         "alas": (xy[_LM_ALA_L], xy[_LM_ALA_R]),
-        "atten": float(_clip(atten, 0.0, 1.0)),
+        "atten": float(np.clip(atten, 0.0, 1.0)),
         "open_ratio": float(open_ratio),
         "confidence": float(confidence),
     }
@@ -261,8 +250,8 @@ def _column_weights(lat, ver, region):
     v_lip = float(region["v_lip"])
     span = max(v_lip - v_base, 1.0)
     t = (ver - np.float32(v_base)) / np.float32(span)
-    mid_lat = (1.0 - _clip(t, 0.0, 1.0)) * np.float32(region["lat_base"])
-    mid_lat = mid_lat + _clip(t, 0.0, 1.0) * np.float32(region["lat_lip"])
+    mid_lat = (1.0 - np.clip(t, 0.0, 1.0)) * np.float32(region["lat_base"])
+    mid_lat = mid_lat + np.clip(t, 0.0, 1.0) * np.float32(region["lat_lip"])
     rel = lat - mid_lat
 
     skin_in = _smoothstep((ver - np.float32(v_base)) / np.float32(0.22 * height))
@@ -293,7 +282,7 @@ def _column_weights(lat, ver, region):
                      + (ver - np.float32(_ver(ala, region["origin"], region["down"]))) ** 2)
                    / np.float32(2.0 * sig * sig)),
         )
-    keep = 1.0 - _clip(nostril, 0.0, 1.0)
+    keep = 1.0 - np.clip(nostril, 0.0, 1.0)
     return rel, skin * keep, column * keep, groove * keep, upper * keep, keep
 
 
@@ -303,7 +292,7 @@ def geometry_displacement(h, w, region, params, pose_gate=1.0):
     ``pose_gate`` is the frontal weight from the midline pose check, in 0..1.
     """
     params = params.clamped()
-    pose = float(_clip(pose_gate, 0.0, 1.0))
+    pose = float(np.clip(pose_gate, 0.0, 1.0))
     atten = region["atten"] * pose
     if abs(params.shorten) < 1e-6 and abs(params.width) < 1e-6:
         return None
@@ -407,7 +396,7 @@ def apply_photometric(image, region, params):
         # nostril edges are not filled in. Only the soft under-nose shadow
         # remains, and only inside the upper-philtrum mask.
         broad = cv2.GaussianBlur(L, (0, 0), sig_shade * 1.6)
-        raw = _clip(broad - L, 0.0, 18.0)
+        raw = np.clip(broad - L, 0.0, 18.0)
         deficit = cv2.GaussianBlur(raw, (0, 0), max(height * 0.12, 1.2))
         delta += deficit * np.float32(params.shadow_reduce * 0.70 * atten) * upper
 
@@ -426,7 +415,7 @@ def apply_photometric(image, region, params):
         return image, 0.0
     # Write only the pixels we actually corrected. A full LAB round-trip
     # would shift nostril and lip colors that the mask meant to leave alone.
-    lab[:, :, 0] = _clip(L + delta, 0, 255).astype(np.uint8)
+    lab[:, :, 0] = np.clip(L + delta, 0, 255).astype(np.uint8)
     converted = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
     out = image.copy()
     roi_out = out[y0:y1, x0:x1]
@@ -444,7 +433,7 @@ def _debug_view(before, after, region, info):
     a = before[y0:y1, x0:x1]
     b = after[y0:y1, x0:x1]
     tint = a.copy()
-    tint[:, :, 1] = _clip(tint[:, :, 1].astype(np.int16) + (skin * 80).astype(np.int16), 0, 255).astype(np.uint8)
+    tint[:, :, 1] = np.clip(tint[:, :, 1].astype(np.int16) + (skin * 80).astype(np.int16), 0, 255).astype(np.uint8)
     pair = np.concatenate([tint, b], axis=1)
     return {
         "preview": pair,
@@ -456,25 +445,23 @@ def _debug_view(before, after, region, info):
     }
 
 
-def _emit(image, disp, landmarks, lip, pose_gate, instrument_scope=None):
+def _emit(image, disp, landmarks, lip, pose_gate):
     """One resample, with LIPTRIX composed onto ``disp`` when it is active."""
     from dot.simswap.util.liptrix import lip_is_active, render_lips
     if lip_is_active(lip):
-        return run_stage(instrument_scope, "lip_render_total", render_lips,
-                         image, landmarks, lip, pose_gate=pose_gate, base_disp=disp, instrument_scope=instrument_scope)
+        return render_lips(image, landmarks, lip, pose_gate=pose_gate, base_disp=disp)
     if disp is None:
         return image
     dx, dy = disp
     h, w = image.shape[:2]
-    full_y, full_x = _full_grid(h, w)
-    return run_stage(
-        instrument_scope, "mouth_shared_remap", cv2.remap,
+    full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
+    return cv2.remap(
         image, full_x + dx, full_y + dy,
         interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101,
     )
 
 
-def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, lip=None, instrument_scope=None):
+def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, lip=None):
     """Photometric pass, then one remap of philtrum plus optional extra displacement.
 
     ``extra_disp`` is an optional (disp_x, disp_y) pair already in sampling
@@ -489,23 +476,22 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
         disp_x, disp_y = extra_disp
     else:
         if not philtrum_is_active(params):
-            return _emit(image, extra_disp, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
+            return _emit(image, extra_disp, landmarks, lip, pose_gate)
         caller = params
         params = params.clamped()
-        region = run_stage(instrument_scope, "philtrum_analyze", analyze_philtrum, landmarks)
+        region = analyze_philtrum(landmarks)
         if region is None:
             if caller.debug:
                 caller.debug_view = {"confidence": 0.0, "atten": 0.0, "preview": None,
                                      "influence_max": 0.0, "photo_max": 0.0, "disp_max": 0.0}
             if extra_disp is None:
-                return _emit(image, None, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
+                return _emit(image, None, landmarks, lip, pose_gate)
             disp_x, disp_y = extra_disp
             region = None
         else:
             before = image if caller.debug else None
-            image, photo_max = run_stage(instrument_scope, "philtrum_photometric", apply_photometric, image, region, params)
-            geom = run_stage(instrument_scope, "philtrum_geometry", geometry_displacement,
-                             image.shape[0], image.shape[1], region, params, pose_gate)
+            image, photo_max = apply_photometric(image, region, params)
+            geom = geometry_displacement(image.shape[0], image.shape[1], region, params, pose_gate)
             if extra_disp is None and geom is None:
                 if caller.debug and before is not None:
                     caller.debug_view = _debug_view(before, image, region, {
@@ -514,7 +500,7 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                         "photo_max": photo_max,
                         "disp_max": 0.0,
                     })
-                return _emit(image, None, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
+                return _emit(image, None, landmarks, lip, pose_gate)
             if geom is None:
                 disp_x, disp_y = extra_disp
             elif extra_disp is None:
@@ -523,7 +509,7 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                 disp_x = extra_disp[0] + geom[0]
                 disp_y = extra_disp[1] + geom[1]
             disp_peak = float(max(np.max(np.abs(disp_x)), np.max(np.abs(disp_y))))
-            warped = _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate, instrument_scope=instrument_scope)
+            warped = _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate)
             if caller.debug and before is not None:
                 caller.debug_view = _debug_view(before, warped, region, {
                     "confidence": region["confidence"],
@@ -533,4 +519,4 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                 })
             return warped
 
-    return _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate, instrument_scope=instrument_scope)
+    return _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate)

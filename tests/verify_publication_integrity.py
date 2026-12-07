@@ -35,7 +35,13 @@ def main():
     restricted = json.loads((rc3 / "restricted_gpen_hashes.json").read_text(encoding="utf-8"))
     checks["restricted_entries"] = len(restricted)
 
+    omitted = {"run_omnitrix.bat"}
+    for rel in sorted(omitted):
+        if (dot_root / rel).exists():
+            fail("development-only launcher staged despite machine-local path residue: " + rel)
     for rel, digest in sorted(baseline.items()):
+        if rel in omitted:
+            continue
         path = dot_root / rel
         if not path.is_file():
             fail("public baseline file missing: " + rel)

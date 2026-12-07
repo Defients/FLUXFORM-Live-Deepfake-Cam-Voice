@@ -40,8 +40,8 @@ Notes:
 
 | Artifact | SHA-256 (pinned in `assets/ASSET_MANIFEST.json`) | Public terms | Classification | Disposition |
 |---|---|---|---|---|
-| `hubert_base/pytorch_model.bin` (189,206,711 B) | `cc8c20f4…2ef5` | Source repo tagged MIT; underlying fairseq HuBERT checkpoint widely believed CC-BY-NC — repo-level tag does not necessarily clear embedded weights | **user-acquired / unverified** | Never shipped until written confirmation or substitution (LA-1). |
-| `rmvpe/rmvpe.pt` (181,184,272 B) | `6d62215f…c193` | DiffSinger-community MIT code; weight-level license unverified | **user-acquired / unverified** | Never shipped until confirmation (LA-2). |
+| `hubert_base/pytorch_model.bin` (189,206,711 B) | `cc8c20f4…2ef5` | ContentVec-500, tensor-identical to upstream `checkpoint_best_legacy_500.pt`; upstream project license MIT | **eligible-with-obligations** | MIT attribution required; owner release-license sign-off still required. |
+| `rmvpe/rmvpe.pt` (181,184,272 B) | `6d62215f…c193` | Byte-identical to RVC mirror artifact, but mirror license file is internally conflicting (MIT text plus research-only sentence) and does not name RMVPE | **unverified / blocked** | Never shipped until written confirmation or qualified replacement (LA-2). |
 | `voxtrix/voices/deffy/deffy.pth` (57,577,722 B) + `deffy.index` (352,278,219 B) | `c8db495c…38f3` / `9acfeadd…6397` | Owner-designated starter-voice bundle; provenance/terms require release-owner attestation | **release input / unverified** | Copied into the VOXTRIX add-on payload; not source-exported and not cleared for public redistribution without attestation. |
 | User voice models (`model.pth` + Faiss `.index`) | user-specific | Rights belong to model authors | **user data** | Treated as private local user data; never bundled, referenced by path only. |
 
@@ -90,7 +90,7 @@ Notes:
 |---|---|
 | Source repository (everything in this git tree) | **not uniformly open-source / conditionally publishable** — first-party code is Apache-2.0, but vendored SimSwap/NVIDIA layers are non-commercial restricted and GPEN restoration implementation is excluded as permission-required |
 | Portable binary archive (runtime + DOT/RC3 + checkpoints) | **private** — checkpoint redistribution unresolved; CUDA counsel review pending |
-| VOXTRIX add-on archive | **private** — HuBERT/RMVPE weight status unresolved (LA-1/LA-2) |
+| VOXTRIX add-on archive | **private** — RMVPE weight redistribution and the deffy starter-voice grant remain unresolved; ContentVec is MIT-with-obligations |
 | Checkpoints | **user-acquired**, hash-verified, never distributed |
 
 

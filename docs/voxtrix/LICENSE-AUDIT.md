@@ -29,16 +29,16 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 
 ## Model/asset licensing — HARD BLOCKERS
 
-1. **HuBERT base (`assets/hubert_base/pytorch_model.bin`, sha256 cc8c20f4…)** — sourced from
-   `huggingface.co/lj1995/VoiceConversionWebUI` (repo tagged MIT). However the underlying
-   HuBERT checkpoint derives from Meta's fairseq release; fairseq HuBERT checkpoints are
-   widely believed to be CC-BY-NC (non-commercial). **The repo-level MIT tag does not
-   necessarily clear the embedded weights.** Resolution required before any commercial
-   redistribution. Alternatives: verify exact upstream license terms in writing, or switch
-   to a feature extractor with unambiguous commercial rights (e.g. ContentVec licensing
-   review, or a self-trained/distilled extractor).
-2. **RMVPE (`assets/rmvpe/rmvpe.pt`, sha256 6d62215f…)** — provenance as above; RMVPE is from
-   the DiffSinger community (MIT-licensed code); weight-level license needs verification.
+1. **ContentVec-500 encoder (`assets/hubert_base/pytorch_model.bin`, sha256 cc8c20f4…)** —
+   not Facebook HuBERT. Tensor identity with upstream `checkpoint_best_legacy_500.pt` is
+   proven; the original ContentVec project is MIT-licensed and provides the checkpoint.
+   Engineering disposition is **MIT-with-attribution**, subject to owner release-license
+   sign-off. This is evidence, not legal advice.
+2. **RMVPE (`assets/rmvpe/rmvpe.pt`, sha256 6d62215f…)** — byte-identical to the
+   `lj1995/VoiceConversionWebUI` mirror artifact, but that mirror's license file is
+   internally conflicting (MIT text plus a Chinese research-only restriction) and does not
+   name RMVPE. Dream-High/RMVPE Apache-2.0 covers code, not proven weight redistribution.
+   **Redistribution remains blocked pending written clarification or replacement.**
 3. **User voice models** (`model.pth` + Faiss index) — user-supplied local artifacts.
    Redistribution rights belong to model authors; product must treat them as user data,
    never bundle them, and the security boundary must treat them as untrusted input.
@@ -72,11 +72,10 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 
 ## Required actions before release
 
-- LA-1: owner/counsel confirmation of ContentVec-500 weight distribution terms
-  (artifact identity now proven; the question is license-only). Fallback:
-  user-acquire per GETTING-MODELS.
-- LA-2: RMVPE weight license confirmation (artifact identity now proven
-  byte-identical; the question is license-only).
+- LA-1: owner release-license sign-off for MIT-with-attribution ContentVec-500
+  redistribution (artifact identity and license evidence now recorded).
+- LA-2: RMVPE written license clarification or replacement (artifact identity now proven;
+  the mirror license remains contradictory).
 - LA-3: audit transformers' loading path for `pytorch_model.bin` (ensure no unrestricted
   pickle fallback inside `from_pretrained` for this asset; prefer conversion to safetensors).
 - LA-4: product notices file aggregating all attribution (RVC MIT, RVCRealtimeVST MIT, opus BSD,

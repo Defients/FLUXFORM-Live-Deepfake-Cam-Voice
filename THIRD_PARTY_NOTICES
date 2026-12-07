@@ -1,4 +1,4 @@
-THIRD PARTY NOTICES — FLUXFORM PORTAL 0.4.0-rc1
+THIRD PARTY NOTICES — FLUXFORM PORTAL 1.0.0
 
 This file is a commercial-readiness notice index generated during COMMERCIALIX. It supplements, and does not replace, the license texts retained inside the packaged runtime, vendor/dot/LICENSE, runtime/LICENSE_PYTHON.txt, and each *.dist-info license file.
 
@@ -6,7 +6,7 @@ FLUXFORM PORTAL and CORRUPTURE are created and maintained by Deffy Pyah Urz. The
 
 Primary bundled open-source components include Python 3.8 (PSF license family), PyTorch and torchvision (BSD-style), NumPy/SciPy/scikit-image/Numba/llvmlite (BSD-style), OpenCV (MIT), MediaPipe (Apache-2.0), Pillow (HPND), Kornia (Apache-2.0), PyYAML (MIT), protobuf/flatbuffers/absl (Apache/BSD-family), matplotlib (PSF-style), certifi/tqdm (MPL-2.0 notice obligations), and support packages under MIT/BSD/Apache/Unlicense terms. Exact versions and metadata classifications are recorded in COMMERCIALIX_SBOM.json and COMMERCIALIX_LICENSE_MATRIX.md.
 
-DOT by Sensity B.V. is BSD 3-Clause. FLUXREFINE RC3, CAMTRIX, NEOTRIX and the PORTAL bridge are private local integration work. Microsoft .NET Framework/WinForms and the NVIDIA driver are system-provided rather than bundled. CUDA/cuDNN binary libraries are bundled through the PyTorch cu118 wheel dependency set and their exact redistribution notices require counsel review before public release.
+DOT by Sensity B.V. is BSD 3-Clause. FLUXREFINE RC3, CAMTRIX, NEOTRIX and the PORTAL bridge are private local integration work. Microsoft .NET Framework/WinForms and the NVIDIA driver are system-provided rather than bundled. CUDA/cuDNN binary libraries are bundled through the PyTorch cu118 wheel dependency set. NVIDIA EULAs identify many runtime/math library DLLs as distributable only when the host application and notice requirements are satisfied; exact applicability to this repackaged wheel set requires counsel review before public release.
 
 UI FONT NOTICE
 

@@ -52,6 +52,13 @@ RUNTIME_PRUNE_PATHS = [
     # embedded install prefixes are machine-specific privacy residues.
     'Library/bin/c_rehash.pl', 'Library/bin/gdbus-codegen', 'Library/bin/glib-gettextize',
     'Library/bin/icu-config', 'Library/bin/pcre2-config', 'Library/bin/sdl2-config',
+    # Desktop/build metadata and unused command-line entry points. These are
+    # not imported by the embedded inference runtime and carried absolute
+    # build-machine prefixes in released archives.
+    'Library/etc/fonts/conf.d/README',
+    'Library/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache',
+    'Library/lib/tclConfig.sh', 'Library/lib/tdbc1.1.5/tdbcConfig.sh',
+    'Library/share/thumbnailers', 'Scripts/numba', 'Scripts/pycc',
 ]
 MODEL_FILES = [
     'simswap/arcface_model/arcface_checkpoint.tar',
@@ -66,6 +73,34 @@ MODEL_FILES = [
 def copytree(src, dst, ignore=None):
     if dst.exists(): shutil.rmtree(str(dst))
     shutil.copytree(str(src), str(dst), ignore=ignore, symlinks=False)
+
+
+def clean_inherited_app_payload(dest):
+    """Remove mutable-development payloads before authoritative repopulation.
+
+    dist/HEARTLINK/FLUXFORM is both a build-output directory and a live
+    development-run directory. A release candidate may therefore contain only
+    the explicit application staging contract, never incidental test binaries,
+    a locally installed VOXTRIX add-on, a symlink-followed vendor tree, stale
+    repair payloads, an inherited runtime, or Python cache files.  Runtime,
+    vendor and repair content are repopulated from explicit audited inputs
+    later in the build; VOXTRIX is packaged only as its separate add-on.
+    """
+    for rel in ('vendor', 'voxtrix', 'runtime', 'repair'):
+        shutil.rmtree(str(dest / rel), ignore_errors=True)
+    for path in dest.glob('FLUXFORM*.exe'):
+        if path.name != 'FLUXFORM.exe' and path.is_file():
+            path.unlink()
+    for cache in sorted(dest.rglob('__pycache__'), key=lambda p: len(p.parts), reverse=True):
+        shutil.rmtree(str(cache), ignore_errors=True)
+    for dirpath, _dirnames, filenames in os.walk(str(dest)):
+        for name in filenames:
+            if name.endswith(('.pyc', '.pyo')):
+                try:
+                    (Path(dirpath) / name).unlink()
+                except OSError:
+                    pass
+
 
 def digest(path):
     h=hashlib.sha256()
@@ -197,7 +232,7 @@ def input_provenance(inputs,config_path,pins,pins_sha256,model_records):
     provenance['inputs']['runtime']=runtime_entry
     dot=inputs['dot']
     dot_entries=walk_payload_files(dot/'src')
-    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','run_omnitrix.bat','LICENSE'):
+    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','LICENSE'):
         p=dot/rel
         if p.is_file(): dot_entries.append((rel,p))
     for name in ('simswap.aesthetrix.yaml','simswap.yaml','simswap.aesthetrix.ocular.yaml'):
@@ -264,7 +299,7 @@ def copy_dot(src, dst, saved_models, include_restoration=True):
         return ignored
     copytree(src/'src', dst/'src', ignore_dot)
     (dst/'scripts').mkdir(parents=True, exist_ok=True)
-    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','run_omnitrix.bat','LICENSE'):
+    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','LICENSE'):
         target=dst/rel; target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(src/rel,target)
     (dst/'configs').mkdir(parents=True,exist_ok=True)
     for name in ('simswap.aesthetrix.yaml','simswap.yaml','simswap.aesthetrix.ocular.yaml'):
@@ -292,7 +327,7 @@ def build_repair_payload(dest):
     repair=dest/'repair'; repair.mkdir(exist_ok=True)
     payload=repair/'portable-repair.zip'
     prefixes=('engine/','vendor/dot/src/','vendor/dot/configs/','vendor/dot/scripts/','vendor/fluxrefine/rc3/','profiles/','assets/')
-    exact={'vendor/dot/run_omnitrix.bat','vendor/dot/LICENSE','README.txt','THIRD-PARTY.txt'}
+    exact={'vendor/dot/LICENSE','README.txt','THIRD-PARTY.txt'}
     with zipfile.ZipFile(str(payload),'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for p in sorted(dest.rglob('*')):
             if not p.is_file() or p==payload: continue
@@ -567,12 +602,11 @@ def main():
     dest.parent.mkdir(parents=True,exist_ok=True)
     try:
         copytree(app,dest)
-        if args.core:
-            # The development app staging carries dev-vendored runtime trees
-            # (including any locally present checkpoints). Core candidates must
-            # be checkpoint-free, so vendor/ is repopulated exclusively through
-            # copy_dot/copy_rc3 — never inherited from staging.
-            shutil.rmtree(str(dest/'vendor'),ignore_errors=True)
+        # The development app staging directory is also a live workspace.
+        # Vendor, runtime, repair and any locally installed voice payload are
+        # never inherited; the audited inputs below repopulate the first three
+        # and VOXTRIX remains a separately validated add-on archive.
+        clean_inherited_app_payload(dest)
         # The app staging directory is also a development-run directory. Mutable
         # user state must never cross into a release candidate, even when this
         # workspace is the only available checkout.

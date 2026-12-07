@@ -15,21 +15,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from functools import lru_cache
-
 import cv2
 import numpy as np
-_clip = np.core.umath.clip
-
-
-@lru_cache(maxsize=16)
-def _full_grid(h, w):
-    grid = np.mgrid[:h, :w].astype(np.float32)
-    grid.flags.writeable = False
-    return grid
 
 from dot.simswap.util.philtrix import _frame, _lat, _smoothstep, _ver
-from dot.fluxscope import run_stage
 
 PRESETS = {
     "off": {
@@ -103,12 +92,12 @@ class LipParams:
 
     def clamped(self) -> "LipParams":
         return LipParams(
-            width=float(_clip(self.width, -0.15, 0.15)),
-            upper_fullness=float(_clip(self.upper_fullness, -0.25, 0.25)),
-            lower_fullness=float(_clip(self.lower_fullness, -0.25, 0.25)),
-            cupid_definition=float(_clip(self.cupid_definition, -0.15, 0.15)),
-            corner_lift=float(_clip(self.corner_lift, -0.08, 0.08)),
-            edge_soften=float(_clip(self.edge_soften, 0.0, 0.30)),
+            width=float(np.clip(self.width, -0.15, 0.15)),
+            upper_fullness=float(np.clip(self.upper_fullness, -0.25, 0.25)),
+            lower_fullness=float(np.clip(self.lower_fullness, -0.25, 0.25)),
+            cupid_definition=float(np.clip(self.cupid_definition, -0.15, 0.15)),
+            corner_lift=float(np.clip(self.corner_lift, -0.08, 0.08)),
+            edge_soften=float(np.clip(self.edge_soften, 0.0, 0.30)),
             debug=bool(self.debug),
         )
 
@@ -237,9 +226,9 @@ def analyze_mouth(landmarks):
         "notch": outer_u,
         "corner_l": corner_l,
         "corner_r": corner_r,
-        "corner_atten": float(_clip(corner_atten, 0.0, 1.0)),
-        "fullness_atten": float(_clip(fullness_atten, 0.0, 1.0)),
-        "width_atten": float(_clip(width_atten, 0.0, 1.0)),
+        "corner_atten": float(np.clip(corner_atten, 0.0, 1.0)),
+        "fullness_atten": float(np.clip(fullness_atten, 0.0, 1.0)),
+        "width_atten": float(np.clip(width_atten, 0.0, 1.0)),
         "open_ratio": float(open_ratio),
         "smile": float(smile),
         "confidence": float(confidence),
@@ -321,7 +310,7 @@ def shift_mouth_landmarks(landmarks, philtrum_disp):
 def geometry_displacement(h, w, mouth, params, pose_gate=1.0):
     """Sampling displacement for the lip controls. None when nothing moves."""
     params = params.clamped()
-    pose = float(_clip(pose_gate, 0.0, 1.0))
+    pose = float(np.clip(pose_gate, 0.0, 1.0))
     if pose < 0.05:
         return None
     window = _window(h, w, mouth)
@@ -357,7 +346,7 @@ def geometry_displacement(h, w, mouth, params, pose_gate=1.0):
         signed = params.upper_fullness if params.upper_fullness >= 0.0 else -inward
         travel = signed * t_up * fa
         s = (ver - np.float32(v_ou)) / np.float32(t_up)
-        lip = _clip(1.0 - s, 0.0, 1.0) * _smoothstep((s + 0.55) / 0.55)
+        lip = np.clip(1.0 - s, 0.0, 1.0) * _smoothstep((s + 0.55) / 0.55)
         skin = _smoothstep((np.float32(v_ou) - ver) / np.float32(max(0.45 * t_up, 1.5)))
         skin = skin * (1.0 - _smoothstep((np.float32(v_ou - 0.15 * t_up) - ver) / np.float32(max(0.55 * t_up, 2.0))))
         weight = np.maximum(lip, skin * 0.65) * ribbon * (1.0 - aperture)
@@ -369,7 +358,7 @@ def geometry_displacement(h, w, mouth, params, pose_gate=1.0):
         signed = params.lower_fullness if params.lower_fullness >= 0.0 else -inward
         travel = signed * t_lo * fa
         s = (np.float32(v_ol) - ver) / np.float32(t_lo)
-        lip = _clip(1.0 - s, 0.0, 1.0) * _smoothstep((s + 0.55) / 0.55)
+        lip = np.clip(1.0 - s, 0.0, 1.0) * _smoothstep((s + 0.55) / 0.55)
         skin = _smoothstep((ver - np.float32(v_ol)) / np.float32(max(0.45 * t_lo, 1.5)))
         skin = skin * (1.0 - _smoothstep((ver - np.float32(v_ol + 0.70 * t_lo)) / np.float32(max(0.45 * t_lo, 2.0))))
         weight = np.maximum(lip, skin * 0.55) * ribbon * (1.0 - aperture)
@@ -476,7 +465,7 @@ def _remap(image, disp):
     if float(np.max(np.abs(dx))) < 1e-4 and float(np.max(np.abs(dy))) < 1e-4:
         return image
     h, w = image.shape[:2]
-    full_y, full_x = _full_grid(h, w)
+    full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
     return cv2.remap(
         image, full_x + dx, full_y + dy,
         interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101,
@@ -510,7 +499,7 @@ def soften_edges(image, mouth, params):
     else:
         cavity = 0.0
     mask = (ring_u + ring_l) * lateral * (1.0 - cavity)
-    mask = _clip(mask, 0.0, 1.0)
+    mask = np.clip(mask, 0.0, 1.0)
     roi = image[y0:y1, x0:x1]
     lab = cv2.cvtColor(roi, cv2.COLOR_BGR2LAB)
     L = lab[:, :, 0].astype(np.float32)
@@ -525,7 +514,7 @@ def soften_edges(image, mouth, params):
     changed = np.abs(delta) > 0.35
     if peak < 0.05 or not np.any(changed):
         return image, 0.0
-    lab[:, :, 0] = _clip(L + delta, 0, 255).astype(np.uint8)
+    lab[:, :, 0] = np.clip(L + delta, 0, 255).astype(np.uint8)
     converted = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
     out = image.copy()
     view = out[y0:y1, x0:x1]
@@ -533,7 +522,7 @@ def soften_edges(image, mouth, params):
     return out, peak
 
 
-def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None, instrument_scope=None):
+def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None):
     """Compose LIPTRIX onto an optional PHILTRIX/midline field and remap once.
 
     Sets ``params.debug_view`` when debug is on. The returned image is never
@@ -543,8 +532,8 @@ def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None, instrum
         return _remap(image, base_disp)
     caller = params
     params = params.clamped()
-    shifted = run_stage(instrument_scope, "lip_landmark_shift", shift_mouth_landmarks, landmarks, base_disp)
-    mouth = run_stage(instrument_scope, "lip_analyze", analyze_mouth, shifted if base_disp is not None else landmarks)
+    shifted = shift_mouth_landmarks(landmarks, base_disp)
+    mouth = analyze_mouth(shifted if base_disp is not None else landmarks)
     if mouth is None:
         if caller.debug:
             caller.debug_view = {
@@ -553,13 +542,11 @@ def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None, instrum
             }
         return _remap(image, base_disp)
     before = image if caller.debug else None
-    lip_disp = (run_stage(instrument_scope, "lip_geometry", geometry_displacement,
-                          image.shape[0], image.shape[1], mouth, params, pose_gate)
-                if params.geometry_active() else None)
-    composed = run_stage(instrument_scope, "lip_compose", compose_displacements, base_disp, lip_disp)
-    warped = run_stage(instrument_scope, "lip_remap", _remap, image, composed)
+    lip_disp = geometry_displacement(image.shape[0], image.shape[1], mouth, params, pose_gate) if params.geometry_active() else None
+    composed = compose_displacements(base_disp, lip_disp)
+    warped = _remap(image, composed)
     # Edge mask follows the post-PHILTRIX mouth, which is where the border lands.
-    warped, photo_max = run_stage(instrument_scope, "lip_edge_soften", soften_edges, warped, mouth, params)
+    warped, photo_max = soften_edges(warped, mouth, params)
     disp_max = 0.0 if composed is None else float(max(np.max(np.abs(composed[0])), np.max(np.abs(composed[1]))))
     slope = 0.0 if composed is None else _max_slope(*composed)
     if caller.debug and before is not None:

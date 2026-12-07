@@ -84,13 +84,13 @@ namespace Fluxform
                 @"voxtrix\worker\rvc_core\assets\hubert_base\pytorch_model.bin", 189206711,
                 "cc8c20f4b90a520757260197a3ff2505705a7adbd20ad9eeaa4e1a9b38442ef5",
                 "MIT (ContentVec, auspicious3000/contentvec — mislabeled hubert_base in RVC lineage)",
-                "MIT attribution.",
+                "MIT attribution. Tensor identity with upstream checkpoint_best_legacy_500.pt verified 2026-12-06; release use still requires owner license sign-off.",
                 "auspicious3000/contentvec release channels or RVC hubert_base distribution"),
             new DependencyEntry("rmvpe-pitch", "RMVPE pitch extraction model (VOXTRIX)", "audio", true, true,
                 @"voxtrix\worker\rvc_core\assets\rmvpe\rmvpe.pt", 181184272,
                 "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
-                "Apache-2.0 code (Dream-High/RMVPE); weights distributed under MIT by the RVC project",
-                "Attribution.",
+                "Unresolved: RVC mirror is tagged MIT but its license file also carries a research-only sentence",
+                "Do not redistribute until the exact rmvpe.pt weight grant is confirmed in writing or a qualified replacement exists.",
                 "RVC project VoiceConversionWebUI distribution channels"),
         };
 

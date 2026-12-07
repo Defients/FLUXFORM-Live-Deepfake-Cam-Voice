@@ -1444,8 +1444,19 @@ namespace Fluxform
             bool simpleBackup = voiceTuningSimple;
             bool presenceBackup = voicePresenceExpanded;
             string indexBackup = voiceIndexPath;
+            string voiceRootBackup = Environment.GetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT");
+            string voiceFixture = Path.Combine(Path.GetTempPath(), "fluxform-authoring-voxtrix");
             try
             {
+                Directory.CreateDirectory(Path.Combine(voiceFixture, "host"));
+                Directory.CreateDirectory(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "hubert_base"));
+                Directory.CreateDirectory(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "rmvpe"));
+                File.WriteAllText(Path.Combine(voiceFixture, "host", "voxtrix-host.exe"), "authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_worker.py"), "# authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "worker", "model_security.py"), "# authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "hubert_base", "pytorch_model.bin"), "fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "rmvpe", "rmvpe.pt"), "fixture");
+                Environment.SetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT", voiceFixture);
                 ClientSize = new Size(Ui.S(1200), Ui.S(650));
                 Navigate("Voice");
                 voiceTuningSimple = false;
@@ -1453,6 +1464,8 @@ namespace Fluxform
                 voiceIndexPath = Path.Combine(root, "authoring-probe.index");
                 RebuildVoiceTuning(false);
                 LayoutShell();
+                voiceTuning.SetBounds(0, 0, Ui.S(340), Ui.S(600));
+                voiceTuning.Visible = true;
                 Application.DoEvents();
                 int maxScroll = Math.Max(0, voiceTuningContent.Height - voiceTuningScroll.Height + 8);
                 if (maxScroll < 40)
@@ -1465,10 +1478,14 @@ namespace Fluxform
                         " tuneVisible=" + voiceTuning.Visible + " tuneW=" + voiceTuning.Width + " x" + voiceTuning.Height);
                 }
                 int target = Math.Min(160, maxScroll);
+                int arrangedBottom = 0;
+                foreach (Control probe in voiceTuningContent.Controls) arrangedBottom = Math.Max(arrangedBottom, probe.Bottom);
                 voiceTuningScroll.ScrollTo(target);
                 int before = voiceTuningContent.Top;
-                if (before != -target) throw new InvalidOperationException("Voice tuning scroll did not reach the requested position.");
+                if (before != -target) throw new InvalidOperationException("Voice tuning scroll did not reach the requested position. target=" + target +
+                    " top=" + before + " contentH=" + voiceTuningContent.Height + " extentBottom=" + arrangedBottom + " viewH=" + voiceTuningScroll.Height);
                 RebuildVoiceTuning(false);
+                Application.DoEvents();
                 if (voiceTuningContent.Top != before)
                     throw new InvalidOperationException("Voice tuning rebuild reset the right-side scroll position.");
                 var clearButton = voiceTuningContent.Controls.OfType<FlowLayoutPanel>()
@@ -1625,6 +1642,7 @@ namespace Fluxform
                 voiceAdvancedOpen = advancedBackup;
                 voicePresenceExpanded = presenceBackup;
                 voiceIndexPath = indexBackup;
+                Environment.SetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT", voiceRootBackup);
                 ClientSize = sizeBackup;
                 Navigate("Voice");
                 LayoutShell();
