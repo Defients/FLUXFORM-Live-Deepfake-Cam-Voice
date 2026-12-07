@@ -6,7 +6,7 @@ import build_voxtrix_addon
 import split_release_asset
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILDER_VERSION = 2  # 2 = explicit-config + input-provenance era
+BUILDER_VERSION = 3  # 3 = privacy-sealed portable payload pruning
 RUNTIME_EXCLUDES = [
     'onnxruntime', 'onnxruntime_gpu-1.18.0.dist-info', 'torchaudio', 'torchaudio-2.0.2+cu118.dist-info',
     'customtkinter', 'customtkinter-5.2.0.dist-info',
@@ -232,7 +232,7 @@ def input_provenance(inputs,config_path,pins,pins_sha256,model_records):
     provenance['inputs']['runtime']=runtime_entry
     dot=inputs['dot']
     dot_entries=walk_payload_files(dot/'src')
-    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','LICENSE'):
+    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','run_omnitrix.bat','LICENSE'):
         p=dot/rel
         if p.is_file(): dot_entries.append((rel,p))
     for name in ('simswap.aesthetrix.yaml','simswap.yaml','simswap.aesthetrix.ocular.yaml'):
@@ -299,7 +299,7 @@ def copy_dot(src, dst, saved_models, include_restoration=True):
         return ignored
     copytree(src/'src', dst/'src', ignore_dot)
     (dst/'scripts').mkdir(parents=True, exist_ok=True)
-    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','LICENSE'):
+    for rel in ('scripts/camtrix_launch.py','scripts/neotrix_launch.py','run_omnitrix.bat','LICENSE'):
         target=dst/rel; target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(src/rel,target)
     (dst/'configs').mkdir(parents=True,exist_ok=True)
     for name in ('simswap.aesthetrix.yaml','simswap.yaml','simswap.aesthetrix.ocular.yaml'):
@@ -327,7 +327,7 @@ def build_repair_payload(dest):
     repair=dest/'repair'; repair.mkdir(exist_ok=True)
     payload=repair/'portable-repair.zip'
     prefixes=('engine/','vendor/dot/src/','vendor/dot/configs/','vendor/dot/scripts/','vendor/fluxrefine/rc3/','profiles/','assets/')
-    exact={'vendor/dot/LICENSE','README.txt','THIRD-PARTY.txt'}
+    exact={'vendor/dot/run_omnitrix.bat','vendor/dot/LICENSE','README.txt','THIRD-PARTY.txt'}
     with zipfile.ZipFile(str(payload),'w',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
         for p in sorted(dest.rglob('*')):
             if not p.is_file() or p==payload: continue

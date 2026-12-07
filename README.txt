@@ -126,13 +126,15 @@ The Voice workspace controls the local VOXTRIX conversion chain: user-supplied
 RVC model/index selection, endpoint routing, input conditioning, monitoring,
 pitch/formant/retrieval/RMS settings, quality/latency geometry and voice-video
 sync delay. Conversion is fail-closed: a failure produces silence rather than
-raw microphone passthrough. Voice models are never bundled with FLUXFORM.
+raw microphone passthrough. The checkpoint-free FLUXFORM core does not bundle
+voice models. Any optional VOXTRIX add-on is separately packaged and separately
+licensed; user voice models remain external private data.
 
 This development-validated feature requires the VOXTRIX host, isolated Python
-audio runtime, worker and vendored RVC core to be present. The current portable
-release layout is not yet a self-contained voice runtime package; do not treat
-development-tree parent discovery as portable validation. Real microphone and
-virtual-cable behavior must be verified on the target machine. The synthetic
+audio runtime, worker and vendored RVC core to be present. Those components are
+not part of the checkpoint-free core archive. When authorized, the optional
+VOXTRIX add-on supplies the voice runtime as a separate layer. Real microphone
+and virtual-cable behavior must be verified on the target machine. The synthetic
 validation source exercises the production conversion path without claiming
 hardware validation.
 
@@ -179,8 +181,9 @@ TROUBLESHOOTING
 • Camera cannot open: close other camera applications, check Windows camera
   privacy permission, then rediscover cameras.
 • Runtime validation fails: open Settings → Validate portable runtime or Repair
-  portable runtime. If large runtime DLLs or model checkpoints are corrupt or
-  missing, re-extract the original package.
+  portable runtime. If large runtime DLLs are corrupt or missing, re-extract the
+  original package. If user-acquired model checkpoints are corrupt or missing,
+  import them again from their upstream sources.
 • No face / tracking loss: improve lighting, center the face and reduce
   occlusion. Black output after the hold is deliberate unless Live Camera was
   explicitly selected and unmodified camera passthrough is acceptable.
@@ -202,9 +205,11 @@ use FLUXFORM to impersonate, deceive, harass or evade verification systems.
 Validate receiving scenes privately before using them publicly.
 
 ADVANCED RUNTIME
-The portable layout is self-contained:
+The checkpoint-free portable layout is self-contained for application code and
+runtime dependencies; visual inference checkpoints are user-acquired and are
+not bundled:
   runtime\                  private Python runtime and CUDA-enabled libraries
-  vendor\dot\               audited DOT source, configuration and pinned models
+  vendor\dot\               audited DOT source and configuration; checkpoints external
   vendor\fluxrefine\rc3\    hash-pinned FLUXREFINE RC3 overlay
   engine\                   PORTAL worker, validator and registry source of truth
   assets\                   generated demonstration source material
@@ -213,9 +218,10 @@ The portable layout is self-contained:
 
 Repair restores small audited source/configuration files from the bounded local
 repair payload, recreates missing mutable folders and cleans stale staging.
-Large Python DLLs and checkpoints are integrity-verified but not duplicated.
-Manual path overrides remain for development/troubleshooting only; use Reset
-portable defaults before normal operation.
+Large Python DLLs are integrity-verified but not duplicated. User-acquired
+checkpoints are hash-verified when imported but are not part of the repair
+payload. Manual path overrides remain for development/troubleshooting only; use
+Reset portable defaults before normal operation.
 
 LICENSING AND DISTRIBUTION
 License and provenance restrictions are material. Read THIRD-PARTY.txt before

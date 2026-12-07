@@ -24,7 +24,7 @@ committed.
 
 | Asset | Contents |
 |---|---|
-| `FLUXFORM-Portable-Win64.zip` | complete portable tree (GUI + embedded runtime + vendor payload + checkpoints) |
+| `FLUXFORM-Portable-Win64.zip` | checkpoint-free core portable tree (GUI + embedded runtime + vendor source/config payload); visual checkpoints are user-acquired and not included |
 | `FLUXFORM-VOXTRIX-Addon-Win64.zip` | optional voice runtime layered onto the base tree |
 | `*.zip.partNNN` + `*.zip.parts.json` | multipart assets when an archive exceeds the GitHub 2 GiB per-asset limit |
 | `SHA256SUMS.txt` | checksums for every published asset |
@@ -52,12 +52,15 @@ pass, in order:
 
 1. **Build** — `packaging/build_portable.py` from explicit, provenance-
    recorded inputs (`packaging/portable-build.config.json`, never committed).
-2. **Validation** — `tests/validate_release.py` full matrix (real inference
-   proof, structural probe, registry/SHM/ROI verifiers, GUI harnesses,
+2. **Validation** — `tests/validate_release.py` mode-appropriate matrix
+   (real inference proof for full private candidates; explicit skipped
+   inference evidence plus checkpoint-free degradation proof for public-core
+   candidates; structural probe, registry/SHM/ROI verifiers, GUI harnesses,
    COSMETRIX proofs, packaged voice chain when the add-on is installed).
 3. **Release gate** — `packaging/release_gate.py` re-verifies evidence fresh
-   (inference stamp inside the validation window, archive hashes, voice
-   evidence) and runs a structural recheck of the tree *right now*.
+   (inference stamp inside the validation window for full candidates, archive
+   hashes, voice evidence where applicable) and runs a structural recheck of
+   the tree *right now*.
 4. **License gate** — `packaging/release_inventory.py` scans the actual
    archives for private data, machine paths and restricted components.
 5. **Owner authorization** — a human publishes. No automated workflow may

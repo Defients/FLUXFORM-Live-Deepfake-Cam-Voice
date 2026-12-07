@@ -458,7 +458,7 @@ def stage(dest, vendor_src):
 
     # vendored engine sources from the audited snapshot (no checkpoints)
     dot = vendor_src / "dot"
-    for rel in ("LICENSE",):
+    for rel in ("LICENSE", "run_omnitrix.bat"):
         src = dot / rel
         if src.is_file():
             copy_file(src, dest / "vendor" / "dot" / rel, stats)
