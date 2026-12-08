@@ -53,9 +53,10 @@ acceptable for non-commercial distribution.
 
 ## P3 — Voice encoder/pitch (already nearly clear)
 
-ContentVec (MIT) + RMVPE (Apache-2.0/MIT) are the strongest licensing positions
-in the stack. Remaining work is verification, not replacement: byte-identify the
-vendored weights against upstream artifacts (defined in ARTIFACT_RIGHTS.json).
+ContentVec (MIT) and the RMVPE implementation (Apache-2.0) remain strong code
+positions. Weight handling is now explicit: ContentVec is MIT-with-attribution
+pending owner sign-off, while `rmvpe.pt` is not distributed and is acquired by
+the user through the pinned hash-verified helper.
 
 ## Non-goals for SANCTUM
 

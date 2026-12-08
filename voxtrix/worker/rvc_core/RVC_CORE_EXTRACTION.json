@@ -3,6 +3,10 @@
   "upstream_repository": "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI",
   "upstream_revision": "81eed5e8f68b6bed1789f682fe78cdd324495afc",
   "license": "MIT",
+  "component_licenses": {
+    "infer/rmvpe.py": "Apache-2.0 (Dream-High/RMVPE; see RMVPE_APACHE_LICENSE)",
+    "remainder": "MIT (RVC-Project; see RVC_UPSTREAM_LICENSE)"
+  },
   "extracted_runtime_modules": [
     "infer/rtrvc.py",
     "infer/hubert.py",

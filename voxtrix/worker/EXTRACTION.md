@@ -13,7 +13,9 @@ Initial adaptation status: reference extraction plus VOXTRIX restricted checkpoi
    is a verified pure-tensor state_dict (741 keys).
 3. `rvc_worker.py` — fixed-seed support, worker-directory `sys.path` insertion, preflight
    security validation before engine construction.
-4. `rvc_convert.py` — VOXTRIX-authored chunked file-conversion harness with metrics;
+4. `model_assets.py` — VOXTRIX-authored pinned downloader/cache for user-acquired
+   RMVPE; source and add-on payloads intentionally omit `rmvpe.pt`.
+5. `rvc_convert.py` — VOXTRIX-authored chunked file-conversion harness with metrics;
    PM F0 choice removed from its CLI.
 
 GPL hygiene: praat-parselmouth must not ship in the production runtime package. The dev

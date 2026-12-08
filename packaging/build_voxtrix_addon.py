@@ -59,6 +59,13 @@ def ignore_noise(directory, names):
     return [name for name in names if name == "__pycache__" or name.endswith(".pyc")]
 
 
+def ignore_worker(directory, names):
+    ignored = ignore_noise(directory, names)
+    if "rmvpe.pt" in names:
+        ignored.append("rmvpe.pt")
+    return ignored
+
+
 def remove_path(path):
     if path.is_dir():
         shutil.rmtree(str(path), ignore_errors=True)
@@ -144,15 +151,37 @@ def verify_relocated_runtime(runtime):
 
 
 def copy_worker(source, dest):
-    required = ["rvc_worker.py", "model_security.py", "rvc_convert.py", "rvc_core"]
+    required = ["rvc_worker.py", "model_security.py", "model_assets.py", "rvc_convert.py",
+                "RVC_REALTIME_VST_LICENSE.txt", "rvc_core",
+                "rvc_core/RVC_UPSTREAM_LICENSE", "rvc_core/RMVPE_APACHE_LICENSE"]
     missing = [rel for rel in required if not (source / rel).exists()]
     if missing:
         raise ValueError("voice_worker incomplete at %s; missing: %s" % (source, ", ".join(missing)))
-    for rel in ("assets/hubert_base/pytorch_model.bin", "assets/rmvpe/rmvpe.pt"):
-        if not (source / "rvc_core" / rel).is_file():
-            raise ValueError("voice_worker required model asset missing: " + str(source / "rvc_core" / rel))
-    shutil.copytree(str(source), str(dest), ignore=ignore_noise, symlinks=False)
+    rel = "assets/hubert_base/pytorch_model.bin"
+    if not (source / "rvc_core" / rel).is_file():
+        raise ValueError("voice_worker required model asset missing: " + str(source / "rvc_core" / rel))
+    shutil.copytree(str(source), str(dest), ignore=ignore_worker, symlinks=False)
+    remove_path(dest / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt")
     prune_tree(dest, (), {".pyc"})
+
+
+def write_model_helper(payload):
+    target = payload / "GET-VOXTRIX-MODELS.cmd"
+    target.write_text(
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "cd /d \"%~dp0\"\r\n"
+        "if not exist runtime\\python.exe (\r\n"
+        "  echo runtime\\python.exe is missing.\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        "runtime\\python.exe worker\\model_assets.py --assets-root worker\\rvc_core\\assets --download-rmvpe\r\n"
+        "if errorlevel 1 pause\r\n"
+        "endlocal\r\n",
+        encoding="ascii",
+    )
+    return target
 
 
 def copy_default_voice(worker_source, payload):
@@ -183,9 +212,16 @@ Expected payload layout:
   voxtrix/host/voxtrix-host.exe
   voxtrix/runtime/python.exe
   voxtrix/worker/rvc_worker.py
+  voxtrix/worker/model_assets.py
   voxtrix/worker/rvc_core/
   voxtrix/voices/deffy/deffy.pth
   voxtrix/voices/deffy/deffy.index
+
+RMVPE pitch model:
+The rmvpe.pt weight is intentionally not bundled. For an explicit, verified
+runtime download, run GET-VOXTRIX-MODELS.cmd inside the voxtrix folder. The
+helper fetches the pinned RVC upstream artifact and verifies its byte count and
+SHA-256 before enabling the RMVPE pitch backend.
 
 The add-on is local-first and fail-closed. If conversion fails, the output is
 silence rather than raw microphone passthrough.
@@ -260,6 +296,7 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
 
     copy_worker(inputs["voice_worker"], payload / "worker")
     copy_default_voice(inputs["voice_worker"], payload)
+    write_model_helper(payload)
     write_readme(payload)
 
     created = utcnow()
@@ -284,6 +321,14 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
             },
         },
         "runtime": runtime_info,
+        "runtime_model_acquisition": {
+            "rmvpe": {
+                "bundled": False,
+                "helper": "GET-VOXTRIX-MODELS.cmd",
+                "sha256": "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
+                "bytes": 181184272,
+            },
+        },
         "user_data_boundary": "Only the designated deffy starter voice is shipped. Other RVC .pth models and .index retrieval files remain user-supplied local data.",
     }
     (payload / "addon.json").write_text(json.dumps(addon, indent=2) + "\n", encoding="utf-8")
@@ -330,6 +375,7 @@ def build_addon(inputs, addon_fluxform_tree, zip_path, build_id, portal_version,
             "voice_host": digest(inputs["voice_host"]),
             "voice_worker_rvc_worker": digest(inputs["voice_worker"] / "rvc_worker.py"),
             "voice_worker_model_security": digest(inputs["voice_worker"] / "model_security.py"),
+            "voice_worker_model_assets": digest(inputs["voice_worker"] / "model_assets.py"),
             "voice_worker_rtrvc": digest(inputs["voice_worker"] / "rvc_core" / "infer" / "rtrvc.py"),
             "default_voice_model": digest(inputs["voice_worker"].parent / DEFAULT_VOICE_REL / "deffy.pth"),
             "default_voice_index": digest(inputs["voice_worker"].parent / DEFAULT_VOICE_REL / "deffy.index"),

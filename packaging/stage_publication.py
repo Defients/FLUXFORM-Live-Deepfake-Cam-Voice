@@ -162,7 +162,9 @@ REQUIRED = [
     "vendor/fluxrefine/rc3/update_hashes.json", "vendor/fluxrefine/rc3/restricted_gpen_hashes.json",
     "packaging/build_portable.py", "packaging/release_gate.py",
     "tests/validate_release.py", "voxtrix/worker/rvc_worker.py",
+    "voxtrix/worker/model_assets.py",
     "voxtrix/worker/rvc_core/RVC_UPSTREAM_LICENSE",
+    "voxtrix/worker/rvc_core/RMVPE_APACHE_LICENSE",
     "voxtrix/native/Cargo.toml", "profiles/Neutral.json",
     ".github/workflows/ci.yml", "packaging/privacy_markers.py",
     "docs/screenshots/README.md", "docs/RESPONSIBLE-USE.md",
@@ -253,13 +255,14 @@ artifacts are user-acquired rather than distributed.
 """
 
 RVC_ASSETS_README = """\
-# VOXTRIX model assets live here (user-provided)
+# VOXTRIX model assets live here (user-provided / verified download cache)
 
 `pytorch_model.bin` (HuBERT/ContentVec extractor) and `rmvpe.pt` (RMVPE
-pitch extractor) are intentionally absent from the repository — their
-weight-level licensing is unresolved. Acquire them per
-docs/GETTING-MODELS.md; `ASSET_MANIFEST.json` records the pinned hashes the
-worker verifies.
+pitch extractor) are intentionally absent from the repository. `rmvpe.pt` is
+acquired only through `voxtrix/worker/model_assets.py` (or the packaged
+`GET-VOXTRIX-MODELS.cmd` helper), which fetches the pinned RVC upstream mirror
+artifact and verifies byte count plus SHA-256 before use. Acquire remaining
+assets per docs/GETTING-MODELS.md; `ASSET_MANIFEST.json` records the pins.
 """
 
 GENERATED = {

@@ -25,6 +25,7 @@ def load_module(name, path):
 
 sys.path.insert(0, str(ROOT / "packaging"))
 build_portable = load_module("fluxform_build_portable_test", ROOT / "packaging" / "build_portable.py")
+build_voxtrix_addon = load_module("fluxform_voxtrix_addon_test", ROOT / "packaging" / "build_voxtrix_addon.py")
 release_gate = load_module("fluxform_release_gate_test", ROOT / "packaging" / "release_gate.py")
 release_inventory = load_module("fluxform_release_inventory_test", ROOT / "packaging" / "release_inventory.py")
 
@@ -67,6 +68,27 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     check(not (dest / "engine/__pycache__").exists(), "Python cache stripped")
     check((dest / "engine/heartlink.py").is_file(), "engine source retained")
     check((dest / "assets/ff-icon.png").is_file(), "application asset retained")
+
+    worker = Path(tmp) / "voice-worker"
+    (worker / "rvc_core" / "assets" / "hubert_base").mkdir(parents=True)
+    (worker / "rvc_core" / "assets" / "rmvpe").mkdir(parents=True)
+    for name in ("rvc_worker.py", "model_security.py", "model_assets.py", "rvc_convert.py",
+                 "RVC_REALTIME_VST_LICENSE.txt"):
+        (worker / name).write_text("# test\n", encoding="utf-8")
+    for name in ("RVC_UPSTREAM_LICENSE", "RMVPE_APACHE_LICENSE"):
+        (worker / "rvc_core" / name).write_text("license\n", encoding="utf-8")
+    (worker / "rvc_core" / "assets" / "hubert_base" / "pytorch_model.bin").write_bytes(b"hubert")
+    (worker / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt").write_bytes(b"rmvpe")
+    copied_worker = Path(tmp) / "voxtrix" / "worker"
+    build_voxtrix_addon.copy_worker(worker, copied_worker)
+    check((copied_worker / "model_assets.py").is_file(), "VOXTRIX model helper shipped")
+    check((copied_worker / "rvc_core" / "assets" / "hubert_base" / "pytorch_model.bin").is_file(),
+          "VOXTRIX bundled HuBERT retained")
+    check(not (copied_worker / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt").exists(),
+          "VOXTRIX add-on excludes rmvpe.pt")
+    helper = build_voxtrix_addon.write_model_helper(Path(tmp) / "voxtrix")
+    check("model_assets.py --assets-root" in helper.read_text(encoding="ascii"),
+          "VOXTRIX model helper invokes pinned downloader")
 
 
 def synthetic_candidate(root, checkpoint_free):

@@ -89,9 +89,9 @@ namespace Fluxform
             new DependencyEntry("rmvpe-pitch", "RMVPE pitch extraction model (VOXTRIX)", "audio", true, true,
                 @"voxtrix\worker\rvc_core\assets\rmvpe\rmvpe.pt", 181184272,
                 "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
-                "Unresolved: RVC mirror is tagged MIT but its license file also carries a research-only sentence",
-                "Do not redistribute until the exact rmvpe.pt weight grant is confirmed in writing or a qualified replacement exists.",
-                "RVC project VoiceConversionWebUI distribution channels"),
+                "Apache-2.0 implementation (Dream-High/RMVPE); weight is user-acquired from the pinned RVC upstream mirror and is not asserted as redistributable",
+                "Do not bundle or source-export. Explicit user-initiated download must come from the pinned upstream URL and pass byte/SHA-256 verification before use.",
+                "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/59fba2c8198440c5efa520db869023ca8b12a815/rmvpe.pt"),
         };
 
         internal static string Sha256Of(string path)

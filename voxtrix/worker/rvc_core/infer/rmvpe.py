@@ -1,3 +1,5 @@
+# Modified for FLUXFORM/VOXTRIX integration; original RMVPE implementation is
+# credited to Dream-High/RMVPE under Apache-2.0 (see ../RMVPE_APACHE_LICENSE).
 import os
 from typing import List, Optional, Tuple
 import numpy as np

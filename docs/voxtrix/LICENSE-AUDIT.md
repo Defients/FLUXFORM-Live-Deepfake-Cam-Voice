@@ -8,6 +8,7 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 |---|---|---|
 | DefReal DSP/audio extraction (`voxtrix/native/crates`) | local first-party source (DefReal project) | clear — same owner lineage; verify before external release |
 | RVC upstream inference tree (`voxtrix/worker/rvc_core`) | MIT (liujing04 / 源文雨 / Ftps), `RVC_UPSTREAM_LICENSE` preserved | clear for use/modification; attribution required in product notices |
+| RMVPE implementation (`infer/rmvpe.py` lineage) | Apache-2.0 (Dream-High/RMVPE), `RMVPE_APACHE_LICENSE` preserved | clear for use/modification; modification marker and product notices required |
 | RVCRealtimeVST worker reference (`rvc_worker.py`) | MIT (RVC-BOSS), `RVC_REALTIME_VST_LICENSE.txt` preserved | clear; third-party notices (iPlug2, Steinberg VST3, Xaymar VST2, Roboto) apply only to the VST wrapper we did **not** extract — verify Steinberg notice non-applicability |
 | w-okada voice-changer | MIT — reference only, no code extracted | n/a |
 | pinned libopus runtime (`vendor/opus`) | BSD-3-Clause (Xiph.Org), license file vendored | clear with notice inclusion |
@@ -27,7 +28,7 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 | scipy 1.13.1 / numba 0.68.1 | BSD | OK |
 | ~~praat-parselmouth 0.4.5~~ | **GPLv3** | **excluded**: the only usage (pm/harvest F0 path) was removed from vendored `infer/rtrvc.py` on 2026-12-01. The dev runtime still has it installed; the production runtime packaging must omit it and CI should assert the wheel is absent. |
 
-## Model/asset licensing — HARD BLOCKERS
+## Model/asset licensing — current disposition
 
 1. **ContentVec-500 encoder (`assets/hubert_base/pytorch_model.bin`, sha256 cc8c20f4…)** —
    not Facebook HuBERT. Tensor identity with upstream `checkpoint_best_legacy_500.pt` is
@@ -35,16 +36,18 @@ Status: **not cleared for redistribution**. This is the current inventory with b
    Engineering disposition is **MIT-with-attribution**, subject to owner release-license
    sign-off. This is evidence, not legal advice.
 2. **RMVPE (`assets/rmvpe/rmvpe.pt`, sha256 6d62215f…)** — byte-identical to the
-   `lj1995/VoiceConversionWebUI` mirror artifact, but that mirror's license file is
-   internally conflicting (MIT text plus a Chinese research-only restriction) and does not
-   name RMVPE. Dream-High/RMVPE Apache-2.0 covers code, not proven weight redistribution.
-   **Redistribution remains blocked pending written clarification or replacement.**
+   pinned `lj1995/VoiceConversionWebUI` mirror artifact. Dream-High/RMVPE Apache-2.0
+   covers the vendored implementation; the weight itself is not asserted as
+   redistributable. **Disposition: not bundled or source-exported.** The packaged
+   `GET-VOXTRIX-MODELS.cmd`/`model_assets.py` helper performs an explicit
+   user-initiated download from the pinned upstream URL and verifies byte count
+   plus SHA-256 before atomically installing it.
 3. **User voice models** (`model.pth` + Faiss index) — user-supplied local artifacts.
    Redistribution rights belong to model authors; product must treat them as user data,
    never bundle them, and the security boundary must treat them as untrusted input.
    The separately designated `voxtrix/voices/deffy` starter voice is the only bundled
-   voice payload; its provenance/terms still require release-owner attestation before
-   public redistribution.
+   voice payload; the owner has attested it is their voice and granted redistribution
+   permission for the VOXTRIX add-on.
 4. **libsndfile binary** inside soundfile wheels is LGPL-2.1 — dynamic linking is compliant
    but notices and relinkability must be preserved in packaging.
 
@@ -74,11 +77,12 @@ Status: **not cleared for redistribution**. This is the current inventory with b
 
 - LA-1: owner release-license sign-off for MIT-with-attribution ContentVec-500
   redistribution (artifact identity and license evidence now recorded).
-- LA-2: RMVPE written license clarification or replacement (artifact identity now proven;
-  the mirror license remains contradictory).
+- LA-2: resolved for release packaging by **non-redistribution**: `rmvpe.pt` is excluded
+  from source and add-on payloads and acquired only through the pinned, hash-verified
+  user-initiated runtime download path.
 - LA-3: audit transformers' loading path for `pytorch_model.bin` (ensure no unrestricted
   pickle fallback inside `from_pretrained` for this asset; prefer conversion to safetensors).
-- LA-4: product notices file aggregating all attribution (RVC MIT, RVCRealtimeVST MIT, opus BSD,
-  transformers Apache NOTICE, libsndfile LGPL, others).
+- LA-4: product notices file aggregating all attribution (RVC MIT, Dream-High RMVPE Apache-2.0,
+  RVCRealtimeVST MIT, opus BSD, transformers Apache NOTICE, libsndfile LGPL, others).
 - LA-5: CI check that GPLv3/LGPL-static components are absent from the shipped runtime.
 - LA-6: full SBOM generation for runtime-dev once the production package set is frozen.

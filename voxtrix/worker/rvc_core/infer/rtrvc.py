@@ -1,3 +1,6 @@
+# Modified for FLUXFORM/VOXTRIX integration; RVC-Project attribution is retained
+# in ../RVC_UPSTREAM_LICENSE.
+import os
 import traceback
 from time import time as ttime
 import faiss
@@ -186,10 +189,15 @@ class RVC:
     def get_f0_rmvpe(self, x, f0_up_key):
         if hasattr(self, "model_rmvpe") == False:
             from infer.rmvpe import RMVPE
+            from model_assets import ensure_rmvpe_asset
 
             printt(i18n("正在加载RMVPE模型"))
+            asset = ensure_rmvpe_asset(
+                RVC_CORE_ROOT / "assets",
+                allow_download=os.environ.get("FLUXFORM_MODEL_DOWNLOADS") == "1",
+            )
             self.model_rmvpe = RMVPE(
-                str(RVC_CORE_ROOT / "assets" / "rmvpe" / "rmvpe.pt"),
+                str(asset),
                 is_half=self.is_half,
                 device=self.device,
             )

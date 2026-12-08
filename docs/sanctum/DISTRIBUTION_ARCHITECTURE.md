@@ -38,10 +38,12 @@ inactive (`use_mask=false` in every shipped configuration — neither file is
 ever loaded at runtime).
 
 ### Layer D — VOXTRIX add-on (optional)
-Independent zip. RVC-core code (MIT) + native host. ContentVec/RMVPE weights are
-`CLEARED_WITH_OBLIGATIONS` pending byte-identification; until that verification
-completes they are treated as user-acquired. User `.pth`/`.index` voice models
-remain user-controlled data, never shipped.
+Independent zip. RVC-core code (MIT) + native host + owner-attested `deffy`
+starter voice. ContentVec is `CLEARED_WITH_OBLIGATIONS` pending owner sign-off.
+`rmvpe.pt` is never shipped; the packaged helper performs an explicit
+user-initiated download from the pinned RVC upstream mirror and verifies bytes
+and SHA-256 before use. User `.pth`/`.index` voice models remain user-controlled
+data, never shipped.
 
 ### Layer E — Compatibility runtimes
 The NEXUS dependency table is data-driven (`engine/dependencies.py` +

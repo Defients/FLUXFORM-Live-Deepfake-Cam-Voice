@@ -41,8 +41,8 @@ Notes:
 | Artifact | SHA-256 (pinned in `assets/ASSET_MANIFEST.json`) | Public terms | Classification | Disposition |
 |---|---|---|---|---|
 | `hubert_base/pytorch_model.bin` (189,206,711 B) | `cc8c20f4…2ef5` | ContentVec-500, tensor-identical to upstream `checkpoint_best_legacy_500.pt`; upstream project license MIT | **eligible-with-obligations** | MIT attribution required; owner release-license sign-off still required. |
-| `rmvpe/rmvpe.pt` (181,184,272 B) | `6d62215f…c193` | Byte-identical to RVC mirror artifact, but mirror license file is internally conflicting (MIT text plus research-only sentence) and does not name RMVPE | **unverified / blocked** | Never shipped until written confirmation or qualified replacement (LA-2). |
-| `voxtrix/voices/deffy/deffy.pth` (57,577,722 B) + `deffy.index` (352,278,219 B) | `c8db495c…38f3` / `9acfeadd…6397` | Owner-designated starter-voice bundle; provenance/terms require release-owner attestation | **release input / unverified** | Copied into the VOXTRIX add-on payload; not source-exported and not cleared for public redistribution without attestation. |
+| `rmvpe/rmvpe.pt` (181,184,272 B) | `6d62215f…c193` | RVC upstream mirror artifact; implementation Apache-2.0 but weight redistribution is not asserted | **user-acquired** | Never shipped or source-exported. `model_assets.py`/`GET-VOXTRIX-MODELS.cmd` downloads only on explicit user action from the pinned upstream URL and verifies byte count + SHA-256 before use. |
+| `voxtrix/voices/deffy/deffy.pth` (57,577,722 B) + `deffy.index` (352,278,219 B) | `c8db495c…38f3` / `9acfeadd…6397` | Owner-created starter voice; owner has granted redistribution permission | **release input / owner-attested** | May be copied into the VOXTRIX add-on payload; remains excluded from source export. Record owner attestation before public redistribution. |
 | User voice models (`model.pth` + Faiss `.index`) | user-specific | Rights belong to model authors | **user data** | Treated as private local user data; never bundled, referenced by path only. |
 
 ## Vendored source code
@@ -52,6 +52,7 @@ Notes:
 | DOT framework snapshot (`vendor/dot/src`, `configs`, `scripts`) | BSD 3-Clause (Sensity B.V.), `vendor/dot/LICENSE` | **eligible-with-obligations** | Shipped in-repo; license retained. |
 | FLUXREFINE RC3 overlay (`vendor/fluxrefine/rc3`) | FLUXFORM first-party | **eligible** | Shipped in-repo; hash manifests retained. |
 | RVC upstream extraction (`voxtrix/worker/rvc_core` code) | MIT (`RVC_UPSTREAM_LICENSE`) | **eligible-with-obligations** | Shipped in-repo minus `assets/` weights. |
+| RMVPE implementation (`infer/rmvpe.py` lineage) | Apache-2.0 (`RMVPE_APACHE_LICENSE`, Dream-High/RMVPE) | **eligible-with-obligations** | Shipped in-repo; modification marker retained. The `rmvpe.pt` weight remains user-acquired and is not shipped. |
 | RVCRealtimeVST worker reference (`rvc_worker.py` lineage) | MIT (`RVC_REALTIME_VST_LICENSE.txt`) | **eligible-with-obligations** | Shipped. |
 | Opus vendored source (`voxtrix/native/vendor/opus`) | BSD 3-Clause (Xiph.Org) | **eligible-with-obligations** | Shipped. |
 | praat-parselmouth | GPLv3 | **excluded** | Removed from `infer/rtrvc.py` F0 path; must never enter a shipped runtime. CI asserts absence. |
@@ -90,7 +91,7 @@ Notes:
 |---|---|
 | Source repository (everything in this git tree) | **not uniformly open-source / conditionally publishable** — first-party code is Apache-2.0, but vendored SimSwap/NVIDIA layers are non-commercial restricted and GPEN restoration implementation is excluded as permission-required |
 | Portable binary archive (runtime + DOT/RC3 + checkpoints) | **private** — checkpoint redistribution unresolved; CUDA counsel review pending |
-| VOXTRIX add-on archive | **private** — RMVPE weight redistribution and the deffy starter-voice grant remain unresolved; ContentVec is MIT-with-obligations |
+| VOXTRIX add-on archive | **conditional** — RMVPE is no longer shipped (user-acquired verified download); the owner-attested deffy starter voice may be bundled, while ContentVec attribution/sign-off and CUDA/cuDNN redistribution review remain outstanding |
 | Checkpoints | **user-acquired**, hash-verified, never distributed |
 
 

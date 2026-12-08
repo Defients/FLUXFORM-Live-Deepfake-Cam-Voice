@@ -54,6 +54,17 @@ rights review and, where necessary, permission from the relevant owners.
 Use only consented imagery, disclose synthetic/transformed video, and follow
 applicable law and platform rules.
 
+VOXTRIX / AUDIO COMPONENTS
+The optional VOXTRIX add-on is a separate payload. Vendored RVC-Project source
+retains its MIT license in voxtrix\worker\rvc_core\RVC_UPSTREAM_LICENSE; the
+RVCRealtimeVST worker reference retains its MIT notice in
+voxtrix\worker\RVC_REALTIME_VST_LICENSE.txt; the Dream-High RMVPE
+implementation is Apache-2.0 and its license is
+voxtrix\worker\rvc_core\RMVPE_APACHE_LICENSE. The rmvpe.pt weight is not
+source-exported; when enabled by the user it is acquired from the pinned RVC
+upstream mirror and hash-verified before use. User voice models and indexes are
+private local data and are never bundled.
+
 The package does not include personal avatars, personal profiles, camera IDs,
 OBS, an installer, or a virtual camera driver. The included demo avatar is
 locally generated synthetic artwork for privacy-safe startup testing.

@@ -1,10 +1,13 @@
 # Obtaining FLUXFORM model checkpoints
 
-FLUXFORM does not distribute model checkpoints. Several upstream artifacts
-carry non-commercial or unresolved redistribution terms, so the supported
-workflow is: **you lawfully acquire the exact artifacts, drop them into the
-expected folders, and FLUXFORM verifies them by SHA-256 before anything
-runs.** Wrong or tampered files are refused with an actionable error.
+FLUXFORM does not distribute visual-pipeline checkpoints or the RMVPE pitch
+weight. Several upstream artifacts carry non-commercial or unresolved
+redistribution terms, so the supported workflow is: **you lawfully acquire the
+exact artifacts, drop them into the expected folders, and FLUXFORM verifies
+them by SHA-256 before anything runs.** Wrong or tampered files are refused
+with an actionable error. The optional VOXTRIX add-on may separately bundle the
+owner-attested `deffy` starter voice and ContentVec once its release sign-off is
+recorded.
 
 > You are responsible for complying with each upstream license — several
 > checkpoints are non-commercial research artifacts. Review
@@ -27,11 +30,13 @@ License-position corrections established by the SANCTUM provenance audit
   research with modified configurations.
 - VOXTRIX's `hubert_base` weights are actually **ContentVec 500-class** (MIT),
   not Facebook HuBERT — redistribution position is far stronger than previously
-  recorded. RMVPE is byte-identical to the RVC mirror artifact, but that mirror
-  license file is internally conflicting (MIT text plus a research-only
-  sentence), so RMVPE redistribution remains blocked pending written
-  clarification or replacement. ContentVec tensor identity is proven;
-  MIT attribution and owner release sign-off are required.
+  recorded. ContentVec tensor identity is proven; MIT attribution and owner
+  release sign-off are required.
+- The RMVPE implementation is Apache-2.0 (Dream-High/RMVPE) and the vendored
+  inference glue is MIT (RVC-Project). The `rmvpe.pt` weight is **not bundled
+  or source-exported**. The supported path is an explicit user-initiated fetch
+  from the pinned RVC upstream mirror, followed by byte/SHA-256 verification
+  before load.
 - GPEN carries **no license** upstream; acquisition is personal-use-only and
   FLUXFORM can never bundle it. The GFPGAN migration roadmap lives in
   `docs/sanctum/BACKEND_INDEPENDENCE_ROADMAP.md`.
@@ -69,7 +74,24 @@ Place these under `voxtrix/worker/rvc_core/assets/`:
 | Expected path | SHA-256 | Role |
 |---|---|---|
 | `hubert_base/pytorch_model.bin` | `cc8c20f4b90a520757260197a3ff2505705a7adbd20ad9eeaa4e1a9b38442ef5` | HuBERT/ContentVec feature extractor |
-| `rmvpe/rmvpe.pt` | `6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193` | RMVPE pitch extractor |
+| `rmvpe/rmvpe.pt` | `6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193` | RMVPE pitch extractor — user-acquired cache |
+
+`rmvpe.pt` must not be committed or bundled. In a packaged VOXTRIX add-on,
+run `voxtrix\GET-VOXTRIX-MODELS.cmd`. In a development checkout, run:
+
+```powershell
+runtime\python.exe voxtrix\worker\model_assets.py --assets-root voxtrix\worker\rvc_core\assets --download-rmvpe
+```
+
+The helper downloads the pinned RVC upstream artifact:
+
+```text
+https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/59fba2c8198440c5efa520db869023ca8b12a815/rmvpe.pt
+```
+
+It verifies **181,184,272 bytes** and the SHA-256 above before atomically
+installing the file. Manual placement remains supported if the file already
+matches the pin exactly; mismatched files are refused.
 
 Plus the small companion configs (`config.json`,
 `preprocessor_config.json`) from the same source.

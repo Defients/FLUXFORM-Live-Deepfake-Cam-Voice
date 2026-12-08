@@ -9,8 +9,8 @@ How FLUXFORM is separated for publication, and how releases work.
 | 1 | FLUXFORM application source (`src/`, `engine/`, `voxtrix/`, `packaging/`, `tests/`, docs) | this repository | yes — Apache-2.0 |
 | 2 | Redistributable vendored source (DOT BSD-3, RC3, RVC MIT, opus BSD) | `vendor/`, `voxtrix/` in this repo | yes — upstream licenses retained |
 | 3 | Runtime dependencies (Python, CUDA/PyTorch wheels, MediaPipe assets) | portable build input; user/CI-provided | acquired, not committed |
-| 4 | Model checkpoints (SimSwap/ArcFace/BiSeNet/GPEN/RetinaFace, HuBERT/RMVPE) | `vendor/dot/saved_models/`, `voxtrix/worker/rvc_core/assets/` — hash-verified | user-acquired, never distributed |
-| 5 | Optional components (VOXTRIX add-on payload, including the designated deffy starter voice) | separate archive + install | gated release |
+| 4 | Model checkpoints (SimSwap/ArcFace/BiSeNet/GPEN/RetinaFace, `rmvpe.pt`) | `vendor/dot/saved_models/`, `voxtrix/worker/rvc_core/assets/` — hash-verified | user-acquired, never distributed |
+| 5 | Optional components (VOXTRIX add-on payload: code/runtime, ContentVec and the designated owner-attested deffy starter voice) | separate archive + install | gated release |
 | 6 | User data (identities, faces, voice models, profiles, settings) | app-created local folders | private, never shipped |
 | 7 | Generated distributions (portable archives, multipart assets) | `artifacts/candidates/` | releases only via the gate |
 | 8 | Private dev artifacts (`recovery/`, `audit-out/`, `diagnostics/`, machine config) | working tree only | never published |
@@ -66,10 +66,11 @@ pass, in order:
 5. **Owner authorization** — a human publishes. No automated workflow may
    publish an unvalidated or ineligible release.
 
-Current status: visual checkpoint redistribution, RMVPE weight redistribution,
-the deffy starter-voice grant and CUDA/cuDNN packaging review remain unresolved,
-so binary archives remain **private** even when technically validated. See
-DEPENDENCY-ELIGIBILITY.md.
+Current status: visual checkpoint redistribution and CUDA/cuDNN packaging
+review remain unresolved. RMVPE is not bundled — it is a pinned,
+hash-verified, user-initiated runtime download — and the deffy starter voice is
+owner-attested. Binary archives therefore remain **private/conditional** until
+the remaining redistribution review is completed. See DEPENDENCY-ELIGIBILITY.md.
 
 ## Optimizations already in the pipeline
 

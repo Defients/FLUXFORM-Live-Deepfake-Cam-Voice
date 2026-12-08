@@ -11,6 +11,8 @@ Vendored components retained under their own licenses:
 - DOT (Sensity B.V.) — BSD 3-Clause, vendor/dot/LICENSE
 - Retrieval-based Voice Conversion (RVC-Project upstream extraction) — MIT,
   voxtrix/worker/rvc_core/RVC_UPSTREAM_LICENSE
+- RMVPE pitch-estimation implementation (Dream-High/RMVPE) — Apache-2.0,
+  voxtrix/worker/rvc_core/RMVPE_APACHE_LICENSE
 - RVCRealtimeVST worker reference (RVC-BOSS) — MIT,
   voxtrix/worker/RVC_REALTIME_VST_LICENSE.txt
 - Opus (Xiph.Org) — BSD 3-Clause, voxtrix/native/vendor/opus

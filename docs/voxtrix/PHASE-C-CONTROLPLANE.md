@@ -55,7 +55,9 @@ is written conservatively to match.
 4. **Worker crash restart** policy not yet implemented in the bridge thread (host reports
    failed state; manual restart required).
 5. **GPU contention** with the visual pipeline unmeasured — both engines on one RTX 4060 Ti.
-6. HuBERT/RMVPE weight licensing (LICENSE-AUDIT LA-1/LA-2) remains a hard release blocker.
+6. HuBERT/ContentVec owner sign-off and CUDA redistribution review remain open;
+   RMVPE is no longer shipped and is user-acquired through the pinned verified
+   helper documented in LICENSE-AUDIT/GETTING-MODELS.
 
 ## UX integration (2026-12-01, later pass)
 
@@ -136,5 +138,6 @@ Remaining boundaries are unchanged and must not be overstated: real capture endp
 remain environment-blocked here; virtual-cable receiver behavior, long-run hardware
 stability, GPU contention and end-to-end lip-sync are not validated by the synthetic
 test. The portable tree is still not a self-contained voice runtime package; parent-walk
-discovery of the development tree is not portable validation. HuBERT/RMVPE weight
-licensing remains a hard release blocker.
+discovery of the development tree is not portable validation. HuBERT/ContentVec
+owner sign-off remains open; RMVPE is no longer shipped and is user-acquired via
+the pinned verified helper.

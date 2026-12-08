@@ -8,6 +8,10 @@ Primary bundled open-source components include Python 3.8 (PSF license family), 
 
 DOT by Sensity B.V. is BSD 3-Clause. FLUXREFINE RC3, CAMTRIX, NEOTRIX and the PORTAL bridge are private local integration work. Microsoft .NET Framework/WinForms and the NVIDIA driver are system-provided rather than bundled. CUDA/cuDNN binary libraries are bundled through the PyTorch cu118 wheel dependency set. NVIDIA EULAs identify many runtime/math library DLLs as distributable only when the host application and notice requirements are satisfied; exact applicability to this repackaged wheel set requires counsel review before public release.
 
+VOXTRIX ATTRIBUTION NOTICE
+
+The optional VOXTRIX add-on contains code derived from RVC-Project (MIT; see voxtrix/worker/rvc_core/RVC_UPSTREAM_LICENSE), an RMVPE implementation derived from Dream-High/RMVPE (Apache-2.0; see voxtrix/worker/rvc_core/RMVPE_APACHE_LICENSE), an RVCRealtimeVST worker reference (MIT; see voxtrix/worker/RVC_REALTIME_VST_LICENSE.txt), and vendored Opus (BSD-3-Clause). The rmvpe.pt weight is not bundled or source-exported; it is obtained only through an explicit user-initiated download from the pinned RVC upstream mirror and verified by byte count and SHA-256 before use. The bundled deffy starter voice is owner-created and owner-attested.
+
 UI FONT NOTICE
 
 Creature Display is bundled for FLUXFORM interface typography under maintainer-attested secured rights. The embedded font metadata references the Prototype upstream notice and requires Prototype.txt to accompany redistribution; that exact notice is retained at src/Resources/Prototype.txt and staged beside assets/fonts/creature.ttf. Preserve it in downstream copies.

@@ -737,9 +737,14 @@ namespace Fluxform
             if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_security.py")))
                 return "The VOXTRIX worker fileset is incomplete: model_security.py is missing. Acoustic presence can still run.";
             if (!Directory.Exists(VoiceCore)) return "The vendored RVC core is missing: " + VoiceCore + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
-            if (!File.Exists(Path.Combine(VoiceCore, "assets", "hubert_base", "pytorch_model.bin")) ||
-                !File.Exists(Path.Combine(VoiceCore, "assets", "rmvpe", "rmvpe.pt")))
-                return "The VOXTRIX voice inference assets are incomplete. Acoustic presence can still run. HuBERT and RMVPE are required only for conversion.";
+            if (!File.Exists(Path.Combine(VoiceCore, "assets", "hubert_base", "pytorch_model.bin")))
+                return "The VOXTRIX HuBERT/ContentVec extraction asset is missing. Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
+            if (!File.Exists(Path.Combine(VoiceCore, "assets", "rmvpe", "rmvpe.pt")))
+            {
+                if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_assets.py")))
+                    return "The RMVPE pitch weight is not cached and the model download helper is missing. Reinstall the optional voice add-on.";
+                return "The RMVPE pitch weight is not cached. Run voxtrix\\GET-VOXTRIX-MODELS.cmd for a verified runtime download, or set FLUXFORM_MODEL_DOWNLOADS=1 before an explicit model download.";
+            }
             return null;
         }
 

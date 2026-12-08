@@ -41,10 +41,10 @@ explicit owner resolution; nothing here has been externally acted upon.
    honest modular core, wait for a successor, or keep source private.
 4. **CUDA redistribution** — counsel review of NVIDIA EULA for wheel-bundled
    CUDA in the portable runtime; fallback is installer-time pip provisioning.
-5. **ContentVec/RMVPE weight bundling** — now that artifact identity is proven,
-   decide separately: sign off MIT-with-attribution ContentVec redistribution,
-   obtain written RMVPE clarification or approve a replacement, and attest or
-   exclude the deffy starter voice.
+5. **ContentVec bundling** — artifact identity is proven; decide whether to
+   sign off MIT-with-attribution ContentVec redistribution. RMVPE is handled by
+   non-redistribution plus pinned user download, and the deffy starter voice is
+   owner-attested.
 6. **Non-commercial posture of the distribution** — SimSwap/ArcFace user-acquired
    checkpoints are non-commercial artifacts. The application must never be sold
    or bundled in a commercial offering while those dependencies are in use.
