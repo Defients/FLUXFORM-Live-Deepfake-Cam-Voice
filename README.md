@@ -141,6 +141,14 @@ reassembly plus `packaging/assemble_release_asset.py` verification is
 documented in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). Releases are
 unsigned; verify the published SHA-256 sums.
 
+**Complete bundle mirror:** `FLUXFORM-Complete-v1.0.1-Win64.zip` merges the
+base core and the VOXTRIX add-on into one extract-and-run archive — no
+multipart assembly — mirrored on the owner's
+[Google Drive](https://drive.google.com/file/d/1uliy7IzISDZmmMFxxNsV81lhI37Y6HVX/view?usp=sharing).
+It always includes the voice runtime; there is currently **no base-only
+variant** on that channel. Build artifact: 6,590,076,396 bytes, SHA-256
+`c1f3c73c694cd5f707eeac385bbdd2062c7c17d08f5362432947532126982340`.
+
 Then install checkpoints through **Settings → FLUX//NEXUS**: each artifact is
 verified against its pinned SHA-256 before it is installed, and a mismatch is
 never installed.
