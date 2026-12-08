@@ -18,6 +18,26 @@ explicit owner resolution; nothing here has been externally acted upon.
 | Restoration absence behavior | conservative fail-closed startup/refusal; no restoration-absent degraded transformation mode was enabled |
 | Core candidate evidence | `core-win64-20261206T042428Z` passed 10/10 public-core validation steps; inference steps were explicitly skipped, not fabricated |
 
+## v1.0.1 public launch — owner decisions (2026-12-08)
+
+Decisions taken by the owner in the FLUXFORM.LIVE launch-update thread. They
+resolve or supersede the numbered items referenced below.
+
+| Question | Owner decision |
+|---|---|
+| Publish the checkpoint-free public core now? | **Publish.** v1.0.1 source public at `github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice`; base archive download activated. |
+| Publish despite unresolved CUDA/cuDNN redistribution counsel review? | **Yes, publish anyway.** Owner accepts responsibility — an owner risk decision, not legal/engineering clearance; public materials must disclose rather than hide it. |
+| Publish the VOXTRIX add-on despite incomplete validation? | **Yes, publish anyway**, as a clearly labelled public preview. |
+| Download channel | GitHub Release `v1.0.1` multipart assets (owner-created release; `gh` was unavailable locally). |
+| Presentation | Both packages labelled public preview; checkpoint-free limitation prominent on the website. |
+| Operations boundary in that thread | Local preparation only — no push, no production deployment. |
+
+Engineering record note: these decisions resolve *publication timing* (item 3),
+*CUDA redistribution* (item 4 — as owner risk acceptance, not counsel review)
+and *ContentVec bundling sign-off* (item 5). The underlying license facts are
+unchanged: the combined work remains mixed-license/non-commercial in posture,
+and nothing here may be represented as legal clearance.
+
 ## Requiring owner decision
 
 1. **Restoration successor candidate acquisition** — the benchmark/capture
@@ -34,17 +54,20 @@ explicit owner resolution; nothing here has been externally acted upon.
    may transform without neural restoration as an explicitly labelled degraded
    mode. Current behavior is conservative refusal/fail-closed operation. This
    is a product/trust decision, not merely an engineering switch.
-3. **Publication timing** — the export is now mechanically clean with respect
-   to the GPEN restoration implementation boundary, but the combined source
-   still contains non-commercial SimSwap/NVIDIA-derived material and the public
-   core cannot perform full transformation. Decide whether to publish that
-   honest modular core, wait for a successor, or keep source private.
-4. **CUDA redistribution** — counsel review of NVIDIA EULA for wheel-bundled
-   CUDA in the portable runtime; fallback is installer-time pip provisioning.
-5. **ContentVec bundling** — artifact identity is proven; decide whether to
-   sign off MIT-with-attribution ContentVec redistribution. RMVPE is handled by
-   non-redistribution plus pinned user download, and the deffy starter voice is
-   owner-attested.
+3. **Publication timing** — **RESOLVED 2026-12-08: publish now** (see the
+   launch-decisions table above). Original text: the export is now mechanically
+   clean with respect to the GPEN restoration implementation boundary, but the
+   combined source still contains non-commercial SimSwap/NVIDIA-derived
+   material and the public core cannot perform full transformation.
+4. **CUDA redistribution** — **RESOLVED 2026-12-08 as owner risk acceptance
+   (publish anyway); counsel review never performed.** Original text: counsel
+   review of NVIDIA EULA for wheel-bundled CUDA in the portable runtime;
+   fallback is installer-time pip provisioning.
+5. **ContentVec bundling** — **RESOLVED 2026-12-08: signed off by owner
+   publication of the v1.0.1 add-on.** Original text: artifact identity is
+   proven; decide whether to sign off MIT-with-attribution ContentVec
+   redistribution. RMVPE is handled by non-redistribution plus pinned user
+   download, and the deffy starter voice is owner-attested.
 6. **Non-commercial posture of the distribution** — SimSwap/ArcFace user-acquired
    checkpoints are non-commercial artifacts. The application must never be sold
    or bundled in a commercial offering while those dependencies are in use.

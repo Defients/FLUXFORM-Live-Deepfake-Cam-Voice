@@ -90,8 +90,8 @@ Notes:
 | Layer | Public status |
 |---|---|
 | Source repository (everything in this git tree) | **not uniformly open-source / conditionally publishable** — first-party code is Apache-2.0, but vendored SimSwap/NVIDIA layers are non-commercial restricted and GPEN restoration implementation is excluded as permission-required |
-| Portable binary archive (runtime + DOT/RC3 + checkpoints) | **private** — checkpoint redistribution unresolved; CUDA counsel review pending |
-| VOXTRIX add-on archive | **conditional** — RMVPE is no longer shipped (user-acquired verified download); the owner-attested deffy starter voice may be bundled, while ContentVec attribution/sign-off and CUDA/cuDNN redistribution review remain outstanding |
+| Portable binary archive (runtime + DOT/RC3, checkpoint-free) | **owner-authorized public preview since v1.0.1 (2026-12-08)** — published at owner risk despite unresolved CUDA counsel review; unsigned; visual checkpoints remain user-acquired and are not inside the archive |
+| VOXTRIX add-on archive | **owner-authorized public preview since v1.0.1 (2026-12-08)** — RMVPE is not shipped (user-acquired verified download); the owner-attested deffy starter voice is bundled; ContentVec redistribution was signed off by the owner's publication decision; hardware/end-to-end validation remains incomplete |
 | Checkpoints | **user-acquired**, hash-verified, never distributed |
 
 

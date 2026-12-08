@@ -99,8 +99,28 @@ verifies every checkpoint by SHA-256 at startup, so supplying your own
 lawfully acquired weights is a first-class workflow — see
 [docs/GETTING-MODELS.md](docs/GETTING-MODELS.md).
 
-Prebuilt portable binaries are distributed separately once each artifact
-clears the release gate. See [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
+### Current release — v1.0.1 public preview
+
+Owner-authorized public previews are on
+[GitHub Releases](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/tag/v1.0.1):
+
+- **`FLUXFORM-Portable-Win64.zip`** (multipart) — the checkpoint-free core
+  portable tree. **It is not a ready-to-transform deepfake bundle:** visual
+  inference checkpoints are user-acquired and the permission-restricted GPEN
+  restoration implementation is absent, so the legacy visual transformation
+  path refuses to run (fail-closed) in this core — importing checkpoints alone
+  cannot enable it.
+- **`FLUXFORM-VOXTRIX-Addon-Win64.zip`** (multipart) — the optional voice
+  runtime layered onto the base tree, including the owner-attested deffy
+  starter voice. `rmvpe.pt` is not bundled; use `GET-VOXTRIX-MODELS.cmd` for
+  the pinned, hash-verified download. Hardware/end-to-end validation is
+  incomplete.
+
+Both archives are unsigned; verify the published SHA-256 sums. The v1.0.1
+activation is an owner risk decision — the CUDA/cuDNN redistribution review
+remains unresolved as a counsel matter. See
+[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) for multipart assembly
+instructions and the release-gate evidence chain.
 
 ### Public-core restoration status
 

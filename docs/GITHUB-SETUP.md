@@ -2,6 +2,12 @@
 
 Exact procedure for uploading this repository and operating releases.
 
+> **Status 2026-12-08:** the repository exists at
+> `https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice` with v1.0.1
+> source and owner-created release assets. Sections 1-3 are kept as the exact
+> refresh procedure for future exports; the website link-up (section 5) is
+> done for v1.0.1.
+
 ## 1. Stage the publication export (from the private working tree)
 
 ```powershell
@@ -72,6 +78,8 @@ GPU (see `.github/workflows/`).
 
 ## 5. Website link-up (FLUXFORM.LIVE)
 
-The website keeps its own hosting. Once the repo is public, the only
-required changes are adding the source link and, when releases exist,
-download URLs + checksums. Do not wire unapproved or fictional links.
+Done for v1.0.1 (2026-12-08): the website links the public source repository
+and renders exact multipart download URLs plus checksums for the base core
+and VOXTRIX add-on as public previews. For future releases, update
+`FLUXFORM.LIVE/src/config/release.ts` with exact bytes/SHA-256 metadata only —
+never wire unapproved or fictional links. The website keeps its own hosting.

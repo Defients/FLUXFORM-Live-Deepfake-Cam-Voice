@@ -19,6 +19,14 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
+PUBLIC-CORE STATUS (v1.0.1)
+This portable tree is the checkpoint-free public core. Visual inference
+checkpoints are user-acquired and never bundled, and the permission-restricted
+GPEN restoration implementation is absent. The legacy visual transformation
+path therefore refuses to run in this core, and importing checkpoints alone
+cannot enable it. That refusal is deliberate fail-closed behavior, not a
+broken installation.
+
 SYSTEM REQUIREMENTS
 • Windows x64.
 • A user-writable folder for the complete portable tree.
@@ -227,8 +235,12 @@ LICENSING AND DISTRIBUTION
 License and provenance restrictions are material. Read THIRD-PARTY.txt before
 copying or sharing this package. FLUXFORM's original code, third-party code,
 model checkpoints, runtimes, fonts, artwork and demonstration assets do not all
-share one license. This release candidate remains private/non-commercial unless
-and until the documented upstream redistribution questions are resolved.
+share one license. This package is owner-authorized for public distribution as
+a public preview. That authorization is not legal clearance: CUDA/cuDNN
+redistribution review remains unresolved as a counsel matter, visual
+checkpoints remain user-acquired/non-commercial artifacts, and the combined
+work must never be sold or used commercially while those non-commercial
+dependencies are in use.
 
 SUPPORT
 Project maintainer: https://deffy.me

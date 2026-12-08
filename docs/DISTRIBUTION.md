@@ -10,7 +10,7 @@ How FLUXFORM is separated for publication, and how releases work.
 | 2 | Redistributable vendored source (DOT BSD-3, RC3, RVC MIT, opus BSD) | `vendor/`, `voxtrix/` in this repo | yes — upstream licenses retained |
 | 3 | Runtime dependencies (Python, CUDA/PyTorch wheels, MediaPipe assets) | portable build input; user/CI-provided | acquired, not committed |
 | 4 | Model checkpoints (SimSwap/ArcFace/BiSeNet/GPEN/RetinaFace, `rmvpe.pt`) | `vendor/dot/saved_models/`, `voxtrix/worker/rvc_core/assets/` — hash-verified | user-acquired, never distributed |
-| 5 | Optional components (VOXTRIX add-on payload: code/runtime, ContentVec and the designated owner-attested deffy starter voice) | separate archive + install | gated release |
+| 5 | Optional components (VOXTRIX add-on payload: code/runtime, ContentVec and the designated owner-attested deffy starter voice) | separate archive + install | owner-authorized public preview since v1.0.1 |
 | 6 | User data (identities, faces, voice models, profiles, settings) | app-created local folders | private, never shipped |
 | 7 | Generated distributions (portable archives, multipart assets) | `artifacts/candidates/` | releases only via the gate |
 | 8 | Private dev artifacts (`recovery/`, `audit-out/`, `diagnostics/`, machine config) | working tree only | never published |
@@ -66,11 +66,17 @@ pass, in order:
 5. **Owner authorization** — a human publishes. No automated workflow may
    publish an unvalidated or ineligible release.
 
-Current status: visual checkpoint redistribution and CUDA/cuDNN packaging
-review remain unresolved. RMVPE is not bundled — it is a pinned,
-hash-verified, user-initiated runtime download — and the deffy starter voice is
-owner-attested. Binary archives therefore remain **private/conditional** until
-the remaining redistribution review is completed. See DEPENDENCY-ELIGIBILITY.md.
+Current status (2026-12-08): the owner has authorized public distribution of
+the v1.0.1 checkpoint-free core and VOXTRIX add-on as **public previews** on
+GitHub Release `v1.0.1` (`github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice`).
+Visual checkpoint redistribution is unchanged (user-acquired, never bundled)
+and the CUDA/cuDNN redistribution review remains unresolved as a counsel
+matter — the owner accepted that risk explicitly, which is not legal
+clearance. Both archives are unsigned; verify the published SHA-256 sums.
+RMVPE is not bundled — it is a pinned, hash-verified, user-initiated runtime
+download — and the deffy starter voice is owner-attested. VOXTRIX
+hardware/end-to-end validation remains incomplete. See
+DEPENDENCY-ELIGIBILITY.md and docs/sanctum/OWNER_DECISIONS.md.
 
 ## Optimizations already in the pipeline
 
