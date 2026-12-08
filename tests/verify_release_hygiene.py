@@ -84,7 +84,8 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     check((copied_worker / "model_assets.py").is_file(), "VOXTRIX model helper shipped")
     check((copied_worker / "rvc_core" / "assets" / "hubert_base" / "pytorch_model.bin").is_file(),
           "VOXTRIX bundled HuBERT retained")
-    check(not (copied_worker / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt").exists(),
+    check((copied_worker / "rvc_core" / "assets" / "rmvpe").is_dir() and
+          not (copied_worker / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt").exists(),
           "VOXTRIX add-on excludes rmvpe.pt")
     helper = build_voxtrix_addon.write_model_helper(Path(tmp) / "voxtrix")
     check("model_assets.py --assets-root" in helper.read_text(encoding="ascii"),

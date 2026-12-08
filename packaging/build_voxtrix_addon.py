@@ -161,7 +161,9 @@ def copy_worker(source, dest):
     if not (source / "rvc_core" / rel).is_file():
         raise ValueError("voice_worker required model asset missing: " + str(source / "rvc_core" / rel))
     shutil.copytree(str(source), str(dest), ignore=ignore_worker, symlinks=False)
-    remove_path(dest / "rvc_core" / "assets" / "rmvpe" / "rmvpe.pt")
+    rmvpe_dir = dest / "rvc_core" / "assets" / "rmvpe"
+    remove_path(rmvpe_dir)
+    rmvpe_dir.mkdir(parents=True, exist_ok=True)
     prune_tree(dest, (), {".pyc"})
 
 
