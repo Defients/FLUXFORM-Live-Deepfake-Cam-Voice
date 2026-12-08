@@ -4,7 +4,8 @@
 
 | Version | Status |
 |---|---|
-| 1.0.0 | stable — security fixes land on `main` |
+| 1.0.1 | stable — security fixes land on `main` |
+| 1.0.0 | superseded — upgrade recommended |
 
 Older snapshot builds are unsupported.
 
