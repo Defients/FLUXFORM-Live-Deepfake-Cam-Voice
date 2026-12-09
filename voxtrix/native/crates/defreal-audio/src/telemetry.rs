@@ -69,8 +69,12 @@ pub struct SharedTelemetry {
     pub output_delay_ms: AtomicU32,
     /// neural worker supervisor restarts (unexpected worker death)
     pub neural_worker_restarts: AtomicU64,
-    /// worker model-load stage 1..=4 while starting; 0 when unknown
+    /// worker model-load stage 1..=LOAD_STEPS while starting; 0 when unknown
     pub neural_load_step: AtomicU32,
+    /// worker load-status detail text while starting; UI-thread only, never
+    /// touched in RT callbacks after the ready transition (same discipline
+    /// as mon_meta).
+    pub neural_load_text: std::sync::Mutex<String>,
     in_fill: AtomicF32,   // 0..1 occupancy
     out_fill: AtomicF32,
     resample_ppm: AtomicF32,
@@ -195,6 +199,7 @@ impl SharedTelemetry {
             output_delay_ms: AtomicU32::new(0),
             neural_worker_restarts: AtomicU64::new(0),
             neural_load_step: AtomicU32::new(0),
+            neural_load_text: std::sync::Mutex::new(String::new()),
             input_blocks: AtomicU64::new(0),
             output_blocks: AtomicU64::new(0),
             in_fill: AtomicF32(AtomicU64::new(0)),

@@ -184,7 +184,7 @@ namespace Fluxform
                 parts.Add("GPEN Legacy restoration artifacts missing: " +
                     string.Join(", ", restoration.Select(d => d.Name.Split('(')[0].Trim())));
             if (!implementationPresent)
-                parts.Add("GPEN Legacy restoration implementation absent; this public core can only run degraded SimSwap without neural restoration");
+                parts.Add("GPEN Legacy restoration implementation not installed; run first-run setup to acquire it, or continue in degraded SimSwap-only mode without neural restoration");
             else if (restoration.Any() && !core.Any())
                 parts.Add("the core visual swap checkpoints are present; restoration is the remaining unavailable capability");
             return string.Join("; ", parts);
@@ -267,7 +267,7 @@ namespace Fluxform
             }
             int choice = FluxDialog.Show(this, "First-run model setup",
                 "Download the core visual checkpoints now?",
-                "FLUXFORM will download the official SimSwap release artifacts, verify their pinned SHA-256 bytes, and install them locally. These checkpoints are non-commercial research artifacts; use them only within their upstream license terms. This setup does not install GPEN restoration; if that provider is absent, FLUXFORM can continue in degraded SimSwap-only mode.",
+                "FLUXFORM will download the official SimSwap release artifacts and the upstream GPEN restoration provider, verify their pinned SHA-256 bytes, and install them locally. These are non-commercial research artifacts; use them only within their upstream license terms. Restoration files are acquired from the upstream project on your behalf; FLUXFORM never redistributes them.",
                 FluxIcon.Warning,
                 new FluxDialog.ActionSpec { Text = "Download models", Kind = FluxButtonKind.Primary, Default = true },
                 new FluxDialog.ActionSpec { Text = "Not now", Kind = FluxButtonKind.Ghost, Cancel = true });

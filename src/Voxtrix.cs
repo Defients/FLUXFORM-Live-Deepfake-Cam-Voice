@@ -44,7 +44,8 @@ namespace Fluxform
             public long NeuralBlocks;
             public long NeuralUnderruns;
             public int NeuralLoadStep;
-            public int NeuralLoadSteps = 4;
+            public int NeuralLoadSteps = 6;
+            public string NeuralLoadDetail = "";
             public long InputOverflows;
             public long OutputUnderflows;
             public bool FailClosed = true;
@@ -200,6 +201,7 @@ namespace Fluxform
                 if (n.ContainsKey("output_underruns")) t.NeuralUnderruns = Convert.ToInt64(n["output_underruns"]);
                 if (n.ContainsKey("load_step")) t.NeuralLoadStep = Convert.ToInt32(n["load_step"]);
                 if (n.ContainsKey("load_steps")) t.NeuralLoadSteps = Math.Max(1, Convert.ToInt32(n["load_steps"]));
+                if (n.ContainsKey("load_detail") && n["load_detail"] != null) t.NeuralLoadDetail = Convert.ToString(n["load_detail"]);
             }
             if (m.ContainsKey("input_rms_db")) t.InputRmsDb = Convert.ToDouble(m["input_rms_db"]);
             if (m.ContainsKey("output_rms_db")) t.OutputRmsDb = Convert.ToDouble(m["output_rms_db"]);

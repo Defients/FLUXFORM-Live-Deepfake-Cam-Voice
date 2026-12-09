@@ -268,9 +268,9 @@ namespace Fluxform
                     FluxButtonKind.Primary, owner.LaunchFirstRunSetup).Enabled = !owner.firstRunSetupRunning;
                 AddAction("Dependency center", 214, 188, 178, FluxButtonKind.Secondary, () => owner.Navigate("Advanced"));
                 if (!restorationImplementation)
-                    AddText("This public core does not include the permission-restricted GPEN restoration implementation. After core setup, FLUXFORM can continue in a clearly labelled degraded SimSwap-only mode. Importing GPEN weights alone cannot enable restoration; use a build with a qualified restoration provider for full quality.", 244, 116, Ui.Small, Ui.Warning);
+                    AddText("First-run setup acquires the upstream GPEN restoration provider on your behalf, hash-verified against pinned upstream bytes; FLUXFORM never redistributes it. If setup is skipped or incomplete, FLUXFORM can continue in a clearly labelled degraded SimSwap-only mode without neural restoration.", 244, 116, Ui.Small, Ui.Warning);
                 else if (!restorationReady)
-                    AddText("The restoration provider is present but required GPEN artifacts are missing. Import them from the dependency center before transformation; this provider remains fail-closed when incomplete.", 244, 104, Ui.Small, Ui.Warning);
+                    AddText("The restoration provider is present but required GPEN artifacts are missing. Re-run first-run setup or import them from the dependency center before transformation; this provider remains fail-closed when incomplete.", 244, 104, Ui.Small, Ui.Warning);
                 else
                     AddText("The full restoration provider is present. Normal visual transformation is available once camera and face source are selected.", 244, 80, Ui.Small, Ui.Cyan);
             }

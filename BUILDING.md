@@ -14,7 +14,7 @@ Everything is explicit: there are no machine-local fallback defaults anywhere.
 ## Version truth
 
 `src/Assembly.cs` `AssemblyInformationalVersion` is the single source of truth
-(currently `1.0.4`). The portable build **fails in preflight** if it drifts
+(currently `1.0.5`). The portable build **fails in preflight** if it drifts
 from `src/Portal.cs`'s display constant or the `README.txt` header. When bumping
 the version, edit all three together; the guard exists so you cannot forget.
 

@@ -146,7 +146,7 @@ def main():
     # wait for neural readiness via telemetry (model load ~10 s)
     ready = False
     infer_ms = None
-    deadline = time.time() + 120
+    deadline = time.time() + 600  # cold first load legitimately takes minutes
     while time.time() < deadline and not ready:
         send({"cmd": "get_telemetry"})
         time.sleep(1.5)

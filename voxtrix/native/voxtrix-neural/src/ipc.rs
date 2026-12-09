@@ -17,6 +17,11 @@ pub const STATUS_TEXT_BYTES: usize = 512;
 pub const STATUS_LOADING: i32 = 2;
 pub const STATUS_READY: i32 = 3;
 pub const STATUS_STOP: i32 = -2;
+/// Worker liveness counter (u32) in the reserved header region: the voice
+/// parameter block ends at offset 68 and the status text begins at 128, so
+/// 68..127 is unused wire space. Workers that write it tick once per second;
+/// its absence (older workers) simply disables the liveness check.
+pub const HEARTBEAT_OFFSET: usize = 68;
 
 pub type IpcResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 

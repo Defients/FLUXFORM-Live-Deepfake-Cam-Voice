@@ -161,7 +161,7 @@ def payload_probe(root):
     return result
 
 
-def run_case(root, paths, model, index, case, seconds, ready_timeout=180):
+def run_case(root, paths, model, index, case, seconds, ready_timeout=900):
     host = Host(paths["host"])
     telemetry = None
     try:

@@ -117,7 +117,7 @@ def main():
     parser.add_argument("--portable", required=True, type=Path)
     parser.add_argument("--addon", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--version", default="1.0.4")
+    parser.add_argument("--version", default="1.0.5")
     parser.add_argument("--release-notes", type=Path, default=None)
     parser.add_argument("--sha256sums", type=Path, default=None)
     args = parser.parse_args()

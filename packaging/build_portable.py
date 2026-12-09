@@ -6,7 +6,7 @@ import build_voxtrix_addon
 import split_release_asset
 
 ROOT = Path(__file__).resolve().parent.parent
-BUILDER_VERSION = 3  # 3 = privacy-sealed portable payload pruning
+BUILDER_VERSION = 4  # 4 = audited DOT/RC3 source-pin preflight before copying
 RUNTIME_EXCLUDES = [
     'onnxruntime', 'onnxruntime_gpu-1.18.0.dist-info', 'torchaudio', 'torchaudio-2.0.2+cu118.dist-info',
     'customtkinter', 'customtkinter-5.2.0.dist-info',
@@ -205,6 +205,50 @@ def verify_model_pins(models_dir,pins):
                     record['status']='pin-match'
         records.append(record)
     return records,errors
+
+def verify_source_pins(dot_dir,rc3_dir,include_restoration):
+    """Verify DOT/RC3 source inputs against the audited pin manifests before copying.
+
+    engine/heartlink.py enforces these pins again at runtime staging, so an
+    input tree that diverges from the audited bytes produces an artifact that
+    fail-closes on every launch. Catching that here costs seconds; catching it
+    in release validation costs a full build cycle. Restricted GPEN pins are
+    verified only when the restoration implementation is part of the copy —
+    core builds exclude those files by design and their absence is not an error.
+    """
+    errors=[]
+    source_manifest=rc3_dir/'source_hashes.json'
+    update_manifest=rc3_dir/'update_hashes.json'
+    restricted_manifest=rc3_dir/'restricted_gpen_hashes.json'
+    for path,label in ((source_manifest,'RC3 source manifest'),(update_manifest,'RC3 overlay manifest'),
+                       (restricted_manifest,'restricted GPEN source manifest')):
+        if not path.is_file():
+            errors.append('rc3: required file missing: %s (%s)' % (path,label))
+    if errors:
+        return errors
+    baseline=json.loads(source_manifest.read_text(encoding='utf-8'))
+    for rel,pin in sorted(baseline.items()):
+        path=dot_dir/rel
+        if not path.is_file():
+            errors.append('dot: pinned source missing: %s' % path)
+        elif digest(path)!=pin:
+            errors.append('dot: %s sha256 does not match the audited source pin (line-ending or content drift in the input tree)' % path)
+    overlay=json.loads(update_manifest.read_text(encoding='utf-8'))
+    for rel,pin in sorted(overlay.items()):
+        path=rc3_dir/'updates'/rel
+        if not path.is_file():
+            errors.append('rc3: pinned overlay file missing: %s' % path)
+        elif digest(path)!=pin:
+            errors.append('rc3: %s sha256 does not match the audited overlay pin' % path)
+    if include_restoration:
+        restricted=json.loads(restricted_manifest.read_text(encoding='utf-8'))
+        for rel,pin in sorted(restricted.items()):
+            path=dot_dir/rel
+            if not path.is_file():
+                errors.append('dot: pinned restricted GPEN file missing: %s' % path)
+            elif digest(path)!=pin:
+                errors.append('dot: %s sha256 does not match the audited restricted GPEN pin' % path)
+    return errors
 
 def model_sidecar_entries(models_dir,pins):
     """Hash the small unpinned model-sidecar files (opt.txt/iter.txt) that ship."""
@@ -598,6 +642,13 @@ def main():
         raise SystemExit('error: pinned checkpoint verification failed (%d problem%s):\n  %s\n'
             'the artifact can never pass runtime model-integrity validation with these inputs.'
             % (len(pin_errors),'' if len(pin_errors)==1 else 's','\n  '.join(pin_errors)))
+    print('verifying audited DOT/RC3 source pins...')
+    sys.stdout.flush()
+    source_errors=verify_source_pins(inputs['dot'],inputs['rc3'],include_restoration=not args.core)
+    if source_errors:
+        raise SystemExit('error: audited source-pin verification failed (%d problem%s):\n  %s\n'
+            'runtime staging re-verifies these pins on every launch, so the artifact would fail-closed for every user.'
+            % (len(source_errors),'' if len(source_errors)==1 else 's','\n  '.join(source_errors)))
     if dest.exists(): shutil.rmtree(str(dest))
     dest.parent.mkdir(parents=True,exist_ok=True)
     try:

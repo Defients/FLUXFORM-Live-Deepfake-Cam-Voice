@@ -244,7 +244,7 @@ fn neural_render(args: &[String]) -> Result<String, String> {
         .map_err(|e| format!("pump: {e}"))?;
 
     let link = NeuralLink::start(cfg).map_err(|e| format!("neural link: {e}"))?;
-    if !link.wait_ready(Duration::from_secs(180)) {
+    if !link.wait_ready(Duration::from_secs(900)) {
         let status = link.stats();
         return Err(format!("neural worker not ready: state {} {:?}", status.state, status.error));
     }

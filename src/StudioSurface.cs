@@ -625,7 +625,7 @@ namespace Fluxform
                     break;
                 case SessionPrimaryKind.Restoration:
                     text = "Fix restoration";
-                    tip = "The restoration provider is present but its required GPEN artifacts are missing. Open the dependency center to import them.";
+                    tip = "The restoration provider is present but its required GPEN artifacts are missing. Re-run first-run setup or open the dependency center to import them.";
                     icon = FluxIcon.Warning;
                     style = FluxButtonKind.Outline;
                     break;
@@ -645,7 +645,7 @@ namespace Fluxform
                     bool degraded = VisualDependenciesDegraded();
                     text = degraded ? "Start degraded" : "Start camera";
                     tip = degraded ?
-                        "Starts " + camera.Name + " without neural restoration. The GPEN implementation is absent from this build; use a full build with a qualified restoration provider to restore full quality." :
+                        "Starts " + camera.Name + " without neural restoration. Run first-run setup to acquire the upstream restoration provider and restore full quality." :
                         "Starts " + camera.Name + " with your current look.";
                     icon = degraded ? FluxIcon.Warning : FluxIcon.Play;
                     style = FluxButtonKind.Primary;
@@ -1368,7 +1368,7 @@ namespace Fluxform
                         (degraded ? " · degraded mode" : "");
                     view.Detail = (querying ? "This takes a few seconds." : cameras.Count == 0 ?
                         "No capture device is selected yet." : cameras.Count + " camera" + (cameras.Count == 1 ? " is" : "s are") + " available.") +
-                        (degraded ? " Neural restoration is unavailable because the GPEN implementation is not part of this build." : "");
+                        (degraded ? " Neural restoration is not installed yet; run first-run setup to acquire it." : "");
                     if (!querying)
                     {
                         if (cameras.Count != 0) view.Actions.Add(new KeyValuePair<string, Action>("Choose camera", ShowCameraMenu));
@@ -1383,7 +1383,7 @@ namespace Fluxform
                     view.Title = degraded ? "Choose a face source · degraded mode" : "Choose a face source";
                     view.Detail = (string.IsNullOrEmpty(avatar) ? "Pick a face image you have permission to use." :
                         "The saved face image is missing: " + Path.GetFileName(avatar)) +
-                        (degraded ? " Neural restoration is unavailable because the GPEN implementation is not part of this build." : "");
+                        (degraded ? " Neural restoration is not installed yet; run first-run setup to acquire it." : "");
                     view.Actions.Add(new KeyValuePair<string, Action>("Choose face", () => Navigate("Avatars")));
                     if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
@@ -1394,7 +1394,7 @@ namespace Fluxform
                     view.Title = degraded ? "Ready · degraded" : "Ready";
                     view.Context = cameraLabel + "  ·  " + (activeIdentity != null ? activeIdentity.Name : Path.GetFileNameWithoutExtension(avatar));
                     view.Detail = degraded ?
-                        "Start the camera to run SimSwap without neural restoration. The permission-restricted GPEN implementation is absent; use a build with a qualified restoration provider to restore full quality." :
+                        "Start the camera to run SimSwap without neural restoration. Run first-run setup to acquire the upstream restoration provider and restore full quality." :
                         "Start the camera to see your transformed preview here.";
                     if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }

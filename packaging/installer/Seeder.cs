@@ -85,7 +85,11 @@ namespace Fluxform.Seeder
                 : new HashSet<string>(options.Components.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
             var cacheRoot = Path.GetFullPath(options.CacheRoot);
             Directory.CreateDirectory(cacheRoot);
-            int port = FreeTcpPort();
+            // Acquire mode is download-only: no listening sockets, so it never
+            // raises the Windows Firewall prompt while the installer is running.
+            // Seed mode keeps the listener — that is the point of sharing.
+            bool listen = options.Mode == "seed";
+            int port = listen ? FreeTcpPort() : 0;
             var engineSettings = new EngineSettingsBuilder
             {
                 AllowPortForwarding = false,
@@ -94,8 +98,8 @@ namespace Fluxform.Seeder
                 AutoSaveLoadFastResume = true,
                 AutoSaveLoadMagnetLinkMetadata = true,
                 CacheDirectory = Path.Combine(stateRoot, "engine-cache"),
-                DhtEndPoint = new IPEndPoint(IPAddress.Any, 0),
-                ListenEndPoints = new Dictionary<string, IPEndPoint> { { "ipv4", new IPEndPoint(IPAddress.Any, port) } },
+                DhtEndPoint = listen ? new IPEndPoint(IPAddress.Any, 0) : null,
+                ListenEndPoints = listen ? new Dictionary<string, IPEndPoint> { { "ipv4", new IPEndPoint(IPAddress.Any, port) } } : new Dictionary<string, IPEndPoint>(),
                 MaximumConnections = 100,
                 MaximumOpenFiles = 64,
                 MaximumUploadRate = 0,
@@ -122,7 +126,7 @@ namespace Fluxform.Seeder
                     if (options.DisableWebseeds) torrent.HttpSeeds.Clear();
                     var torrentSettings = new TorrentSettingsBuilder
                     {
-                        AllowDht = true,
+                        AllowDht = listen,
                         AllowPeerExchange = true,
                         CreateContainingDirectory = false,
                         MaximumConnections = 60,

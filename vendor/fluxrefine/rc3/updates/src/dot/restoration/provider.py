@@ -19,10 +19,12 @@ def _load_gpen_legacy(size, model, channel_multiplier, narrow, use_gpu, base_dir
         if name == "dot.gpen" or name.startswith("dot.gpen."):
             raise RestorationUnavailable(
                 "GPEN restoration is unavailable in this source tree. The GPEN implementation "
-                "is permission-restricted and is not part of the public core. Import a qualified "
-                "restoration provider through the dependency center, or use a private full build."
+                "is permission-restricted and is not part of the public core. Complete first-run "
+                "setup to acquire the upstream restoration provider, or use degraded SimSwap mode."
             ) from exc
         raise
+    from . import gpen_upstream
+    gpen_upstream.activate(module)
     enhancer = module.FaceEnhancement(
         size=size,
         model=model,

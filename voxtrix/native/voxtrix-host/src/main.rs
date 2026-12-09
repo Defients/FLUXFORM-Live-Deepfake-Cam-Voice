@@ -513,6 +513,7 @@ impl Host {
                 "output_underruns": tel.neural_underruns.load(Ordering::Relaxed),
                 "load_step": tel.neural_load_step.load(Ordering::Relaxed),
                 "load_steps": voxtrix_neural::LOAD_STEPS,
+                "load_detail": tel.neural_load_text.lock().map(|t| t.clone()).unwrap_or_default(),
             },
             "synthetic_frames": self.synth_frames.as_ref().map(|f| f.load(Ordering::Relaxed)),
             "input_rms_db": tel.in_rms_db(),

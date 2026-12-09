@@ -9,6 +9,7 @@ import mmap
 import os
 import struct
 import sys
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -27,11 +28,19 @@ OUTPUT_OFFSET = HEADER_BYTES + MAX_FRAMES * 4
 STATUS_TEXT_OFFSET = 128
 STATUS_TEXT_BYTES = 512
 
+# Worker liveness counter (u32) in the reserved header region: the voice
+# parameter block ends at offset 68 and the status text begins at 128, so
+# 68..127 is unused wire space. The host reads this to distinguish a busy
+# worker from a deadlocked one; older hosts simply ignore it.
+HEARTBEAT_OFFSET = 68
+
 STATUS_STARTING = 1
 STATUS_LOADING = 2
 STATUS_READY = 3
 STATUS_ERROR = -1
 STATUS_STOP = -2
+
+LOAD_STEPS = 6
 
 SYNCHRONIZE = 0x00100000
 EVENT_MODIFY_STATE = 0x0002
@@ -53,6 +62,33 @@ def write_status(shared: mmap.mmap, state: int, message: str) -> None:
     shared[STATUS_TEXT_OFFSET : STATUS_TEXT_OFFSET + STATUS_TEXT_BYTES] = b"\0" * STATUS_TEXT_BYTES
     shared[STATUS_TEXT_OFFSET : STATUS_TEXT_OFFSET + len(encoded)] = encoded
     shared.flush()
+
+
+class Heartbeat:
+    """Once-per-second liveness counter the host watches while the worker
+    loads. Ticking proves the interpreter is schedulable; a stopped counter
+    means the process is genuinely wedged rather than slowly progressing.
+    Runs for the worker's lifetime — the write cost is negligible."""
+
+    def __init__(self, shared: mmap.mmap):
+        self._shared = shared
+        self._count = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="rvc-heartbeat", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        while not self._stop.wait(1.0):
+            self._count = (self._count + 1) & 0xFFFFFFFF
+            try:
+                write_value(self._shared, HEARTBEAT_OFFSET, "I", self._count)
+            except Exception:
+                return
+
+    def stop(self) -> None:
+        self._stop.set()
 
 
 class WinEvent:
@@ -266,10 +302,20 @@ def run(args: argparse.Namespace) -> int:
         response_event = WinEvent(args.response)
         if read_value(shared, 0, "I") != MAGIC or read_value(shared, 4, "I") != PROTOCOL_VERSION:
             raise RuntimeError("RVC VST protocol mismatch")
-        write_status(shared, STATUS_LOADING, "1/4|Loading Python and CUDA")
+        heartbeat = Heartbeat(shared)
+        heartbeat.start()
+        write_status(shared, STATUS_LOADING, "1/6|Starting voice worker")
         with open(args.config, "r", encoding="utf-8") as handle:
             cfg = json.load(handle)
-        write_status(shared, STATUS_LOADING, "2/4|Validating model provenance and checkpoint structure")
+        # The heavy runtime imports are performed here, under an honest status
+        # label, rather than implicitly inside validation or engine construction.
+        # On a cold install tree this is the longest single load phase and must
+        # not be invisible to the host's progress tracking.
+        write_status(shared, STATUS_LOADING, "2/6|Importing torch and audio libraries (first load can take minutes)")
+        import librosa  # noqa: F401
+        import torch
+        import torchaudio  # noqa: F401
+        write_status(shared, STATUS_LOADING, "3/6|Validating voice checkpoint")
         from model_security import inspect_checkpoint, inspect_index
         inspect_checkpoint(cfg["model_path"])
         # A missing retrieval index is not fatal: retrieval is already
@@ -280,16 +326,16 @@ def run(args: argparse.Namespace) -> int:
             inspect_index(index_path)
         seed = cfg.get("seed")
         if seed is not None and int(seed) >= 0:
-            import torch
             torch.manual_seed(int(seed))
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(int(seed))
         # RVC's Config parses process-wide CLI flags intended for its WebUI.
         sys.argv = [sys.argv[0]]
+        write_status(shared, STATUS_LOADING, "4/6|Probing CUDA and loading voice models")
         engine = RVCStreamEngine(cfg)
-        write_status(shared, STATUS_LOADING, "3/4|Prewarming CUDA and F0")
+        write_status(shared, STATUS_LOADING, "5/6|Prewarming inference engine")
         engine.prewarm()
-        write_status(shared, STATUS_READY, f"4/4|Ready (actual CF {engine.effective_crossfade_ms:.0f} ms)")
+        write_status(shared, STATUS_READY, f"6/6|Ready (actual CF {engine.effective_crossfade_ms:.0f} ms)")
 
         import numpy as np
 

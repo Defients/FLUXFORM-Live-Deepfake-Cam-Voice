@@ -1299,6 +1299,16 @@ impl Pump {
                     self.telemetry
                         .neural_load_step
                         .store(ns.load_step, Ordering::Relaxed);
+                    // load detail text is UI-thread diagnostics; it only
+                    // moves while the worker is starting, so the RT path
+                    // never touches the mutex after the ready transition.
+                    if ns.state == 0 {
+                        if let Ok(mut text) = self.telemetry.neural_load_text.try_lock() {
+                            if *text != ns.load_text {
+                                *text = ns.load_text.clone();
+                            }
+                        }
+                    }
                 } else {
                     self.neural_buf[..n].fill(0.0);
                 }

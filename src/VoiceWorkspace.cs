@@ -613,13 +613,19 @@ namespace Fluxform
                 voiceStateValue.Text = state;
             }
             if (voiceNeuralValue != null && !voiceNeuralValue.IsDisposed)
+            {
+                string loadDetail = t.NeuralLoadDetail ?? "";
+                int detailPipe = loadDetail.IndexOf('|');
+                if (detailPipe >= 0 && detailPipe + 1 < loadDetail.Length) loadDetail = loadDetail.Substring(detailPipe + 1).Trim();
                 voiceNeuralValue.Text = !t.NeuralActive ? "Conversion inactive." :
                     t.NeuralState == "ready" ? "Converting  •  neural worker ready" :
                     t.NeuralState == "starting" ? (t.NeuralLoadStep > 0 ?
-                        "Model loading, stage " + t.NeuralLoadStep + " of " + t.NeuralLoadSteps + " — voice path silent (fail-closed)" :
+                        "Model loading, stage " + t.NeuralLoadStep + " of " + t.NeuralLoadSteps +
+                            (loadDetail.Length > 0 ? " — " + loadDetail : "") + " — voice path silent (fail-closed)" :
                         "Model loading — voice path silent (fail-closed)") :
                     t.NeuralState == "failed" ? "CONVERSION FAILED — output silent (fail-closed)" :
                     t.NeuralState;
+            }
             if (voicePerfValue != null && !voicePerfValue.IsDisposed)
             {
                 string levels = "in " + t.InputRmsDb.ToString("0.0", CultureInfo.InvariantCulture) + " dBFS  •  out " +
@@ -1457,7 +1463,11 @@ namespace Fluxform
                         return false;
                     };
 
-                    bool ready = await waitReady(150);
+                    // first load on a cold install tree legitimately takes
+                    // several minutes (torch import, CUDA init, RMVPE load);
+                    // the host now waits for real progress rather than killing
+                    // slow workers, so the harness must be at least as patient.
+                    bool ready = await waitReady(600);
                     result["neural_ready"] = ready;
                     await Task.Delay(3500);
                     try { voxtrix.RequestTelemetry(); } catch (InvalidOperationException) { }
@@ -1499,7 +1509,7 @@ namespace Fluxform
                     ApplyIdentityRecord(restartLoaded, restartPath, true);
                     result["restart_identity_applied"] = voiceBlockMs == 60.0 && voiceCrossfadeMs == 40.0 &&
                         voiceExtraMs == 250.0 && voiceLatencyBlocks == 1;
-                    bool restartReady = await waitReady(150);
+                    bool restartReady = await waitReady(300);
                     result["restart_neural_ready"] = restartReady;
                     try { voxtrix.RequestTelemetry(); } catch (InvalidOperationException) { }
                     await Task.Delay(500);

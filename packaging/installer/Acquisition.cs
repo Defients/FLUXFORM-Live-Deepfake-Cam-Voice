@@ -990,6 +990,7 @@ namespace Fluxform.Acquisition
                 CopySharingRuntime(options.InstallRoot);
                 PersistAcquisitionManifest(manifest, options.InstallRoot);
                 sharing.Save(options.InstallRoot);
+                SyncSharingFirewallRule(options.InstallRoot, sharing.Enabled);
                 TryDeleteFile(Path.Combine(torrentStateRoot, "stop.request"));
                 WriteInstallState(manifest, selected, options);
                 CreateStartMenuShortcut(targetApp);
@@ -1058,6 +1059,7 @@ namespace Fluxform.Acquisition
             }
 
             StopSharingHelper(options.InstallRoot);
+            SyncSharingFirewallRule(options.InstallRoot, false);
             try
             {
                 using (var runKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
@@ -1213,6 +1215,42 @@ namespace Fluxform.Acquisition
             if (StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(source), Path.GetFullPath(target))) return;
             WriteLog("Installing BitTorrent sharing runtime");
             CopyDirectory(source, target);
+        }
+
+        private void SyncSharingFirewallRule(string installRoot, bool enabled)
+        {
+            // Registering the program-scoped inbound allowance while elevated
+            // means the sharing helper never triggers the interactive Windows
+            // Firewall prompt when it starts listening. The rule is removed on
+            // uninstall and whenever sharing resolves to disabled.
+            const string ruleName = "FLUXFORM Sharing";
+            string seeder = Path.Combine(installRoot, "sharing-runtime", "FLUXFORM.Seeder.exe");
+            try { RunNetsh("advfirewall firewall delete rule name=\"" + ruleName + "\""); }
+            catch (Exception error) { WriteLog("Could not remove stale sharing firewall rule: " + error.Message); }
+            if (!enabled || !File.Exists(seeder)) return;
+            try
+            {
+                RunNetsh("advfirewall firewall add rule name=\"" + ruleName + "\" dir=in action=allow program=\"" + seeder + "\" enable=yes");
+                WriteLog("Registered inbound firewall allowance for the sharing helper.");
+            }
+            catch (Exception error) { WriteLog("Could not register sharing firewall rule: " + error.Message); }
+        }
+
+        private static void RunNetsh(string arguments)
+        {
+            var start = new ProcessStartInfo
+            {
+                FileName = "netsh.exe",
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using (var process = Process.Start(start))
+            {
+                process.WaitForExit(15000);
+            }
         }
 
         private void PersistAcquisitionManifest(AcquisitionManifest manifest, string installRoot)
@@ -1570,6 +1608,19 @@ namespace Fluxform.Acquisition
                 }
             }
             total += DirectorySize(Path.Combine(app, "voxtrix", "worker", "rvc_core", "assets", "rmvpe"));
+            total += DirectorySize(Path.Combine(app, "vendor", "dot", "saved_models"));
+            string gpenEstimate = Path.Combine(app, "vendor", "dot", "src", "dot", "gpen");
+            foreach (string file in new[] { "__init__.py", "__init_paths.py", "align_faces.py", "face_enhancement.py" })
+            {
+                string path = Path.Combine(gpenEstimate, file);
+                if (File.Exists(path))
+                {
+                    try { total += new FileInfo(path).Length; }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+            total += DirectorySize(Path.Combine(gpenEstimate, "face_model"));
             foreach (string entry in Directory.GetFileSystemEntries(app, "voxtrix.backup-*"))
             {
                 if (Directory.Exists(entry)) total += DirectorySize(entry);
@@ -1605,6 +1656,26 @@ namespace Fluxform.Acquisition
 
             string rmvpe = Path.Combine(oldApp, "voxtrix", "worker", "rvc_core", "assets", "rmvpe");
             if (Directory.Exists(rmvpe)) CopyDirectory(rmvpe, Path.Combine(stagingApp, "voxtrix", "worker", "rvc_core", "assets", "rmvpe"));
+
+            // User-acquired checkpoints and restoration provider files survive
+            // upgrades/reinstalls — the payload never ships them, so dropping
+            // them would force a re-download or silently degrade the install.
+            string savedModels = Path.Combine(oldApp, "vendor", "dot", "saved_models");
+            if (Directory.Exists(savedModels)) CopyDirectory(savedModels, Path.Combine(stagingApp, "vendor", "dot", "saved_models"));
+
+            string gpenSource = Path.Combine(oldApp, "vendor", "dot", "src", "dot", "gpen");
+            string gpenTarget = Path.Combine(stagingApp, "vendor", "dot", "src", "dot", "gpen");
+            foreach (string file in new[] { "__init__.py", "__init_paths.py", "align_faces.py", "face_enhancement.py" })
+            {
+                string path = Path.Combine(gpenSource, file);
+                if (File.Exists(path))
+                {
+                    Directory.CreateDirectory(gpenTarget);
+                    File.Copy(path, Path.Combine(gpenTarget, file), true);
+                }
+            }
+            string faceModel = Path.Combine(gpenSource, "face_model");
+            if (Directory.Exists(faceModel)) CopyDirectory(faceModel, Path.Combine(gpenTarget, "face_model"));
 
             foreach (string entry in Directory.GetFileSystemEntries(oldApp, "voxtrix.backup-*"))
             {
@@ -1922,6 +1993,12 @@ namespace Fluxform.Acquisition
             if (StartsWithTopStateDirectory(value)) return true;
             if (value.StartsWith("voxtrix.backup-", StringComparison.OrdinalIgnoreCase)) return true;
             if (value.StartsWith("voxtrix/worker/rvc_core/assets/rmvpe/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (value.StartsWith("vendor/dot/saved_models/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/src/dot/gpen/__init__.py") ||
+                StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/src/dot/gpen/__init_paths.py") ||
+                StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/src/dot/gpen/align_faces.py") ||
+                StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/src/dot/gpen/face_enhancement.py") ||
+                value.StartsWith("vendor/dot/src/dot/gpen/face_model/", StringComparison.OrdinalIgnoreCase)) return true;
             if (value.StartsWith("profiles/", StringComparison.OrdinalIgnoreCase) &&
                 value.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
                 value.IndexOf('/', "profiles/".Length) < 0 &&
@@ -1939,6 +2016,10 @@ namespace Fluxform.Acquisition
             if (value.StartsWith("voxtrix.backup-", StringComparison.OrdinalIgnoreCase)) return true;
             if (StringComparer.OrdinalIgnoreCase.Equals(value, "voxtrix/worker/rvc_core/assets/rmvpe") ||
                 value.StartsWith("voxtrix/worker/rvc_core/assets/rmvpe/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/saved_models") ||
+                value.StartsWith("vendor/dot/saved_models/", StringComparison.OrdinalIgnoreCase)) return true;
+            if (StringComparer.OrdinalIgnoreCase.Equals(value, "vendor/dot/src/dot/gpen/face_model") ||
+                value.StartsWith("vendor/dot/src/dot/gpen/face_model/", StringComparison.OrdinalIgnoreCase)) return true;
             return false;
         }
 

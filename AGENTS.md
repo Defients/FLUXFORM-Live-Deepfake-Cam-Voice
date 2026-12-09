@@ -54,7 +54,13 @@ PRISMATIX IV evidence harnesses (same eight-argument form unless noted):
   manifest). `--spectrix-audit <out-dir> <WxH>` validates the anatomy mapping.
 - `--voice-test <model-path-or-empty> <result-json>`: voice chain validation;
   set `FLUXFORM_VOXTRIX_ROOT` to the add-on tree when running from a build
-  without the optional voice runtime.
+  without the optional voice runtime. The verdict is the JSON `status` field —
+  the process exit code is 0 either way. A cold first load (freshly written
+  tree, AV scanning, cold CUDA init) legitimately takes several minutes before
+  `neural_ready`; the host kills workers only on proof of death (heartbeat
+  stop, exit, error status), never for slowness, so harness deadlines are
+  generous by design. Worker stdout/stderr lands in
+  `%TEMP%\voxtrix\link_<pid>_<ms>.process.log` unbuffered.
 - `--resonance-test <result-json>`: acoustic-contract and voice-surface check.
   It round-trips schema v1/v3 identities in an isolated state root, rejects raw
   program bypass, and when `voxtrix-host.exe` is built runs an acoustic-only
@@ -156,6 +162,7 @@ DERMATRIX validation uses the deterministic renderer test plus the real-pipeline
 
 - `engine/dependencies.py` / `src/Dependencies.cs` are paired dependency manifests (Python authoritative for worker, C# for GUI) — keep pins in sync.
 - Checkpoint-free core candidate: `py -3.12 packaging/build_portable.py --core` (id prefix `core-win64-`, class `PUBLIC_CORE_CANDIDATE`).
+- Builder v4+ preflights audited DOT/RC3 source pins (`source_hashes.json`, `update_hashes.json`, restricted GPEN when non-core) against the machine-local input trees BEFORE copying — runtime staging re-verifies the same pins on every user launch, so a drifted input tree yields an artifact that fail-closes for everyone. If preflight fails, sync the diverging files byte-exact from the vendored repo copies (`vendor/dot/`, `vendor/fluxrefine/rc3/` are source of truth — watch LF/CRLF: `.bat` files in the vendored tree are LF, and a CRLF-converted input copy fails the pin). This exact failure cost a full build cycle in the v1.0.5 release (`run_omnitrix.bat`, 15 extra CR bytes).
 - Pin sanitization ledger: `docs/sanctum/PURIFICATION_MIGRATION.json`; `packaging/sanitize_pins.py` is one-shot, do not re-run.
 - `SOURCE_MANIFEST` constant lives in `engine/heartlink.py`, `engine/portable_runtime.py`, `tests/benchmark_parity.py` — migrate all three together.
 - Golden Master `portable-win64-20261205T084431Z` is immutable: never modify, repackage, delete, or upload.
@@ -172,6 +179,14 @@ DERMATRIX validation uses the deterministic renderer test plus the real-pipeline
 - Public-core degradation regression: `python tests/verify_core_degradation.py --tree <portable-core-tree>`.
 - Publication pinned integrity regression: `python tests/verify_publication_integrity.py artifacts/publication/FLUXFORM`.
 - Core release validation intentionally skips inference-dependent steps and records them as skipped; do not use missing-checkpoint inference failures as evidence of a core regression.
+
+## FLUX//CONTINUUM user-acquired restoration (2026-12-09, v1.0.5)
+
+- The 12 restricted GPEN implementation files are now **pristine upstream bytes** (sensity-ai/dot, pinned commit `64cb9db61047b3e7566613960e94653581489c55`) in every tree — the historical FLUXFORM-patched fork is retired. `restricted_gpen_hashes.json` pins the upstream blob hashes.
+- The FLUXTRIX extensions (CUDA graph, fp16, weight validation, lazy detector) live in the FLUXFORM-owned adaptation layer `vendor/fluxrefine/rc3/updates/src/dot/restoration/gpen_upstream.py`, applied at runtime by `provider.py:activate()` as subclasses/module bindings over the user-acquired classes. Never re-inline patches into the restricted files.
+- `engine/first_run_setup.py` acquires the 12 source files + GPEN-BFR-256/RetinaFace-R50 weights on the user's behalf, all sha256-pinned; upstream weight URLs verified byte-identical (GPEN-BFR-256 `56ba6ed9…`, RetinaFace-R50 `6d1de9c2…`).
+- Installer preservation: `vendor/dot/saved_models/` + the restricted gpen impl files survive upgrade/reinstall/uninstall (user-acquired, rmvpe precedent). `Acquisition.cs` `PreserveUserState`/`IsPreservedFile`/`IsFullyPreservedDirectory` must stay in sync with the restricted file layout.
+- After editing any `rc3/updates/` file, regenerate `update_hashes.json` (walk updates tree minus `__pycache__`) and migrate the `UPDATE_MANIFEST` constant in `engine/heartlink.py` + `engine/portable_runtime.py` + `tests/benchmark_parity.py` together; `GPEN_SOURCE_MANIFEST` likewise when `restricted_gpen_hashes.json` changes.
 
 ## Restoration bakeoff evidence harness
 

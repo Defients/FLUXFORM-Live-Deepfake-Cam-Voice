@@ -57,6 +57,20 @@ and nothing here may be represented as legal clearance.
    A present-but-incomplete restoration provider remains fail-closed; this
    decision covers the public-core implementation-absent boundary, not silent
    degradation of a configured provider.
+
+   **SUPERSEDED-AND-EXTENDED 2026-12-09 (v1.0.5, owner-approved "Option A"):**
+   first-run setup now acquires the pristine upstream GPEN restoration
+   implementation files (sensity-ai/dot, pinned commit 64cb9db6) plus the
+   author's published GPEN-BFR-256/RetinaFace-R50 weights on the user's behalf,
+   hash-verified per file — the same USER_ACQUIRED trust model as the SimSwap
+   checkpoints. FLUXFORM never redistributes the restricted artifacts; the
+   public core ships only the FLUXFORM-owned runtime adaptation layer
+   (`dot/restoration/gpen_upstream.py`) which re-applies the FLUXTRIX CUDA-graph
+   and lazy-detector extensions as subclasses over the user-acquired classes.
+   The previously patched private copies of the 12 restricted files were
+   migrated to pristine upstream bytes in every tree so public and private
+   installs run one identical configuration. Degraded SimSwap-only mode remains
+   the honest fallback when setup is skipped or incomplete.
 3. **Publication timing** — **RESOLVED 2026-12-08: publish now** (see the
    launch-decisions table above). Original text: the export is now mechanically
    clean with respect to the GPEN restoration implementation boundary, but the

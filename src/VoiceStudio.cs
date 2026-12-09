@@ -1092,7 +1092,7 @@ namespace Fluxform
                 if (!voiceLoadTipShown && destination == DestVoice && voiceChip.Visible)
                 {
                     voiceLoadTipShown = true;
-                    ShowFirstTip("voice_model_load", "The first time a voice model loads it can take a while. Output stays silent until the model is ready; the bar under this status shows which stage is running.", voiceChip);
+                    ShowFirstTip("voice_model_load", "The first time a voice model loads it can take several minutes — later loads are much faster. The stages advance as it progresses, so let it finish: stopping and restarting conversion starts the load over from zero. Output stays silent until the model is ready.", voiceChip);
                 }
             }
             else if (startedByUs) { chip = acoustic ? "Starting acoustics…" : "Starting conversion…"; tone = PrismTone.Busy; }

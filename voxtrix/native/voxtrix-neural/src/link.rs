@@ -82,14 +82,17 @@ pub struct NeuralStats {
     pub worker_restarts: AtomicU64,
     /// current model-load stage reported by the worker (1..=LOAD_STEPS), 0 when unknown
     pub load_step: AtomicU32,
+    /// latest worker load-status detail text ("2/6|Importing torch…"), UI-thread only
+    pub load_text: Mutex<String>,
     last_error: Mutex<Option<String>>,
 }
 
 /// Number of worker load stages reported as "n/LOAD_STEPS|message".
-pub const LOAD_STEPS: u32 = 4;
+pub const LOAD_STEPS: u32 = 6;
 
-/// Parses the stage number from a worker status message such as "2/4|Validating…".
-/// Free text without the prefix yields 0 (unknown stage).
+/// Parses the stage number from a worker status message such as "3/6|Validating…".
+/// Free text without the prefix yields 0 (unknown stage), as does a stage total
+/// from a differently versioned worker — the caller degrades to step-less display.
 pub fn load_step_from_text(text: &str) -> u32 {
     text.split_once('|')
         .and_then(|(stage, _)| stage.split_once('/'))
@@ -107,12 +110,12 @@ mod load_step_tests {
 
     #[test]
     fn parses_stage_prefix_and_rejects_free_text() {
-        assert_eq!(load_step_from_text("1/4|Loading Python and CUDA"), 1);
-        assert_eq!(load_step_from_text("4/4|Ready (actual CF 80 ms)"), 4);
-        assert_eq!(load_step_from_text("Loading Python and CUDA"), 0);
-        assert_eq!(load_step_from_text("5/4|out of range"), 0);
-        assert_eq!(load_step_from_text("2/3|wrong total"), 0);
-        assert_eq!(load_step_from_text("x/4|bad step"), 0);
+        assert_eq!(load_step_from_text("1/6|Starting voice worker"), 1);
+        assert_eq!(load_step_from_text("6/6|Ready (actual CF 80 ms)"), 6);
+        assert_eq!(load_step_from_text("Importing torch and audio libraries"), 0);
+        assert_eq!(load_step_from_text("7/6|out of range"), 0);
+        assert_eq!(load_step_from_text("2/4|wrong total"), 0);
+        assert_eq!(load_step_from_text("x/6|bad step"), 0);
     }
 }
 
@@ -127,6 +130,7 @@ impl NeuralStats {
             last_infer_us: AtomicU32::new(0),
             worker_restarts: AtomicU64::new(0),
             load_step: AtomicU32::new(0),
+            load_text: Mutex::new(String::new()),
             last_error: Mutex::new(None),
         }
     }
@@ -134,6 +138,14 @@ impl NeuralStats {
     fn set_error(&self, message: String) {
         if let Ok(mut error) = self.last_error.lock() { *error = Some(message); }
         self.set_state(2);
+    }
+    fn set_load_text(&self, text: &str) {
+        if let Ok(mut current) = self.load_text.lock() {
+            if *current != text {
+                current.clear();
+                current.push_str(text);
+            }
+        }
     }
     pub fn snapshot(&self) -> NeuralStatus {
         NeuralStatus {
@@ -145,6 +157,7 @@ impl NeuralStats {
             last_infer_ms: self.last_infer_us.load(Ordering::Relaxed) as f32 / 1000.0,
             worker_restarts: self.worker_restarts.load(Ordering::Relaxed),
             load_step: self.load_step.load(Ordering::Relaxed),
+            load_text: self.load_text.lock().map(|t| t.clone()).unwrap_or_default(),
             error: self.last_error.lock().ok().and_then(|e| e.clone()),
         }
     }
@@ -226,6 +239,8 @@ pub struct NeuralStatus {
     pub last_infer_ms: f32,
     pub worker_restarts: u64,
     pub load_step: u32,
+    /// worker load-status detail text while starting; empty when unknown
+    pub load_text: String,
     pub error: Option<String>,
 }
 
@@ -378,6 +393,10 @@ fn spawn_worker(
     let mut command = Command::new(&config.python);
     command
         .arg("-I")
+        // unbuffered: a stuck or killed worker must not lose its diagnostic
+        // output to block buffering — the process log is the only window into
+        // load failures.
+        .arg("-u")
         .arg(&config.worker)
         .arg("--map").arg(map_name)
         .arg("--request").arg(request_name)
@@ -416,16 +435,62 @@ fn run_worker_session(
     shared.write_i32(8, 0);
     let mut child = spawn_worker(config, map_name, request_name, response_name, config_path, log_path)?;
 
+    // Progress-aware readiness wait. A cold first load legitimately takes
+    // minutes on a freshly written install tree (AV scanning, cold disk,
+    // first CUDA initialization), so an absolute deadline kills healthy
+    // workers mid-load — and the restart then pays the same cost again,
+    // potentially never converging. Instead the worker is only killed when
+    // it stops making progress: the status text/state must keep advancing
+    // (PROGRESS_STALL covers the slowest legitimate atomic phase with
+    // margin), and once the worker's heartbeat counter is observed ticking
+    // it must not stop (LIVENESS_STALL). An absolute backstop remains for
+    // pathological cases.
+    // The slowest legitimate atomic load phase observed on a heavily
+    // contended cold machine is torch import at ~75 s; 600 s is an 8x
+    // margin. Killing a slow-but-progressing worker is catastrophic (the
+    // restart repays the entire cost), so these budgets err far toward
+    // patience: proof-of-death (heartbeat stop, process exit, error status)
+    // kills fast, mere slowness barely ever does.
+    const PROGRESS_STALL: Duration = Duration::from_secs(600);
+    const LIVENESS_STALL: Duration = Duration::from_secs(20);
+    const NO_TICK_STALL: Duration = Duration::from_secs(120);
+    const ABSOLUTE_CAP: Duration = Duration::from_secs(1800);
     let load_start = Instant::now();
+    let mut progress_at = Instant::now();
+    let mut last_signature: Option<(i32, String)> = None;
+    let mut last_heartbeat: Option<u32> = None;
+    let mut heartbeat_ticking = false;
+    let mut heartbeat_at = Instant::now();
     let mut ready = false;
-    while load_start.elapsed() < Duration::from_secs(180) && !stop.load(Ordering::Acquire) {
+    while load_start.elapsed() < ABSOLUTE_CAP && !stop.load(Ordering::Acquire) {
         let status = shared.read_i32(8);
         if status == ipc::STATUS_READY {
             ready = true;
             break;
         }
+        let text = shared.status_text();
         if status == ipc::STATUS_LOADING {
-            stats.load_step.store(load_step_from_text(&shared.status_text()), Ordering::Relaxed);
+            stats.load_step.store(load_step_from_text(&text), Ordering::Relaxed);
+        }
+        let signature = (status, text);
+        if last_signature.as_ref() != Some(&signature) {
+            progress_at = Instant::now();
+            if status == ipc::STATUS_LOADING {
+                stats.set_load_text(&signature.1);
+            }
+            last_signature = Some(signature);
+        }
+        let heartbeat = shared.read_u32(ipc::HEARTBEAT_OFFSET);
+        match last_heartbeat {
+            None => last_heartbeat = Some(heartbeat),
+            Some(previous) if previous != heartbeat => {
+                // any counter movement — including a fresh worker restarting
+                // its count — proves the writer is schedulable right now
+                heartbeat_ticking = true;
+                heartbeat_at = Instant::now();
+                last_heartbeat = Some(heartbeat);
+            }
+            _ => {}
         }
         if status < 0 && status != ipc::STATUS_STOP {
             let _ = child.kill();
@@ -433,6 +498,26 @@ fn run_worker_session(
         }
         if let Some(exit) = child.try_wait()? {
             return Err(format!("worker exited before readiness: {exit}; log {}", log_path.display()).into());
+        }
+        if progress_at.elapsed() > PROGRESS_STALL {
+            let _ = child.kill();
+            let detail = last_signature.map(|(_, t)| t).unwrap_or_default();
+            return Err(format!(
+                "worker load made no progress for {}s and was stopped (last status: {})",
+                PROGRESS_STALL.as_secs(),
+                if detail.is_empty() { "none reported" } else { detail.as_str() }
+            ).into());
+        }
+        if heartbeat_ticking && heartbeat_at.elapsed() > LIVENESS_STALL {
+            let _ = child.kill();
+            return Err("worker heartbeat stopped; process is unresponsive".into());
+        }
+        if !heartbeat_ticking && load_start.elapsed() > NO_TICK_STALL {
+            // the heartbeat thread starts before the heavy imports, so a
+            // worker that has never ticked by this point never even reached
+            // its load sequence — interpreter startup itself is wedged.
+            let _ = child.kill();
+            return Err("worker heartbeat never started; interpreter is unresponsive".into());
         }
         thread::sleep(Duration::from_millis(40));
     }
@@ -560,6 +645,7 @@ fn bridge_main(
         // the reload gap instead of a stale ready state
         stats.set_state(0);
         stats.load_step.store(0, Ordering::Relaxed);
+        stats.set_load_text("");
         let backoff = Duration::from_millis(500 * (1u64 << (restarts - 1)));
         let deadline = Instant::now() + backoff;
         while Instant::now() < deadline && !stop.load(Ordering::Acquire) {

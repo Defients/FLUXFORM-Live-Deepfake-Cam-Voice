@@ -1368,7 +1368,7 @@ namespace Fluxform
 
                 double idle = VoiceResonanceActivity(true, false, false, null);
                 double starting = VoiceResonanceActivity(true, false, true, null);
-                var telemetry = new VoxtrixHost.Telemetry { Running = true, NeuralActive = true, NeuralState = "starting", NeuralLoadSteps = 4 };
+                var telemetry = new VoxtrixHost.Telemetry { Running = true, NeuralActive = true, NeuralState = "starting", NeuralLoadSteps = 6 };
                 telemetry.NeuralLoadStep = 1;
                 double stage1 = VoiceResonanceActivity(true, true, true, telemetry);
                 telemetry.NeuralLoadStep = 2;
@@ -1377,7 +1377,7 @@ namespace Fluxform
                 double stage3 = VoiceResonanceActivity(true, true, true, telemetry);
                 if (!(idle > 0 && idle < starting && starting < stage1 && stage1 < stage2 && stage2 < stage3))
                     throw new InvalidOperationException("Vocal resonance activity is not monotonic from stopped through neural-load stages.");
-                telemetry.NeuralLoadStep = 4;
+                telemetry.NeuralLoadStep = 6;
                 telemetry.NeuralState = "ready";
                 if (VoiceResonanceActivity(true, true, true, telemetry) != 0)
                     throw new InvalidOperationException("Vocal resonance did not hide when the neural worker became ready.");

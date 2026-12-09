@@ -13,8 +13,8 @@ import threading
 import time
 
 SOURCE_MANIFEST = "0006b80323fc2c4449f6f4e483e9747b52717371ca0da7adaf9421b83ae5943e"
-UPDATE_MANIFEST = "7d394c5c4974d4cb4ad7c66c11cfe1adfeee985a019f2a976b8198ebc62fd77d"
-GPEN_SOURCE_MANIFEST = "6fe1bee46053db6a1dbcb8ea99412366335b649e154ae8b8aca3b3e08ad1b857"
+UPDATE_MANIFEST = "3e2613bdad180c7b372251188953e9ed4146557129a95b9fb1f61909043c323e"
+GPEN_SOURCE_MANIFEST = "a228e0575b48681f1ade4b586db1318f8cfc499c42d5f162a2864b9e868d9589"
 import registry
 registry.ensure_loaded()
 GEOMETRY_IDS = tuple(registry.subsystem_ids("neotrix_geometry"))
@@ -561,8 +561,9 @@ class Bridge:
                  "restoration_provider": provider.get("id", "gpen-legacy") if not degraded else "none",
                  "restoration_degraded": degraded,
                  "restoration_reason": "" if not degraded else
-                     "The permission-restricted GPEN restoration implementation is not part of this build. "
-                     "Use a full build with a qualified restoration provider; importing GPEN weights alone cannot enable restoration."}
+                     "The license-restricted GPEN restoration provider is not installed in this tree. "
+                     "Run first-run setup from the dependency center to acquire the upstream restoration "
+                     "provider; every file is hash-verified against pinned upstream bytes."}
         if self.avatar_generation == 0:
             self.avatar_generation = 1
         if self.probe:

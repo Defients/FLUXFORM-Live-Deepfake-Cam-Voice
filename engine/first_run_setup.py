@@ -14,6 +14,62 @@ import zipfile
 
 ARC_FACE_URL = "https://github.com/neuralchen/SimSwap/releases/download/1.0/arcface_checkpoint.tar"
 CHECKPOINTS_URL = "https://github.com/neuralchen/SimSwap/releases/download/1.0/checkpoints.zip"
+
+# Upstream GPEN restoration is license-restricted and is never redistributed by
+# FLUXFORM. First-run setup acquires the pristine upstream implementation files
+# (sensity-ai/dot at a pinned commit) and the author's published weights on
+# behalf of the user; every byte is verified against pinned hashes before use.
+GPEN_UPSTREAM_COMMIT = "64cb9db61047b3e7566613960e94653581489c55"
+GPEN_UPSTREAM_BASE = "https://raw.githubusercontent.com/sensity-ai/dot/" + GPEN_UPSTREAM_COMMIT + "/"
+GPEN_WEIGHTS_BASE = "https://public-vigen-video.oss-cn-shanghai.aliyuncs.com/robin/models/"
+
+GPEN_SOURCE_FILES = (
+    ("src/dot/gpen/__init__.py", 23, "d682cbdb4c8b07518bf486c58990fc391783aa20a916bfb27ad211eb1d5c3642"),
+    ("src/dot/gpen/__init_paths.py", 421, "47e95371971e2c7b7f7577b5c524908fc09f92a6359379a770cd009a32795aa5"),
+    ("src/dot/gpen/align_faces.py", 7726, "514f78a1383ed65861f8636ae2851773c6907218216d509d3e95c704e9354558"),
+    ("src/dot/gpen/face_enhancement.py", 4971, "63e8b06905b38b798bec7b159b47bfd840e2fb0aef12c3d608a57e174d88869f"),
+    ("src/dot/gpen/face_model/__init__.py", 23, "d682cbdb4c8b07518bf486c58990fc391783aa20a916bfb27ad211eb1d5c3642"),
+    ("src/dot/gpen/face_model/face_gan.py", 2477, "ffd0176aa6d374bc31265536fb8d8b7732467aff6cbd77bea70a690e4ec6ccc4"),
+    ("src/dot/gpen/face_model/model.py", 21666, "c50c54f09101dbacf8a8bbfb5764afd41d44d96f6a07a794ae258d5b98d0975a"),
+    ("src/dot/gpen/face_model/op/__init__.py", 117, "59dac696cefe420299ddf2d6781b420a508cccd711eb5d50f32667dc3494ef51"),
+    ("src/dot/gpen/face_model/op/fused_act.py", 3008, "3e1780b937156ff9917c925b06c8f5a3db981b3e151a758406412ea627b3e5f5"),
+    ("src/dot/gpen/face_model/op/fused_act_v2.py", 1078, "28c724796b41b837920793fd944af11244b5058df8441bf6b0fca649d272fc5d"),
+    ("src/dot/gpen/face_model/op/upfirdn2d.py", 5111, "b8d23965169ccbe3aef98272efc7710a00c32de956e327bb360603b0561f81c2"),
+    ("src/dot/gpen/face_model/op/upfirdn2d_v2.py", 1675, "f5a6d4d54537d1860c4b130a8b23cafd2593731bdf200f5973a897a8bfb40b49"),
+)
+
+
+def restoration_artifacts():
+    artifacts = []
+    for relpath, size, sha256 in GPEN_SOURCE_FILES:
+        slug = relpath.split("gpen/", 1)[-1].replace(".py", "").replace("/", "-").replace("_", "-").strip("-")
+        artifacts.append({
+            "id": "restoration-source-" + slug,
+            "url": GPEN_UPSTREAM_BASE + relpath,
+            "member": None,
+            "target": "vendor/dot/" + relpath,
+            "size": size,
+            "sha256": sha256,
+        })
+    artifacts.append({
+        "id": "restoration-weights-gpen-bfr-256",
+        "url": GPEN_WEIGHTS_BASE + "GPEN-BFR-256.pth",
+        "member": None,
+        "target": "vendor/dot/saved_models/gpen/weights/GPEN-BFR-256.pth",
+        "size": 75573183,
+        "sha256": "56ba6ed9d19e1e1c2ec36bc63e1ef9d54ed1bc544b4f8f0769222660d255ddc5",
+    })
+    artifacts.append({
+        "id": "restoration-weights-retinaface-r50",
+        "url": GPEN_WEIGHTS_BASE + "RetinaFace-R50.pth",
+        "member": None,
+        "target": "vendor/dot/saved_models/gpen/weights/RetinaFace-R50.pth",
+        "size": 109497761,
+        "sha256": "6d1de9c2944f2ccddca5f5e010ea5ae64a39845a86311af6fdf30841b0a5a16d",
+    })
+    return tuple(artifacts)
+
+
 ARTIFACTS = (
     {
         "id": "arcface-identity",
@@ -31,7 +87,7 @@ ARTIFACTS = (
         "size": 220243703,
         "sha256": "24caf144e9aabd5acd1127b06f13ed3528240adb9e747d77a94ac3f33e672330",
     },
-)
+) + restoration_artifacts()
 
 
 def sha256_file(path):
@@ -137,11 +193,11 @@ def main():
         if not missing:
             state.update({"state": "passed", "already_installed": True})
             write_status(status_path, state)
-            print("FLUXFORM core visual model checkpoints are already verified.", flush=True)
+            print("FLUXFORM visual model artifacts are already verified.", flush=True)
             return 0
-        print("FLUXFORM first-run core visual model setup", flush=True)
-        print("Downloading official SimSwap release artifacts; every installed file is hash-verified.", flush=True)
-        print("GPEN restoration is not installed by this step; degraded SimSwap mode remains available when that provider is absent.", flush=True)
+        print("FLUXFORM first-run visual model setup", flush=True)
+        print("Downloading official SimSwap release artifacts and the upstream GPEN restoration provider;", flush=True)
+        print("every installed file is hash-verified against pinned upstream bytes before use.", flush=True)
         with tempfile.TemporaryDirectory(prefix="fluxform-first-run-") as temporary:
             temp = Path(temporary)
             for artifact in missing:
