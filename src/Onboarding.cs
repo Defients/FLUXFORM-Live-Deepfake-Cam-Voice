@@ -49,7 +49,7 @@ namespace Fluxform
             private readonly long startedQpc = System.Diagnostics.Stopwatch.GetTimestamp();
 
             private static readonly string[] StepNames = {
-                "Welcome", "Environment", "Camera", "Appearance", "First transformation", "First identity", "Virtual camera"
+                "Welcome", "Environment", "Models", "Camera", "Appearance", "First transformation", "First identity", "Virtual camera"
             };
 
             [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -200,17 +200,18 @@ namespace Fluxform
                 ClearContent();
                 stepLabel.Text = "STEP " + (step + 1) + " OF " + StepNames.Length + "  •  " + StepNames[step].ToUpperInvariant();
                 back.Enabled = step > 0;
-                skip.Visible = step == 0 || step < 4;
+                skip.Visible = step == 0 || step < 5;
                 next.Enabled = true;
                 next.Text = step == 0 ? "Begin" : step == StepNames.Length - 1 ? "Finish" : "Continue";
                 statusLine.Text = "";
 
                 if (step == 0) BuildWelcome();
                 else if (step == 1) BuildEnvironment();
-                else if (step == 2) BuildCamera();
-                else if (step == 3) BuildAppearance();
-                else if (step == 4) BuildTransformation();
-                else if (step == 5) BuildIdentity();
+                else if (step == 2) BuildModels();
+                else if (step == 3) BuildCamera();
+                else if (step == 4) BuildAppearance();
+                else if (step == 5) BuildTransformation();
+                else if (step == 6) BuildIdentity();
                 else BuildVirtualCamera();
                 UpdateState();
             }
@@ -232,7 +233,7 @@ namespace Fluxform
                 AddText("Create and explore your digital identity in real time.", 24, 60, Ui.Heading, Ui.Spectral, 24, 450);
                 AddText("FLUXFORM turns your camera into a locally processed, real-time transformation studio. This short setup focuses on one outcome: your first successful live transformation.\r\n\r\nNo cloud account is required. Camera frames, identity previews and appearance settings remain on this machine unless you deliberately export them.", 94, 134, Ui.Body, Ui.Muted, 24, 430);
                 AddText("WHAT WE WILL DO", 240, 20, Ui.SmallStrong, Ui.Gold);
-                AddText("1. Check the portable engine and camera\r\n2. Choose a source appearance you are allowed to use\r\n3. Activate live transformation\r\n4. Save the result as your first FLUX//IDENTITY\r\n5. Connect the clean output to Discord or OBS", 266, 122, Ui.Body, Ui.Cyan);
+                AddText("1. Check the portable engine and model dependencies\r\n2. Install or verify core visual checkpoints\r\n3. Choose a camera and a source appearance you are allowed to use\r\n4. Activate live transformation\r\n5. Save the result as your first FLUX//IDENTITY\r\n6. Connect the clean output to Discord or OBS", 266, 122, Ui.Body, Ui.Cyan);
                 AddText("You can skip setup at any time. Experienced users retain direct access to every advanced control.", 404, 40, Ui.Small, Ui.Muted);
             }
 
@@ -249,6 +250,29 @@ namespace Fluxform
                 AddAction("Run discovery", 24, 238, 150, FluxButtonKind.Accent, () => { if (!owner.querying && owner.engine == null) owner.Query(false); });
                 AddAction("Runtime diagnostics", 184, 238, 170, FluxButtonKind.Secondary, () => owner.Details("Portable runtime diagnostics", owner.lastPortableReport));
                 AddText("If validation fails, use Settings → Portable runtime repair or re-extract the complete portable package. The wizard will not claim transformation success until a real transformed frame is produced.", 294, 82, Ui.Small, Ui.Muted);
+            }
+
+            private void BuildModels()
+            {
+                AddText("Visual model setup", 20, 30, Ui.Heading, Ui.Spectral);
+                AddText("FLUXFORM needs verified SimSwap and ArcFace checkpoints before transformation. First-run setup downloads the official artifacts, verifies their pinned SHA-256 bytes and installs them locally.", 58, 64, Ui.Body, Ui.Muted);
+                bool coreReady = Dependencies.CoreVisualReady(owner.root);
+                bool restorationImplementation = Dependencies.RestorationImplementationPresent(owner.root);
+                bool restorationReady = Dependencies.RestorationReady(owner.root);
+                string status = !coreReady ? "Core visual checkpoints: missing" :
+                    !restorationImplementation ? "Core visual checkpoints: installed · neural restoration unavailable" :
+                    restorationReady ? "Visual and restoration dependencies: installed" :
+                    "Core checkpoints installed · restoration artifacts missing";
+                AddText(status, 134, 28, Ui.Body, coreReady ? Ui.Cyan : Ui.Warning);
+                AddAction(owner.firstRunSetupRunning ? "Model setup running…" : "Set up models", 24, 188, 178,
+                    FluxButtonKind.Primary, owner.LaunchFirstRunSetup).Enabled = !owner.firstRunSetupRunning;
+                AddAction("Dependency center", 214, 188, 178, FluxButtonKind.Secondary, () => owner.Navigate("Advanced"));
+                if (!restorationImplementation)
+                    AddText("This public core does not include the permission-restricted GPEN restoration implementation. After core setup, FLUXFORM can continue in a clearly labelled degraded SimSwap-only mode. Importing GPEN weights alone cannot enable restoration; use a build with a qualified restoration provider for full quality.", 244, 116, Ui.Small, Ui.Warning);
+                else if (!restorationReady)
+                    AddText("The restoration provider is present but required GPEN artifacts are missing. Import them from the dependency center before transformation; this provider remains fail-closed when incomplete.", 244, 104, Ui.Small, Ui.Warning);
+                else
+                    AddText("The full restoration provider is present. Normal visual transformation is available once camera and face source are selected.", 244, 80, Ui.Small, Ui.Cyan);
             }
 
             private void BuildCamera()
@@ -273,7 +297,7 @@ namespace Fluxform
                 AddText("Recommended starting point: Balanced 720p30. Choose 60 FPS only when the camera advertises that mode.", 222, 46, Ui.Small, Ui.Muted);
                 AddAction("No usable camera — use synthetic demo", 24, 286, 278, FluxButtonKind.Secondary, () => {
                     useSynthetic = true;
-                    step = 3;
+                    step = 4;
                     BuildStep();
                 });
                 AddText("Windows camera permission or device conflicts can produce access errors. Close other camera applications and verify Windows privacy settings if discovery or capture fails.", 340, 70, Ui.Small, Ui.Warning);
@@ -356,20 +380,28 @@ namespace Fluxform
                 }
                 else if (step == 2)
                 {
-                    statusLine.Text = owner.querying ? "Camera discovery running…" : owner.camera == null ? "No camera selected." : "Selected: " + owner.camera.Name;
+                    statusLine.Text = owner.firstRunSetupRunning ? "Model setup running…" :
+                        !Dependencies.CoreVisualReady(owner.root) ? "Core visual checkpoints missing." :
+                        owner.VisualDependenciesDegraded() ? "Ready for degraded SimSwap mode — neural restoration unavailable." :
+                        owner.VisualDependenciesReady() ? "Visual and restoration dependencies ready." :
+                        "Restoration artifacts missing — open the dependency center.";
                 }
                 else if (step == 3)
                 {
-                    statusLine.Text = string.IsNullOrEmpty(owner.avatar) ? "Choose a source before camera transformation." : "Source selected: " + Path.GetFileName(owner.avatar);
+                    statusLine.Text = owner.querying ? "Camera discovery running…" : owner.camera == null ? "No camera selected." : "Selected: " + owner.camera.Name;
                 }
                 else if (step == 4)
+                {
+                    statusLine.Text = string.IsNullOrEmpty(owner.avatar) ? "Choose a source before camera transformation." : "Source selected: " + Path.GetFileName(owner.avatar);
+                }
+                else if (step == 5)
                 {
                     bool live = owner.preview.Frame != null && owner.engine != null;
                     statusLine.Text = live ? "Verified transformation active." : owner.engine == null ? "Transformation not started." : owner.session.Text;
                     if (live) statusLine.ForeColor = Ui.Cyan;
                     else statusLine.ForeColor = Ui.Muted;
                 }
-                else if (step == 5)
+                else if (step == 6)
                 {
                     statusLine.Text = owner.activeIdentity == null ? "No identity saved yet — optional." : "Identity ready: " + owner.activeIdentity.Name;
                 }
@@ -386,7 +418,7 @@ namespace Fluxform
                     Complete();
                     return;
                 }
-                if (step == 2 && !useSynthetic && owner.camera == null && owner.cameras.Count != 0)
+                if (step == 3 && !useSynthetic && owner.camera == null && owner.cameras.Count != 0)
                 {
                     owner.camera = owner.cameras.FirstOrDefault(c => c.Class == "physical") ?? owner.cameras.FirstOrDefault();
                     if (owner.camera != null)
@@ -396,7 +428,7 @@ namespace Fluxform
                         owner.Remember();
                     }
                 }
-                if (step == 3 && !useSynthetic && string.IsNullOrEmpty(owner.avatar))
+                if (step == 4 && !useSynthetic && string.IsNullOrEmpty(owner.avatar))
                 {
                     statusLine.Text = "Choose ÆON from the included collection or import a consented image first.";
                     statusLine.ForeColor = Ui.Warning;

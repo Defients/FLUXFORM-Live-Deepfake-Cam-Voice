@@ -407,7 +407,7 @@ def main():
                         help="voice archive or .parts.json; omit for a core-only manifest")
     parser.add_argument("--base-url", action="append", required=True,
                         help="HTTPS mirror base URL ending at the release asset directory; repeat for mirrors")
-    parser.add_argument("--version", required=True, help="product version, for example 1.0.3")
+    parser.add_argument("--version", required=True, help="product version, for example 1.0.4")
     parser.add_argument("--build-id", default=None)
     parser.add_argument("--distribution-class", default="PUBLIC_CORE_CANDIDATE")
     parser.add_argument("--voice-default", action="store_true",

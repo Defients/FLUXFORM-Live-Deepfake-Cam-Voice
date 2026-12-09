@@ -143,6 +143,8 @@ namespace Fluxform
                     { "build_id", Field(report, "build_id") },
                     { "validated_utc", DateTime.UtcNow.ToString("o") },
                     { "device", Field(probeData, "device") },
+                    { "restoration_provider", Field(probeData, "restoration_provider") },
+                    { "restoration_degraded", Field(probeData, "restoration_degraded") },
                     { "gpen_route", Field(probeData, "gpen_route") },
                     { "verifier", new Dictionary<string, object> {
                         { "script", "FLUXFORM.exe portable probe" },
@@ -186,14 +188,15 @@ namespace Fluxform
                 bool failed = SummaryStatus(report) == "failed";
                 if (!failed && (forceProbe || BoolField(report, "inference_probe_required")))
                 {
-                    Clear("Starting SimSwap and GPEN validation");
+                    Clear("Starting visual model validation");
                     var child = OpenEngine("engine-probe");
                     probe = child;
                     var snapshot = await Task.Run(() => WaitQuery(child, 90000));
                     if (snapshot.Query == null)
                         throw new InvalidOperationException(snapshot.Error ?? "Engine probe exited without confirming model initialization.");
                     var data = snapshot.Query;
-                    probeSummary = Field(data, "state") + "; " + Field(data, "device") + "; GPEN " + Field(data, "gpen_route");
+                    probeSummary = Field(data, "state") + "; " + Field(data, "device") + "; restoration " +
+                        Field(data, "restoration_provider") + (Field(data, "gpen_route") == "" ? "" : " (" + Field(data, "gpen_route") + ")");
                     WriteInferenceStamp(report, data);
                     probe.Dispose();
                     probe = null;

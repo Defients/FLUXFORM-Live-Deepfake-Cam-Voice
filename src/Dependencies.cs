@@ -150,14 +150,18 @@ namespace Fluxform
             return File.Exists(Path.Combine(root, "vendor", "dot", "src", "dot", "gpen", "face_enhancement.py"));
         }
 
-        // The current GPEN Legacy configuration is deliberately fail-closed:
-        // transformation requires the core swap checkpoints, the active restoration
-        // provider implementation, and that provider's artifacts. Keep those causes
-        // separate in user-facing text.
+        // A public core without the GPEN implementation may run an explicitly
+        // degraded SimSwap-only path. A present restoration provider remains
+        // fail-closed until its required artifacts are installed.
         internal static bool VisualReady(string root)
         {
             return CoreVisualReady(root) &&
                 (!RestorationImplementationPresent(root) || RestorationReady(root));
+        }
+
+        internal static bool VisualDegraded(string root)
+        {
+            return CoreVisualReady(root) && !RestorationImplementationPresent(root);
         }
 
         internal static List<DependencyEntry> VisualMissing(string root)
@@ -172,7 +176,6 @@ namespace Fluxform
             var core = CoreVisualMissing(root);
             var restoration = RestorationMissing(root);
             bool implementationPresent = RestorationImplementationPresent(root);
-            if (!core.Any() && !restoration.Any() && implementationPresent) return "";
             var parts = new List<string>();
             if (core.Any())
                 parts.Add("core visual swap checkpoints missing: " +
@@ -180,10 +183,11 @@ namespace Fluxform
             if (implementationPresent && restoration.Any())
                 parts.Add("GPEN Legacy restoration artifacts missing: " +
                     string.Join(", ", restoration.Select(d => d.Name.Split('(')[0].Trim())));
-            string suffix = implementationPresent && restoration.Any() && !core.Any()
-                ? ". The core visual swap checkpoints are present; restoration is the remaining unavailable capability"
-                : "";
-            return string.Join("; ", parts) + suffix;
+            if (!implementationPresent)
+                parts.Add("GPEN Legacy restoration implementation absent; this public core can only run degraded SimSwap without neural restoration");
+            else if (restoration.Any() && !core.Any())
+                parts.Add("the core visual swap checkpoints are present; restoration is the remaining unavailable capability");
+            return string.Join("; ", parts);
         }
 
         // Atomic user-artifact import: verify first, install never-executed bytes
@@ -237,6 +241,11 @@ namespace Fluxform
             return Dependencies.VisualReady(root);
         }
 
+        private bool VisualDependenciesDegraded()
+        {
+            return Dependencies.VisualDegraded(root);
+        }
+
         private static string FirstRunSetupArguments(string script, string setupRoot, string statusPath)
         {
             return Engine.Join("-u", script, "--root", setupRoot, "--status-json", statusPath);
@@ -257,8 +266,8 @@ namespace Fluxform
                 return;
             }
             int choice = FluxDialog.Show(this, "First-run model setup",
-                "Download the required visual checkpoints now?",
-                "FLUXFORM will download the official SimSwap release artifacts, verify their pinned SHA-256 bytes, and install them locally. These checkpoints are non-commercial research artifacts; use them only within their upstream license terms.",
+                "Download the core visual checkpoints now?",
+                "FLUXFORM will download the official SimSwap release artifacts, verify their pinned SHA-256 bytes, and install them locally. These checkpoints are non-commercial research artifacts; use them only within their upstream license terms. This setup does not install GPEN restoration; if that provider is absent, FLUXFORM can continue in degraded SimSwap-only mode.",
                 FluxIcon.Warning,
                 new FluxDialog.ActionSpec { Text = "Download models", Kind = FluxButtonKind.Primary, Default = true },
                 new FluxDialog.ActionSpec { Text = "Not now", Kind = FluxButtonKind.Ghost, Cancel = true });
@@ -299,9 +308,11 @@ namespace Fluxform
                     BeginInvoke((Action)(() => {
                         firstRunSetupRunning = false;
                         SetStatus(code == 0 && VisualDependenciesReady() ?
-                            "Visual model checkpoints are verified and ready." :
+                            (VisualDependenciesDegraded() ?
+                                "Core visual checkpoints are installed; neural restoration is unavailable, so degraded SimSwap mode is ready." :
+                                "Visual model checkpoints are verified and ready.") :
                             "First-run setup finished, but the visual runtime is still incomplete.", code != 0);
-                        RefreshSessionPresentation();
+                        RefreshContextChips();
                     }));
                 }
                 catch (Exception) { firstRunSetupRunning = false; }
@@ -349,13 +360,14 @@ namespace Fluxform
             bool restorationImplementationPresent = Dependencies.RestorationImplementationPresent(root);
             TextBlock(restorationImplementationPresent ?
                 "GPEN Legacy restoration implementation is present in this private/full tree." :
-                "GPEN Legacy restoration implementation is not part of this distribution. Importing checkpoints alone cannot execute it; use a qualified provider or private full build.",
+                "GPEN Legacy restoration implementation is not part of this distribution. Core SimSwap can run in degraded mode without neural restoration; importing GPEN checkpoints alone cannot enable restoration.",
                 restorationImplementationPresent ? Theme.Cyan : Ui.Warning);
             TextBlock(restorationImplementationPresent && restorationMissing.Count == 0 ?
                 "GPEN Legacy restoration artifacts are present for the currently qualified provider." :
-                "Restoration capability unavailable: " + restorationMissing.Count + " GPEN Legacy artifact(s) missing. " +
-                (coreMissing.Count == 0 ? "The core visual swap checkpoints are present; " : "") +
-                "this build remains fail-closed while GPEN Legacy is the active restoration provider.",
+                restorationImplementationPresent ?
+                    "Restoration capability unavailable: " + restorationMissing.Count + " GPEN Legacy artifact(s) missing. The core visual swap checkpoints are " +
+                    (coreMissing.Count == 0 ? "present; transformation stays blocked until restoration is complete." : "also incomplete.") :
+                    "Restoration capability unavailable: the permission-restricted GPEN implementation is absent from this build. To restore full quality, use a build with a qualified restoration provider.",
                 restorationImplementationPresent && restorationMissing.Count == 0 ? Theme.Cyan : Ui.Warning);
         }
 

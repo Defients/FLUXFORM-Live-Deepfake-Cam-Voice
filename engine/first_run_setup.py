@@ -137,10 +137,11 @@ def main():
         if not missing:
             state.update({"state": "passed", "already_installed": True})
             write_status(status_path, state)
-            print("FLUXFORM visual model checkpoints are already verified.", flush=True)
+            print("FLUXFORM core visual model checkpoints are already verified.", flush=True)
             return 0
-        print("FLUXFORM first-run visual model setup", flush=True)
+        print("FLUXFORM first-run core visual model setup", flush=True)
         print("Downloading official SimSwap release artifacts; every installed file is hash-verified.", flush=True)
+        print("GPEN restoration is not installed by this step; degraded SimSwap mode remains available when that provider is absent.", flush=True)
         with tempfile.TemporaryDirectory(prefix="fluxform-first-run-") as temporary:
             temp = Path(temporary)
             for artifact in missing:

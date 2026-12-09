@@ -15,7 +15,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Acquisition guidance intentionally names authoritative upstream locations by
 # project identity, not download URLs: users must obtain artifacts through the
@@ -234,15 +234,18 @@ def inventory(root):
         "root": str(Path(root).resolve()),
         "dependencies": rows,
         "readiness": {
-            # visual is the fail-closed composite for the current GPEN Legacy
-            # configuration; the split fields prevent restoration absence from
-            # being misreported as absence of the swap core.
+            # visual is the startable composite.  Public cores without the
+            # restricted GPEN implementation may run an explicitly degraded
+            # SimSwap-only mode; a present provider remains fail-closed until
+            # its required artifacts verify.
             "visual": core_visual_ready and (not restoration_applicable or restoration_ready),
+            "visual_degraded": core_visual_ready and not restoration_implementation_present,
+            "visual_full": core_visual_ready and restoration_ready,
             "core_visual": core_visual_ready,
             "restoration": restoration_ready,
             "restoration_implementation_present": restoration_implementation_present,
             "audio": ready(audio_required),
-            "visual_missing": [r["id"] for r in visual_required if r["state"] != "verified"],
+            "visual_missing": [r["id"] for r in core_visual_required if r["state"] != "verified"],
             "core_visual_missing": [r["id"] for r in core_visual_required if r["state"] != "verified"],
             "restoration_missing": [r["id"] for r in restoration_required if r["state"] != "verified"],
             "audio_missing": [r["id"] for r in audio_required if r["state"] != "verified"],

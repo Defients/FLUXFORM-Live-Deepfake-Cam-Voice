@@ -173,6 +173,24 @@ def stage(source_dir, rc3, work):
     code = replace_once(code, before, after)
     compile(code, str(path), "exec")
     path.write_text(code, encoding="utf-8")
+    path = work / "dot" / "__main__.py"
+    code = path.read_text(encoding="utf-8")
+    code = replace_once(code,
+        "        for k, v in settings.asdict().items():\n"
+        "            if hasattr(option, k):\n"
+        "                setattr(option, k, v)\n"
+        "\n"
+        "        if swap_type == \"simswap\":",
+        "        for k, v in settings.asdict().items():\n"
+        "            if hasattr(option, k):\n"
+        "                setattr(option, k, v)\n"
+        "        option.gpen_type = gpen_type\n"
+        "        if option.gpen_type is None:\n"
+        "            option.face_enhancer = None\n"
+        "\n"
+        "        if swap_type == \"simswap\":")
+    compile(code, str(path), "exec")
+    path.write_text(code, encoding="utf-8")
     return root
 
 
@@ -527,15 +545,24 @@ class Bridge:
     def models_ready(self, opt):
         import torch
         cuda = torch.cuda.is_available() and bool(opt.use_gpu)
-        if not cuda or not getattr(opt, "face_enhancer", None):
-            raise RuntimeError("RC3 requires a working NVIDIA CUDA device and GPEN-256 weights.")
+        if not cuda:
+            raise RuntimeError("RC3 requires a working NVIDIA CUDA device.")
         enhancer = getattr(opt, "face_enhancer", None)
+        if getattr(opt, "gpen_type", None) and enhancer is None:
+            raise RuntimeError("RC3 could not initialize the configured GPEN-256 restoration provider.")
+        degraded = enhancer is None
         provider = getattr(enhancer, "restoration_provider", None) or {}
         provider_name = provider.get("display_name", "GPEN Legacy")
-        ready = {"state": "SimSwap and " + provider_name + " on CUDA",
+        ready = {"state": "SimSwap and " + provider_name + " on CUDA" if not degraded else
+                         "SimSwap on CUDA · neural restoration unavailable",
                  "device": torch.cuda.get_device_name(0),
-                 "gpen_route": opt.gpen_route, "gpen_strength": opt.gpen_strength,
-                 "restoration_provider": provider.get("id", "gpen-legacy")}
+                 "gpen_route": opt.gpen_route if not degraded else None,
+                 "gpen_strength": opt.gpen_strength if not degraded else None,
+                 "restoration_provider": provider.get("id", "gpen-legacy") if not degraded else "none",
+                 "restoration_degraded": degraded,
+                 "restoration_reason": "" if not degraded else
+                     "The permission-restricted GPEN restoration implementation is not part of this build. "
+                     "Use a full build with a qualified restoration provider; importing GPEN weights alone cannot enable restoration."}
         if self.avatar_generation == 0:
             self.avatar_generation = 1
         if self.probe:
@@ -543,7 +570,8 @@ class Bridge:
         else:
             if hasattr(self.commands, "read"):
                 threading.Thread(target=self.commands.read, daemon=True, name="PORTAL-COMMANDS").start()
-            self.black("Models and avatar ready · opening CAMTRIX")
+            self.black("Models and avatar ready · opening CAMTRIX" if not degraded else
+                       "Models and avatar ready · restoration unavailable · opening CAMTRIX")
 
     # revision overrides the packet revision so barrier state messages emit at
     # the requested revision — the GUI drops kind=2 packets whose revision does
@@ -770,11 +798,13 @@ class Bridge:
                       getattr(sys.modules["dot.neotrix.geometry"], "POSE_GUARD_MODE", "off"))
         refine_on = bool(opt is not None and getattr(opt, "refinement_enabled", True))
         switch_on = lambda name: bool(opt is not None and getattr(opt, name, True))
+        restoration_available = opt is not None and getattr(opt, "face_enhancer", None) is not None
         stages = {
             "simswap": "fp32_graph",
-            "gpen_route": getattr(opt, "gpen_route", "crop_native") if opt is not None else None,
-            "gpen_residency": residency,
-            "gpen_master": "active" if switch_on("gpen_enabled") else "disabled",
+            "gpen_route": getattr(opt, "gpen_route", "crop_native") if restoration_available else None,
+            "gpen_residency": residency if restoration_available else "unavailable",
+            "gpen_master": ("active" if switch_on("gpen_enabled") else "disabled")
+                           if restoration_available else "unavailable",
             "restoration_provider": (getattr(getattr(opt, "face_enhancer", None), "restoration_provider", None) or {}).get(
                 "id", "unavailable"),
             "restoration_provider_rights": (getattr(getattr(opt, "face_enhancer", None), "restoration_provider", None) or {}).get(
@@ -1190,7 +1220,8 @@ class Bridge:
                     "shm_write_mean_ms": float(self.np.mean(self.shm_writes)) if self.shm_writes else None,
                     "shm_drops": self.shm_drops + (self.shm.drops if self.shm is not None else 0),
                     "gpen_strength_applied": (round(float(opt.gpen_strength) * 100.0, 2)
-                                              if hasattr(opt, "gpen_strength") else None),
+                                              if getattr(opt, "face_enhancer", None) is not None
+                                              and hasattr(opt, "gpen_strength") else None),
                     "gpen_forward_bypassed_zero": scope.count.get("gpen_forward_bypassed_zero", 0),
                     "residency_forward_bypassed_zero": res.count.get("gpen_forward_bypassed_zero", 0) if res is not None else None,
                     "residency_audit_calls": res.count.get("audit_calls", 0) if res is not None else None,
@@ -1582,10 +1613,12 @@ def run(args, commands, controls, send, event, camera_factory=None):
                 capture.Camera = camera_factory(capture)
             if not bridge.probe:
                 bridge.start()
-            main.main(args=["-c", str(config), "--source", str(args.avatar or work / "probe.png"),
-                            "--use_gpu", "--gpen_type", "gpen_256", "--preset", "natural_live",
-                            "--gpen_strength", str(args.gpen / 100), "--camtrix-profile", str(camera)],
-                      prog_name="FLUXFORM HEARTLINK", standalone_mode=False)
+            launch = ["-c", str(config), "--source", str(args.avatar or work / "probe.png"),
+                      "--use_gpu", "--preset", "natural_live", "--gpen_strength", str(args.gpen / 100),
+                      "--camtrix-profile", str(camera)]
+            if (root / "src" / "dot" / "gpen" / "face_enhancement.py").is_file():
+                launch.extend(("--gpen_type", "gpen_256"))
+            main.main(args=launch, prog_name="FLUXFORM HEARTLINK", standalone_mode=False)
         finally:
             bridge.close()
             os.chdir(old)

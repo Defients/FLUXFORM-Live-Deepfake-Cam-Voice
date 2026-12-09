@@ -15,7 +15,7 @@ from pathlib import Path
 
 CHUNK = 1 << 22
 
-QUICKSTART = """FLUXFORM v1.0.3 - complete bundle
+QUICKSTART = """FLUXFORM v{version} - complete bundle
 =================================
 
 1. Extract this archive (right-click -> Extract All, or any zip tool).
@@ -117,11 +117,12 @@ def main():
     parser.add_argument("--portable", required=True, type=Path)
     parser.add_argument("--addon", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--version", default="1.0.4")
     parser.add_argument("--release-notes", type=Path, default=None)
     parser.add_argument("--sha256sums", type=Path, default=None)
     args = parser.parse_args()
 
-    extras = [("READ-ME-FIRST.txt", QUICKSTART)]
+    extras = [("READ-ME-FIRST.txt", QUICKSTART.format(version=args.version))]
     if args.release_notes:
         extras.append((args.release_notes.name, args.release_notes.read_bytes()))
     if args.sha256sums:

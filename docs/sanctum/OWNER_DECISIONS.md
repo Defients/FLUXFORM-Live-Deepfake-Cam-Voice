@@ -15,7 +15,7 @@ explicit owner resolution; nothing here has been externally acted upon.
 | Monetization | free software; no accounts, no subscriptions, no telemetry anywhere in implementation |
 | GPEN public redistribution | rejected: permission-required GPEN restoration glue/model implementation is excluded from publication and public-core binaries |
 | RetinaFace implementation boundary | retained as a separately classified `gpen/retinaface/` subtree; not treated as GPEN restoration code |
-| Restoration absence behavior | conservative fail-closed startup/refusal; no restoration-absent degraded transformation mode was enabled |
+| Restoration absence behavior | explicit degraded SimSwap-only mode approved only when the restoration implementation is absent from the public core; present-but-incomplete providers remain fail-closed |
 | Core candidate evidence | `core-win64-20261206T042428Z` passed 10/10 public-core validation steps; inference steps were explicitly skipped, not fabricated |
 
 ## v1.0.1 public launch — owner decisions (2026-12-08)
@@ -50,10 +50,13 @@ and nothing here may be represented as legal clearance.
    temporal stability, identity preservation, and memory qualification. Any
    production integration remains blocked until a candidate passes pre-registered
    gates and the owner approves the tradeoff.
-2. **Restoration-absent product behavior** — decide whether a future core build
-   may transform without neural restoration as an explicitly labelled degraded
-   mode. Current behavior is conservative refusal/fail-closed operation. This
-   is a product/trust decision, not merely an engineering switch.
+2. **Restoration-absent product behavior** — **RESOLVED 2026-12-09 for the
+   public core:** the owner approved transformation without neural restoration
+   only as an explicitly labelled degraded SimSwap-only mode. The user must be
+   told why restoration is unavailable and how full quality can be restored.
+   A present-but-incomplete restoration provider remains fail-closed; this
+   decision covers the public-core implementation-absent boundary, not silent
+   degradation of a configured provider.
 3. **Publication timing** — **RESOLVED 2026-12-08: publish now** (see the
    launch-decisions table above). Original text: the export is now mechanically
    clean with respect to the GPEN restoration implementation boundary, but the

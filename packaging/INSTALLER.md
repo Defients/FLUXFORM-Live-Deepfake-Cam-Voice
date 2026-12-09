@@ -164,7 +164,7 @@ FLUXFORM_INITIATRIX_AUDIT="$(pwd -W)/dist/initiatrix-audit" ./dist/installer/FLU
 The output contains `01-contact.png` through `10-error.png` plus `audit.json`. Set `FLUXFORM_INITIATRIX_NOANIM=1` to validate reduced-motion behavior. Static validation is:
 
 ```bash
-./runtime/python.exe -B tests/verify_initiatrix.py --audit dist/initiatrix-audit --bundle dist/installer/FLUXFORM-Bundle-1.0.3.exe
+./runtime/python.exe -B tests/verify_initiatrix.py --audit dist/initiatrix-audit --bundle dist/installer/FLUXFORM-Bundle-1.0.4.exe
 ```
 
 ## Installer behavior notes

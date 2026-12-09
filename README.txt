@@ -1,4 +1,4 @@
-FLUXFORM PORTAL 1.0.3 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 1.0.4 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
@@ -19,13 +19,15 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v1.0.3)
+PUBLIC-CORE STATUS (v1.0.4)
 This portable tree is the checkpoint-free public core. Visual inference
 checkpoints are user-acquired and never bundled. On first use FLUXFORM can
 download the official SimSwap release artifacts, verify their pinned SHA-256
 bytes, and install them locally. The permission-restricted GPEN restoration
-implementation remains absent from the public core, so restoration is disabled
-while verified core SimSwap transformation remains available.
+implementation remains absent from the public core, so visual transformation
+runs in a clearly labelled degraded SimSwap-only mode without neural
+restoration. Importing GPEN weights alone cannot enable restoration; use a
+build with a qualified restoration provider for full quality.
 
 SYSTEM REQUIREMENTS
 • Windows x64.
@@ -50,14 +52,16 @@ On a genuine first run, FLUXFORM offers the First Transformation wizard. It is
 skippable and replayable from Help. The guided sequence is:
 
 1. Validate the portable runtime and inspect camera/GPU/memory capability.
-2. Choose a physical camera and a conservative starting mode.
-3. Use the bundled procedural demonstration source or import an image you own
+2. Install or verify the core SimSwap/ArcFace checkpoints with first-run setup.
+3. Choose a physical camera and a conservative starting mode.
+4. Use the bundled procedural demonstration source or import an image you own
    or have clear consent to use.
-4. Start camera transformation. FLUXFORM does not claim success until a valid
-   transformed output frame is produced.
-5. Save the appearance as your first identity and optionally capture a real
+5. Start camera transformation. Public cores without GPEN show a degraded
+   SimSwap-only state; FLUXFORM does not claim success until a valid transformed
+   output frame is produced.
+6. Save the appearance as your first identity and optionally capture a real
    transformed-output preview.
-6. Learn how to connect the clean output to OBS or Discord.
+7. Learn how to connect the clean output to OBS or Discord.
 
 Experienced users can skip setup immediately. Interruption does not mark the
 wizard complete; it can be resumed by launching it again from Help.

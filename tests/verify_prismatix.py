@@ -401,10 +401,28 @@ def main():
           'Engine.Join("-u", script, "--root", setupRoot, "--status-json", statusPath)' in dependencies and
           'Arguments = FirstRunSetupArguments(script, root, statusPath)' in dependencies and
           'ValidateFirstRunSetupLaunch(cases)' in read("src/Validation.cs"))
-    check("public core degrades restoration without blocking verified swap checkpoints",
-          '!RestorationImplementationPresent(root) || RestorationReady(root)' in dependencies and
-          'restoration_present = (root / "src" / "dot" / "gpen" / "face_enhancement.py").is_file()' in read("engine/heartlink.py") and
-          'required_paths = ["arcface_model_path", "checkpoints_dir"]' in read("engine/heartlink.py"))
+    worker = read("engine/heartlink.py")
+    check("public core degraded SimSwap mode is explicit",
+          'VisualDegraded(root)' in dependencies and
+          '"Start degraded"' in studio_surface and
+          '"Transforming · degraded"' in studio_surface and
+          '"restoration_degraded": degraded' in worker and
+          '"restoration_provider": provider.get("id", "gpen-legacy") if not degraded else "none"' in worker and
+          'option.gpen_type = gpen_type' in worker and
+          'option.face_enhancer = None' in worker and
+          'launch.extend(("--gpen_type", "gpen_256"))' in worker and
+          '"gpen_residency": residency if restoration_available else "unavailable"' in worker)
+    check("present but incomplete restoration provider remains fail-closed",
+          'SessionPrimaryKind.Restoration' in studio_surface and
+          'case SessionPrimaryKind.Restoration: Navigate("Advanced"); break;' in studio_surface and
+          '!VisualDependenciesReady()' in studio_surface)
+    check("model setup is in the first transformation guide",
+          '"Models", "Camera"' in read("src/Onboarding.cs") and
+          'BuildModels()' in read("src/Onboarding.cs") and
+          'owner.LaunchFirstRunSetup' in read("src/Onboarding.cs"))
+    check("first-run setup completion refreshes the session transport immediately",
+          'RefreshContextChips();' in dependencies.split('BeginInvoke((Action)(() => {', 1)[1].split('}));', 1)[0] and
+          'ApplySessionPrimary(sessionButton);' in studio_surface.split('private void RefreshSessionPresentation()', 1)[1].split('private void OnSessionStarted', 1)[0])
 
     failed = [name for name, ok in results if not ok]
     print("\n{} checks, {} failed".format(len(results), len(failed)))

@@ -153,7 +153,8 @@ namespace Fluxform
             DisarmSplitCompareForSessionChange();
             SpectrixClearInteraction();
             SpectrixResolve();
-            Clear("Starting engine");
+            bool degraded = VisualDependenciesDegraded();
+            Clear(degraded ? "Starting SimSwap · neural restoration unavailable" : "Starting engine");
             try
             {
                 ApplyGuiScheduler(schedulerPriority, schedulerAffinity);
@@ -180,7 +181,8 @@ namespace Fluxform
                 displayAges.Clear();
                 metricHistory.Clear();
                 statsSince = Stopwatch.GetTimestamp();
-                session.Text = synthetic ? "SYNTHETIC DEMO" : "CAMERA STARTING";
+                session.Text = synthetic ? "SYNTHETIC DEMO" + (degraded ? " · DEGRADED" : "") :
+                    degraded ? "CAMERA STARTING · DEGRADED" : "CAMERA STARTING";
                 Navigate(page);
                 Buttons();
             }

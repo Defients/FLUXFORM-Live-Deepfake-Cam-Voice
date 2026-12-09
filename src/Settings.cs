@@ -437,9 +437,13 @@ namespace Fluxform
                 if (closing) return;
                 if (snapshot.Query == null) throw new InvalidOperationException(snapshot.Error ?? "Engine probe exited without confirming model initialization.");
                 var data = snapshot.Query;
-                Clear("SimSwap and GPEN initialized on CUDA");
+                bool degraded = data.ContainsKey("restoration_degraded") && Convert.ToBoolean(data["restoration_degraded"]);
+                Clear(degraded ? "SimSwap initialized on CUDA · neural restoration unavailable" :
+                    "SimSwap and GPEN initialized on CUDA");
                 Details("Engine model check", data["state"] + "\r\n" + data["device"] +
-                    "\r\nGPEN route: " + data["gpen_route"] + "\r\nGPEN blend: " + data["gpen_strength"]);
+                    "\r\nRestoration provider: " + data["restoration_provider"] +
+                    (degraded ? "\r\n" + data["restoration_reason"] :
+                    "\r\nGPEN route: " + data["gpen_route"] + "\r\nGPEN blend: " + data["gpen_strength"]));
             }
             catch (Exception error)
             {

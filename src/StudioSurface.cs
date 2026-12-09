@@ -579,7 +579,7 @@ namespace Fluxform
 
         // ---------------- actions ----------------
 
-        private enum SessionPrimaryKind { Stop, Finding, Runtime, Camera, Face, Start }
+        private enum SessionPrimaryKind { Stop, Finding, Runtime, Restoration, Camera, Face, Start }
 
         // The transport button names the single thing that can happen next.
         // Ctrl+Enter uses the same route.  A disabled or rejected session is
@@ -588,7 +588,8 @@ namespace Fluxform
         {
             if (engine != null) return SessionPrimaryKind.Stop;
             if (querying) return SessionPrimaryKind.Finding;
-            if (!VisualDependenciesReady()) return SessionPrimaryKind.Runtime;
+            if (!Dependencies.CoreVisualReady(root)) return SessionPrimaryKind.Runtime;
+            if (!VisualDependenciesReady()) return SessionPrimaryKind.Restoration;
             if (camera == null) return SessionPrimaryKind.Camera;
             if (string.IsNullOrEmpty(avatar) || !File.Exists(avatar)) return SessionPrimaryKind.Face;
             return SessionPrimaryKind.Start;
@@ -618,7 +619,13 @@ namespace Fluxform
                     break;
                 case SessionPrimaryKind.Runtime:
                     text = "Set up models";
-                    tip = "Required visual model files are missing. Start first-run setup to download and verify the official artifacts automatically.";
+                    tip = "Required core visual checkpoints are missing. First-run setup downloads and verifies the official SimSwap artifacts.";
+                    icon = FluxIcon.Warning;
+                    style = FluxButtonKind.Outline;
+                    break;
+                case SessionPrimaryKind.Restoration:
+                    text = "Fix restoration";
+                    tip = "The restoration provider is present but its required GPEN artifacts are missing. Open the dependency center to import them.";
                     icon = FluxIcon.Warning;
                     style = FluxButtonKind.Outline;
                     break;
@@ -635,9 +642,12 @@ namespace Fluxform
                     style = FluxButtonKind.Primary;
                     break;
                 default:
-                    text = "Start camera";
-                    tip = "Starts " + camera.Name + " with your current look.";
-                    icon = FluxIcon.Play;
+                    bool degraded = VisualDependenciesDegraded();
+                    text = degraded ? "Start degraded" : "Start camera";
+                    tip = degraded ?
+                        "Starts " + camera.Name + " without neural restoration. The GPEN implementation is absent from this build; use a full build with a qualified restoration provider to restore full quality." :
+                        "Starts " + camera.Name + " with your current look.";
+                    icon = degraded ? FluxIcon.Warning : FluxIcon.Play;
                     style = FluxButtonKind.Primary;
                     break;
             }
@@ -657,6 +667,7 @@ namespace Fluxform
                 case SessionPrimaryKind.Stop: UserStopCamera(); break;
                 case SessionPrimaryKind.Finding: break;
                 case SessionPrimaryKind.Runtime: LaunchFirstRunSetup(); break;
+                case SessionPrimaryKind.Restoration: Navigate("Advanced"); break;
                 case SessionPrimaryKind.Camera: ShowCameraMenu(); break;
                 case SessionPrimaryKind.Face: Navigate("Avatars"); break;
                 default: Start(false); break;
@@ -1335,38 +1346,57 @@ namespace Fluxform
                 view.Phase = SessionPhase.Standby;
                 view.Tone = PrismTone.Idle;
                 view.Chip = "Camera off";
-                if (!VisualDependenciesReady())
+                if (!Dependencies.CoreVisualReady(root))
                 {
                     view.Icon = FluxIcon.Warning;
                     view.Title = "Model files are not installed";
-                    view.Detail = "Required visual checkpoints are missing. First-run setup can download and verify the official artifacts automatically.";
+                    view.Detail = "Required core visual checkpoints are missing. First-run setup can download and verify the official SimSwap artifacts automatically.";
                     view.Actions.Add(new KeyValuePair<string, Action>("Set up models", LaunchFirstRunSetup));
+                }
+                else if (!VisualDependenciesReady())
+                {
+                    view.Icon = FluxIcon.Warning;
+                    view.Title = "Restoration artifacts are missing";
+                    view.Detail = "The GPEN restoration implementation is present, but required provider artifacts are not installed. Import them in the dependency center before starting transformation.";
+                    view.Actions.Add(new KeyValuePair<string, Action>("Open dependency center", () => Navigate("Advanced")));
                 }
                 else if (camera == null)
                 {
-                    view.Icon = FluxIcon.Camera;
-                    view.Title = querying ? FindingCamerasLabel("Looking for cameras", true) : "Choose a camera";
-                    view.Detail = querying ? "This takes a few seconds." : cameras.Count == 0 ?
-                        "No capture device is selected yet." : cameras.Count + " camera" + (cameras.Count == 1 ? " is" : "s are") + " available.";
+                    bool degraded = VisualDependenciesDegraded();
+                    view.Icon = degraded ? FluxIcon.Warning : FluxIcon.Camera;
+                    view.Title = (querying ? FindingCamerasLabel("Looking for cameras", true) : "Choose a camera") +
+                        (degraded ? " · degraded mode" : "");
+                    view.Detail = (querying ? "This takes a few seconds." : cameras.Count == 0 ?
+                        "No capture device is selected yet." : cameras.Count + " camera" + (cameras.Count == 1 ? " is" : "s are") + " available.") +
+                        (degraded ? " Neural restoration is unavailable because the GPEN implementation is not part of this build." : "");
                     if (!querying)
                     {
                         if (cameras.Count != 0) view.Actions.Add(new KeyValuePair<string, Action>("Choose camera", ShowCameraMenu));
                         view.Actions.Add(new KeyValuePair<string, Action>("Find cameras", () => Query(false)));
                     }
+                    if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
                 else if (string.IsNullOrEmpty(avatar) || !File.Exists(avatar))
                 {
-                    view.Icon = FluxIcon.Avatars;
-                    view.Title = "Choose a face source";
-                    view.Detail = string.IsNullOrEmpty(avatar) ? "Pick a face image you have permission to use." :
-                        "The saved face image is missing: " + Path.GetFileName(avatar);
+                    bool degraded = VisualDependenciesDegraded();
+                    view.Icon = degraded ? FluxIcon.Warning : FluxIcon.Avatars;
+                    view.Title = degraded ? "Choose a face source · degraded mode" : "Choose a face source";
+                    view.Detail = (string.IsNullOrEmpty(avatar) ? "Pick a face image you have permission to use." :
+                        "The saved face image is missing: " + Path.GetFileName(avatar)) +
+                        (degraded ? " Neural restoration is unavailable because the GPEN implementation is not part of this build." : "");
                     view.Actions.Add(new KeyValuePair<string, Action>("Choose face", () => Navigate("Avatars")));
+                    if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
                 else
                 {
-                    view.Title = "Ready";
+                    bool degraded = VisualDependenciesDegraded();
+                    view.Icon = degraded ? FluxIcon.Warning : view.Icon;
+                    view.Title = degraded ? "Ready · degraded" : "Ready";
                     view.Context = cameraLabel + "  ·  " + (activeIdentity != null ? activeIdentity.Name : Path.GetFileNameWithoutExtension(avatar));
-                    view.Detail = "Start the camera to see your transformed preview here.";
+                    view.Detail = degraded ?
+                        "Start the camera to run SimSwap without neural restoration. The permission-restricted GPEN implementation is absent; use a build with a qualified restoration provider to restore full quality." :
+                        "Start the camera to see your transformed preview here.";
+                    if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
                 return view;
             }
@@ -1446,7 +1476,8 @@ namespace Fluxform
             {
                 view.Phase = SessionPhase.Live;
                 view.Tone = PrismTone.Live;
-                view.Chip = synthetic ? "Demo · generated input" : replayWorker != null ? "Transforming · replay input" : "Transforming";
+                view.Chip = synthetic ? "Demo · generated input" : replayWorker != null ? "Transforming · replay input" :
+                    VisualDependenciesDegraded() ? "Transforming · degraded" : "Transforming";
                 return view;
             }
             if (fresh && preview.IsPassthroughFrame)
@@ -1510,6 +1541,7 @@ namespace Fluxform
         {
             if (!shellBuilt || previewChip == null) return;
             var view = EvaluateSession();
+            ApplySessionPrimary(sessionButton);
             if (brandMark != null)
                 brandMark.SetFluxState(view.Phase == SessionPhase.Live ? FluxBrandState.Live :
                     view.Phase == SessionPhase.Starting || view.Phase == SessionPhase.Switching ||
