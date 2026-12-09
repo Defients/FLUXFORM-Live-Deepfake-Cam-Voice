@@ -633,8 +633,10 @@ namespace Fluxform
                 if (VoiceNativeProblem() == null && neural != null)
                 {
                     text = neural;
-                    action = "Use acoustic mode";
-                    handler = () => VoiceChooseMode("acoustic");
+                    bool helper = neural == VoiceRmvpeMissingProblem && File.Exists(VoiceModelHelper);
+                    action = helper ? "Get VOXTRIX models" : "Use acoustic mode";
+                    if (helper) handler = VoiceLaunchModelHelper;
+                    else handler = () => VoiceChooseMode("acoustic");
                     return;
                 }
             }
@@ -653,11 +655,9 @@ namespace Fluxform
             }
             else if (string.IsNullOrEmpty(voiceOutputDevice))
             {
-                text = voiceResonantMode == "acoustic"
-                    ? "Next: choose the output. Pick a virtual cable for a call, and listen on headphones."
-                    : "Next: choose where the converted voice goes. The system default plays it on your speakers; pick a virtual cable to send it into a call.";
+                text = voiceResonantMode == "acoustic" ? "Next: choose the output device." : "Next: choose the converted-voice output.";
                 action = "Choose output";
-                handler = () => voiceOutBox.Focus();
+                handler = () => { voiceOutBox.Focus(); voiceOutBox.OpenPopupAt(voiceOutBox, false); };
             }
             else if (!voiceSynthetic && VoiceDeviceMissing(voiceOutputs, voiceOutputDevice))
             {
@@ -991,6 +991,12 @@ namespace Fluxform
                 voiceNext.Invalidate();
                 voiceNextAction.Visible = action != null;
                 voiceNextAction.Text = action ?? "";
+                bool modelAction = action == "Get VOXTRIX models";
+                voiceNextAction.Kind = modelAction ? FluxButtonKind.Primary : FluxButtonKind.Outline;
+                voiceNextAction.Icon = modelAction ? FluxIcon.External : FluxIcon.None;
+                voiceNextAction.Enabled = !voiceModelHelperRunning;
+                hints.SetToolTip(voiceNextAction, modelAction ?
+                    "Opens GET-VOXTRIX-MODELS.cmd with administrator approval, downloads the pinned RMVPE weight, and verifies its bytes and SHA-256." : "");
                 voiceNextHandler = handler;
                 voiceUpdatingControls = true;
                 string mode = voiceResonantMode ?? "legacy";

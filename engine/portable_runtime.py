@@ -382,11 +382,11 @@ def check_models(report, dot_root):
     elif missing and not verified_rows:
         add(report, "model-integrity", "Inference model integrity", "warn",
             "No inference checkpoints are installed. FLUXFORM visual models are user-acquired dependencies and are not bundled with the application.",
-            "Open the dependency center in Settings to review each component's license terms, acquire the artifacts from their upstream projects, and import them. The application itself is intact.")
+            "Use the Camera button's first-run setup action to download and verify the official SimSwap artifacts automatically, or open the dependency center in Settings for manual import. The application itself is intact.")
     elif missing:
         add(report, "model-integrity", "Inference model integrity", "warn",
             "Some inference checkpoints are not yet installed: " + "; ".join(r["name"] for r in missing) + ".",
-            "Import the remaining artifacts through the dependency center in Settings.")
+            "Use first-run setup or import the remaining artifacts through the dependency center in Settings.")
     else:
         add(report, "model-integrity", "Inference model integrity", "pass",
             "SimSwap generator, ArcFace, parsing, GPEN-256 and RetinaFace checkpoints match pinned SHA-256 values.")
@@ -404,17 +404,20 @@ def check_configuration(report, dot_root, modules, checkpoint_free=False):
     try:
         data = yaml.safe_load(config.read_text(encoding="utf-8-sig"))
         missing = []
-        for key in ("parsing_model_path", "arcface_model_path", "checkpoints_dir"):
+        required_keys = ["arcface_model_path", "checkpoints_dir"]
+        if isinstance(data, dict) and bool(data.get("use_mask", False)):
+            required_keys.insert(0, "parsing_model_path")
+        for key in required_keys:
             value = data.get(key) if isinstance(data, dict) else None
             if not isinstance(value, str) or not value or not (dot_root / value).exists():
                 missing.append(key)
         if not isinstance(data, dict) or data.get("swap_type") != "simswap":
             missing.append("swap_type")
         if missing:
-            if checkpoint_free and sorted(missing) == ["arcface_model_path", "checkpoints_dir", "parsing_model_path"]:
+            if checkpoint_free and sorted(missing) == ["arcface_model_path", "checkpoints_dir"]:
                 add(report, "engine-config", "Audited SimSwap configuration", "warn",
                     "Declared checkpoint paths are intentionally unresolved until user-acquired dependencies are imported.",
-                    "Open the dependency center and import the required visual checkpoints before running inference.")
+                    "Use first-run setup or the dependency center to install the required visual checkpoints before running inference.")
             else:
                 add(report, "engine-config", "Audited SimSwap configuration", "fail",
                     "Invalid or unresolved fields: " + ", ".join(missing),

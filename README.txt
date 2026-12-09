@@ -1,4 +1,4 @@
-FLUXFORM PORTAL 1.0.1 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 1.0.3 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
@@ -19,13 +19,13 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v1.0.1)
+PUBLIC-CORE STATUS (v1.0.3)
 This portable tree is the checkpoint-free public core. Visual inference
-checkpoints are user-acquired and never bundled, and the permission-restricted
-GPEN restoration implementation is absent. The legacy visual transformation
-path therefore refuses to run in this core, and importing checkpoints alone
-cannot enable it. That refusal is deliberate fail-closed behavior, not a
-broken installation.
+checkpoints are user-acquired and never bundled. On first use FLUXFORM can
+download the official SimSwap release artifacts, verify their pinned SHA-256
+bytes, and install them locally. The permission-restricted GPEN restoration
+implementation remains absent from the public core, so restoration is disabled
+while verified core SimSwap transformation remains available.
 
 SYSTEM REQUIREMENTS
 • Windows x64.

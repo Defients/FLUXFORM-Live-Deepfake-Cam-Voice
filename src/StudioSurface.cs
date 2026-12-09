@@ -617,8 +617,8 @@ namespace Fluxform
                     enabled = false;
                     break;
                 case SessionPrimaryKind.Runtime:
-                    text = "Open runtime";
-                    tip = "Model files are not installed. Open Settings › Runtime to review and import them. This is a local dependency, not a camera failure.";
+                    text = "Set up models";
+                    tip = "Required visual model files are missing. Start first-run setup to download and verify the official artifacts automatically.";
                     icon = FluxIcon.Warning;
                     style = FluxButtonKind.Outline;
                     break;
@@ -656,7 +656,7 @@ namespace Fluxform
             {
                 case SessionPrimaryKind.Stop: UserStopCamera(); break;
                 case SessionPrimaryKind.Finding: break;
-                case SessionPrimaryKind.Runtime: Navigate("Advanced"); break;
+                case SessionPrimaryKind.Runtime: LaunchFirstRunSetup(); break;
                 case SessionPrimaryKind.Camera: ShowCameraMenu(); break;
                 case SessionPrimaryKind.Face: Navigate("Avatars"); break;
                 default: Start(false); break;
@@ -1339,8 +1339,8 @@ namespace Fluxform
                 {
                     view.Icon = FluxIcon.Warning;
                     view.Title = "Model files are not installed";
-                    view.Detail = "Core visual checkpoints or the active restoration provider are unavailable. Review their terms and import artifacts in Settings › Runtime.";
-                    view.Actions.Add(new KeyValuePair<string, Action>("Open runtime setup", () => Navigate("Advanced")));
+                    view.Detail = "Required visual checkpoints are missing. First-run setup can download and verify the official artifacts automatically.";
+                    view.Actions.Add(new KeyValuePair<string, Action>("Set up models", LaunchFirstRunSetup));
                 }
                 else if (camera == null)
                 {

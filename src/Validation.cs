@@ -1449,14 +1449,30 @@ namespace Fluxform
             try
             {
                 Directory.CreateDirectory(Path.Combine(voiceFixture, "host"));
+                Directory.CreateDirectory(Path.Combine(voiceFixture, "runtime"));
                 Directory.CreateDirectory(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "hubert_base"));
                 Directory.CreateDirectory(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "rmvpe"));
                 File.WriteAllText(Path.Combine(voiceFixture, "host", "voxtrix-host.exe"), "authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "runtime", "python.exe"), "authoring fixture");
                 File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_worker.py"), "# authoring fixture");
                 File.WriteAllText(Path.Combine(voiceFixture, "worker", "model_security.py"), "# authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "worker", "model_assets.py"), "# authoring fixture");
+                File.WriteAllText(Path.Combine(voiceFixture, "GET-VOXTRIX-MODELS.cmd"), "@echo off\r\nrem authoring fixture\r\n");
                 File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "hubert_base", "pytorch_model.bin"), "fixture");
-                File.WriteAllText(Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "rmvpe", "rmvpe.pt"), "fixture");
+                string rmvpeFixture = Path.Combine(voiceFixture, "worker", "rvc_core", "assets", "rmvpe", "rmvpe.pt");
+                File.WriteAllText(rmvpeFixture, "fixture");
                 Environment.SetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT", voiceFixture);
+                File.Delete(rmvpeFixture);
+                string rmvpeNext, rmvpeAction;
+                Action rmvpeHandler;
+                VoiceNextRequirement(out rmvpeNext, out rmvpeAction, out rmvpeHandler);
+                if (rmvpeNext != VoiceRmvpeMissingProblem || rmvpeAction != "Get VOXTRIX models" || rmvpeHandler == null)
+                    throw new InvalidOperationException("Missing RMVPE did not offer the elevated VOXTRIX model helper. message=" +
+                        (rmvpeNext ?? "<null>") + " action=" + (rmvpeAction ?? "<null>"));
+                if (rmvpeNext.Length > 40)
+                    throw new InvalidOperationException("Missing-RMVPE warning regressed into a long operational explanation.");
+                File.WriteAllText(rmvpeFixture, "fixture");
+                cases.Add("voice RMVPE warning: concise missing-model message exposes the verified model helper action");
                 ClientSize = new Size(Ui.S(1200), Ui.S(650));
                 Navigate("Voice");
                 voiceTuningSimple = false;
@@ -1748,6 +1764,70 @@ namespace Fluxform
                     throw new InvalidOperationException("Studio split position did not update before drag release.");
                 preview.SplitPosition = studioPositionBefore;
                 cases.Add("split comparison: same-capture pairing, raw/transformed compositing, live drag propagation, drag bounds, mirror behavior and stale-reference rejection verified");
+            }
+        }
+
+        private void ValidateFirstRunSetupLaunch(List<string> cases)
+        {
+            string python = Path.Combine(root, "runtime", "python.exe");
+            if (!File.Exists(python))
+                throw new InvalidOperationException("Portable Python is missing; first-run setup launch cannot be validated.");
+            string probeRoot = Path.Combine(Path.GetTempPath(), "fluxform argv probe " + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(probeRoot);
+                string stateDir = Path.Combine(probeRoot, "state");
+                Directory.CreateDirectory(stateDir);
+                string probeScript = Path.Combine(probeRoot, "probe.py");
+                string statusPath = Path.Combine(stateDir, "first-run-setup.json");
+                string argvPath = statusPath + ".argv.json";
+                File.WriteAllText(probeScript,
+                    "import json,sys\n" +
+                    "status=sys.argv[sys.argv.index('--status-json')+1]\n" +
+                    "with open(status+'.argv.json','w') as target:\n" +
+                    "    json.dump(sys.argv[1:],target)\n");
+                string setupRoot = probeRoot + Path.DirectorySeparatorChar;
+                var start = new ProcessStartInfo {
+                    FileName = python,
+                    Arguments = FirstRunSetupArguments(probeScript, setupRoot, statusPath),
+                    WorkingDirectory = probeRoot,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                string output = "", error = "";
+                int exitCode = -1;
+                using (var process = Process.Start(start))
+                {
+                    if (!process.WaitForExit(10000))
+                    {
+                        try { process.Kill(); } catch (Exception) { }
+                        throw new InvalidOperationException("First-run setup argument probe did not finish.");
+                    }
+                    output = process.StandardOutput.ReadToEnd();
+                    error = process.StandardError.ReadToEnd();
+                    exitCode = process.ExitCode;
+                }
+                if (exitCode != 0)
+                    throw new InvalidOperationException("First-run setup argument probe exited " + exitCode + ": " + error + output);
+                if (!File.Exists(argvPath))
+                    throw new InvalidOperationException("First-run setup argument probe did not receive a usable --status-json argument.");
+                var arguments = new JavaScriptSerializer().Deserialize<List<string>>(File.ReadAllText(argvPath));
+                var expected = new List<string> { "--root", setupRoot, "--status-json", statusPath };
+                if (arguments == null || arguments.Count != expected.Count)
+                    throw new InvalidOperationException("First-run setup argument probe received an unexpected argument count.");
+                for (int index = 0; index < expected.Count; index++)
+                    if (!string.Equals(arguments[index], expected[index], StringComparison.Ordinal))
+                        throw new InvalidOperationException("First-run setup argument " + index + " was corrupted: got '" +
+                            arguments[index] + "', expected '" + expected[index] + "'.");
+                cases.Add("first-run setup launch: Windows quoting preserves spaces, the trailing-backslash install root and the status path");
+            }
+            finally
+            {
+                try { if (Directory.Exists(probeRoot)) Directory.Delete(probeRoot, true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
         }
 
@@ -2674,6 +2754,7 @@ namespace Fluxform
                 ValidateVoiceLoadProgress(cases);
                 ValidateTooltipPresentation(cases);
                 ValidateVoiceTuningScrollPersistence(cases);
+                ValidateFirstRunSetupLaunch(cases);
                 ValidateRefinementAuthoring(cases);
                 ValidateDirectorAuthoring(cases);
                 ValidateTempoAuthoring(cases);

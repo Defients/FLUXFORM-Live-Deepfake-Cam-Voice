@@ -2,6 +2,8 @@
 
 GitHub Releases limits each uploaded asset to 2 GiB. FLUXFORM release archives larger than that are published as ordered binary parts plus a `.parts.json` manifest.
 
+For normal user-facing installation, prefer the bootstrap installers described in `packaging/INSTALLER.md`. They download the same parts, verify every part and assembled archive stream, extract directly, resume interrupted downloads, and preserve user-controlled state during upgrade/uninstall. This manual assembly document remains the recovery and air-gapped fallback path.
+
 ## Windows assembly
 
 1. Download every part for one archive and its `.parts.json` manifest into the same empty folder.

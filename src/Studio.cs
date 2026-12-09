@@ -887,6 +887,7 @@ namespace Fluxform
                 return;
             }
             closing = true;
+            SharingClose();
             VoiceShutdown();
             clock.Stop();
             queryDotsClock.Stop();

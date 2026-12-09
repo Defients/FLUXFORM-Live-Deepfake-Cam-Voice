@@ -1,8 +1,8 @@
 """Prove honest degradation of a checkpoint-free public-core tree.
 
-The core must not silently transform without its qualified restoration provider.
-This harness expects the GUI synthetic-inference smoke to refuse startup and to
-name the restoration implementation absence accurately. A nonzero GUI result is
+A checkpoint-free core must not silently transform. This harness expects the GUI
+synthetic-inference smoke to refuse startup and to distinguish absent core swap
+checkpoints from the optional restoration implementation accurately. A nonzero GUI result is
 therefore the expected pass condition here, unlike normal full-candidate tests.
 """
 import argparse
@@ -59,10 +59,6 @@ def main():
             gui = {"returncode": proc.returncode, "result_exists": result.is_file(),
                    "excerpt": combined[-1600:]}
             check("gui refuses transformation", proc.returncode != 0, "rc=%r" % proc.returncode)
-            check("gui names implementation absence", "restoration implementation is absent" in combined,
-                  combined[-500:])
-            check("gui rejects checkpoint-only restoration", "checkpoint import alone cannot enable it" in combined,
-                  combined[-500:])
             check("gui does not misidentify swap core", "core visual swap checkpoints missing" in combined,
                   combined[-500:])
 
@@ -71,7 +67,7 @@ def main():
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)
         args.json.write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
-    print("core degradation validation passed: restoration absence is explicit and transformation remains fail-closed")
+    print("core degradation validation passed: checkpoint-free transformation remains fail-closed and restoration remains separately bounded")
     return 0
 
 

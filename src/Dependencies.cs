@@ -156,12 +156,15 @@ namespace Fluxform
         // separate in user-facing text.
         internal static bool VisualReady(string root)
         {
-            return CoreVisualReady(root) && RestorationImplementationPresent(root) && RestorationReady(root);
+            return CoreVisualReady(root) &&
+                (!RestorationImplementationPresent(root) || RestorationReady(root));
         }
 
         internal static List<DependencyEntry> VisualMissing(string root)
         {
-            return CoreVisualMissing(root).Concat(RestorationMissing(root)).ToList();
+            var missing = CoreVisualMissing(root);
+            if (RestorationImplementationPresent(root)) missing.AddRange(RestorationMissing(root));
+            return missing;
         }
 
         internal static string MissingSummary(string root)
@@ -174,13 +177,11 @@ namespace Fluxform
             if (core.Any())
                 parts.Add("core visual swap checkpoints missing: " +
                     string.Join(", ", core.Select(d => d.Name.Split('(')[0].Trim())));
-            if (!implementationPresent)
-                parts.Add("GPEN Legacy restoration implementation is absent from this distribution; checkpoint import alone cannot enable it");
-            if (restoration.Any())
+            if (implementationPresent && restoration.Any())
                 parts.Add("GPEN Legacy restoration artifacts missing: " +
                     string.Join(", ", restoration.Select(d => d.Name.Split('(')[0].Trim())));
-            string suffix = (restoration.Any() || !implementationPresent) && !core.Any()
-                ? ". The core visual swap checkpoints are present; restoration is a separate capability, but this build is fail-closed while GPEN Legacy is the active provider"
+            string suffix = implementationPresent && restoration.Any() && !core.Any()
+                ? ". The core visual swap checkpoints are present; restoration is the remaining unavailable capability"
                 : "";
             return string.Join("; ", parts) + suffix;
         }
@@ -229,9 +230,82 @@ namespace Fluxform
 
     internal sealed partial class Portal
     {
+        private bool firstRunSetupRunning;
+
         private bool VisualDependenciesReady()
         {
             return Dependencies.VisualReady(root);
+        }
+
+        private static string FirstRunSetupArguments(string script, string setupRoot, string statusPath)
+        {
+            return Engine.Join("-u", script, "--root", setupRoot, "--status-json", statusPath);
+        }
+
+        private void LaunchFirstRunSetup()
+        {
+            if (firstRunSetupRunning)
+            {
+                SetStatus("First-run model setup is already running.", false);
+                return;
+            }
+            string python = Path.Combine(root, "runtime", "python.exe");
+            string script = Path.Combine(root, "engine", "first_run_setup.py");
+            if (!File.Exists(python) || !File.Exists(script))
+            {
+                SetStatus("First-run setup is incomplete. Repair the installation.", true);
+                return;
+            }
+            int choice = FluxDialog.Show(this, "First-run model setup",
+                "Download the required visual checkpoints now?",
+                "FLUXFORM will download the official SimSwap release artifacts, verify their pinned SHA-256 bytes, and install them locally. These checkpoints are non-commercial research artifacts; use them only within their upstream license terms.",
+                FluxIcon.Warning,
+                new FluxDialog.ActionSpec { Text = "Download models", Kind = FluxButtonKind.Primary, Default = true },
+                new FluxDialog.ActionSpec { Text = "Not now", Kind = FluxButtonKind.Ghost, Cancel = true });
+            if (choice != 0) return;
+            System.Diagnostics.Process process = null;
+            string statusPath = Path.Combine(root, "settings", "first-run-setup.json");
+            try
+            {
+                process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                    FileName = python,
+                    Arguments = FirstRunSetupArguments(script, root, statusPath),
+                    WorkingDirectory = root,
+                    UseShellExecute = true,
+                    Verb = "runas"
+                });
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                SetStatus(error.NativeErrorCode == 1223 ? "Administrator approval was cancelled; model setup did not start." :
+                    "Could not start first-run model setup. " + error.Message, true);
+                return;
+            }
+            catch (Exception error)
+            {
+                SetStatus("Could not start first-run model setup. " + error.Message, true);
+                return;
+            }
+            firstRunSetupRunning = true;
+            SetStatus("First-run model setup opened. FLUXFORM will recheck the visual runtime when it finishes.", false);
+            if (process == null) { firstRunSetupRunning = false; return; }
+            Task.Run(delegate {
+                try { process.WaitForExit(); } catch (Exception) { }
+                int code = -1;
+                try { code = process.ExitCode; } catch (Exception) { }
+                try { process.Dispose(); } catch (Exception) { }
+                try
+                {
+                    BeginInvoke((Action)(() => {
+                        firstRunSetupRunning = false;
+                        SetStatus(code == 0 && VisualDependenciesReady() ?
+                            "Visual model checkpoints are verified and ready." :
+                            "First-run setup finished, but the visual runtime is still incomplete.", code != 0);
+                        RefreshSessionPresentation();
+                    }));
+                }
+                catch (Exception) { firstRunSetupRunning = false; }
+            });
         }
 
         private void DrawDependencies()

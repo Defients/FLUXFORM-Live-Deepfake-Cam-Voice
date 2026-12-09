@@ -19,6 +19,8 @@ namespace Fluxform
     {
         private VoxtrixHost voxtrix;
         private bool voxtrixHandshakeDone;
+        private bool voiceModelHelperRunning;
+        private const string VoiceRmvpeMissingProblem = "RMVPE pitch model missing.";
         // All host access serializes through this lock: the device query runs on a
         // background thread while conversion control stays on the UI thread, and the
         // client correlates responses by command name — concurrent use could dispose
@@ -433,6 +435,7 @@ namespace Fluxform
         }
         private string VoiceWorker { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("worker", "rvc_worker.py")); } }
         private string VoiceCore { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("worker", "rvc_core")); } }
+        private string VoiceModelHelper { get { return Path.Combine(VoiceRoot, "GET-VOXTRIX-MODELS.cmd"); } }
         private string VoiceBundledModel { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.pth")); } }
         private string VoiceBundledIndex { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.index")); } }
 
@@ -498,6 +501,7 @@ namespace Fluxform
                 { "host", VoiceHostExe },
                 { "python", VoicePython },
                 { "worker", VoiceWorker },
+                { "model_helper", VoiceModelHelper },
                 { "core", VoiceCore },
                 { "default_voice_model", VoiceBundledModel },
                 { "default_voice_index", VoiceBundledIndex },
@@ -741,9 +745,9 @@ namespace Fluxform
                 return "The VOXTRIX HuBERT/ContentVec extraction asset is missing. Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
             if (!File.Exists(Path.Combine(VoiceCore, "assets", "rmvpe", "rmvpe.pt")))
             {
-                if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_assets.py")))
-                    return "The RMVPE pitch weight is not cached and the model download helper is missing. Reinstall the optional voice add-on.";
-                return "The RMVPE pitch weight is not cached. Run voxtrix\\GET-VOXTRIX-MODELS.cmd for a verified runtime download, or set FLUXFORM_MODEL_DOWNLOADS=1 before an explicit model download.";
+                if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_assets.py")) || !File.Exists(VoiceModelHelper))
+                    return "RMVPE pitch model missing; model helper unavailable.";
+                return VoiceRmvpeMissingProblem;
             }
             return null;
         }
@@ -755,6 +759,65 @@ namespace Fluxform
             string neural = VoiceNeuralProblem();
             if (neural != null) return neural;
             return null;
+        }
+
+        private void VoiceLaunchModelHelper()
+        {
+            if (voiceModelHelperRunning)
+            {
+                SetStatus("The VOXTRIX model helper is already running.", false);
+                return;
+            }
+            string helper = VoiceModelHelper;
+            if (!File.Exists(helper))
+            {
+                SetStatus("GET-VOXTRIX-MODELS.cmd is missing. Reinstall the optional voice add-on.", true);
+                return;
+            }
+            System.Diagnostics.Process process = null;
+            try
+            {
+                process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                    FileName = "cmd.exe",
+                    Arguments = "/c \"\"" + helper + "\"\"",
+                    WorkingDirectory = Path.GetDirectoryName(helper),
+                    UseShellExecute = true,
+                    Verb = "runas"
+                });
+            }
+            catch (System.ComponentModel.Win32Exception error)
+            {
+                SetStatus(error.NativeErrorCode == 1223 ?
+                    "Administrator approval was cancelled; the RMVPE download did not start." :
+                    "Could not open the VOXTRIX model helper. " + error.Message, true);
+                return;
+            }
+            catch (Exception error)
+            {
+                SetStatus("Could not open the VOXTRIX model helper. " + error.Message, true);
+                return;
+            }
+            voiceModelHelperRunning = true;
+            if (voiceNextAction != null) voiceNextAction.Enabled = false;
+            SetStatus("VOXTRIX model helper opened with administrator rights. It verifies the RMVPE bytes and SHA-256.", false);
+            if (process == null)
+            {
+                voiceModelHelperRunning = false;
+                if (voiceNextAction != null) voiceNextAction.Enabled = true;
+                return;
+            }
+            System.Threading.Tasks.Task.Run(delegate {
+                try { process.WaitForExit(); } catch (Exception) { }
+                try { process.Dispose(); } catch (Exception) { }
+                try
+                {
+                    BeginInvoke((Action)(() => {
+                        voiceModelHelperRunning = false;
+                        RefreshVoiceStudio();
+                    }));
+                }
+                catch (Exception) { voiceModelHelperRunning = false; }
+            });
         }
 
         private bool VoiceConversionRunning()

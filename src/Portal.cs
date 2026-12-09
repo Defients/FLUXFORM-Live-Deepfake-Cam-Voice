@@ -1047,7 +1047,7 @@ namespace Fluxform
 
     internal sealed partial class Portal : Form
     {
-        private const string Version = "1.0.1";
+        private const string Version = "1.0.3";
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
         // Shell regions (PRISMATIX IV).  right remains a FlowLayoutPanel because
@@ -1196,6 +1196,7 @@ namespace Fluxform
                 SeedGenesisIdentities(false);
                 RestorePreferences();
                 ApplyTipsPreference();
+                ApplySharingState();
                 Shown += (s, e) => RunStartupValidation();
                 if (Motion.InteractionEnabled)
                 {

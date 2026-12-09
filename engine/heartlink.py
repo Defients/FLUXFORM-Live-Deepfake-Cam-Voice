@@ -291,12 +291,17 @@ def config_for(root, work, args, yaml):
     if not isinstance(config, dict) or config.get("swap_type") != "simswap":
         raise ValueError(str(config_source) + ": swap_type must be simswap.")
     # All other engine tuning and weight paths come from the established config.
-    for key in ("parsing_model_path", "arcface_model_path", "checkpoints_dir"):
+    required_paths = ["arcface_model_path", "checkpoints_dir"]
+    if bool(config.get("use_mask", False)):
+        required_paths.insert(0, "parsing_model_path")
+    for key in required_paths:
         value = config.get(key)
         if not isinstance(value, str) or not value or not (root / value).exists():
             raise ValueError("{}: {} received {!r}; expected an existing local model path."
                              .format(config_source, key, value))
-    config.update(gpen_type="gpen_256", gpen_strength=args.gpen / 100, crop_size=224,
+    restoration_present = (root / "src" / "dot" / "gpen" / "face_enhancement.py").is_file()
+    config.update(gpen_type="gpen_256" if restoration_present else None,
+                  gpen_strength=args.gpen / 100, crop_size=224,
                   crease_smooth=0., midline_align=0., detector_cadence=1, head_pose=False,
                   derma_enabled=False, trachea_enabled=False, limb_enabled=False, voidplate_enabled=False,
                   ocular={"enabled": False})

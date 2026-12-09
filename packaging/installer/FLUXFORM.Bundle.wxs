@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi"
+     xmlns:bal="http://schemas.microsoft.com/wix/BalExtension"
+     xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
+
+  <Bundle Name="FLUXFORM"
+          Version="$(var.Version)"
+          Manufacturer="Deffy Pyah Urz"
+          UpgradeCode="7b3d6c23-0c34-4a0f-9397-f0a181ee38af"
+          IconSourceFile="$(var.Icon)"
+          DisableModify="yes">
+
+    <BootstrapperApplicationRef Id="ManagedBootstrapperApplicationHost.Foundation">
+      <Payload SourceFile="$(var.BootstrapperDll)" />
+      <Payload Name="BootstrapperCore.config" SourceFile="$(var.BootstrapperConfig)" />
+    </BootstrapperApplicationRef>
+
+    <util:RegistrySearch Variable="FluxformInstallState"
+                         Root="HKLM"
+                         Key="Software\FLUXFORM"
+                         Value="InstallState"
+                         Win64="yes"
+                         Result="value" />
+    <util:RegistrySearch Variable="FluxformInstallRoot"
+                         Root="HKLM"
+                         Key="Software\FLUXFORM"
+                         Value="InstallRoot"
+                         Win64="yes"
+                         Result="value" />
+    <util:RegistrySearch Variable="FluxformInstalledVersion"
+                         Root="HKLM"
+                         Key="Software\FLUXFORM"
+                         Value="Version"
+                         Win64="yes"
+                         Result="value" />
+
+    <Variable Name="InstallFolder" Type="string" Value="[ProgramFiles64Folder]FLUXFORM" bal:Overridable="yes" />
+    <Variable Name="FluxformManifestUrl" Type="string" Value="$(var.ManifestUrl)" />
+    <Variable Name="InstallVoice" Type="string" Value="on" bal:Overridable="yes" />
+    <Variable Name="TorrentSharing" Type="string" Value="" bal:Overridable="yes" />
+    <Variable Name="TorrentContinueAfterExit" Type="string" Value="" bal:Overridable="yes" />
+    <Variable Name="TorrentStartAtLogon" Type="string" Value="" bal:Overridable="yes" />
+    <Variable Name="TorrentUploadLimitKbps" Type="string" Value="" bal:Overridable="yes" />
+    <Variable Name="InstallCancelFile" Type="string" Value="[CommonAppDataFolder]FLUXFORM\install-cancel.request" bal:Overridable="yes" />
+    <Variable Name="InstallOperationId" Type="string" Value="" Hidden="yes" bal:Overridable="yes" />
+
+    <Chain>
+      <ExePackage Id="FLUXFORM.Acquisition"
+                  Name="FLUXFORM.Acquisition.exe"
+                  Description="FLUXFORM verified release acquisition engine"
+                  DisplayName="FLUXFORM release payload"
+                  SourceFile="$(var.AcquisitionExe)"
+                  Compressed="yes"
+                  Cache="yes"
+                  PerMachine="yes"
+                  Vital="yes"
+                  DetectCondition="FluxformInstallState &gt;= 1 AND FluxformInstalledVersion &gt;= v$(var.Version)"
+                  InstallCommand='--manifest &quot;$(var.ManifestUrl)&quot; --install-root &quot;[InstallFolder]\.&quot; --result-json &quot;[InstallFolder]\install-result.json&quot; --progress-json &quot;[InstallFolder]\install-progress.json&quot; --cancel-file &quot;[InstallCancelFile]&quot; --operation-id &quot;[InstallOperationId]&quot; --log &quot;[InstallFolder]\install.log&quot; --quiet --voice-policy &quot;[InstallVoice]&quot; --torrent-transport &quot;[TorrentSharing]&quot; --sharing &quot;[TorrentSharing]&quot; --sharing-background &quot;[TorrentContinueAfterExit]&quot; --sharing-logon &quot;[TorrentStartAtLogon]&quot; --sharing-upload-kbps &quot;[TorrentUploadLimitKbps]&quot;'
+                  RepairCommand='--manifest &quot;$(var.ManifestUrl)&quot; --install-root &quot;[InstallFolder]\.&quot; --result-json &quot;[InstallFolder]\install-result.json&quot; --progress-json &quot;[InstallFolder]\install-progress.json&quot; --cancel-file &quot;[InstallCancelFile]&quot; --operation-id &quot;[InstallOperationId]&quot; --log &quot;[InstallFolder]\install.log&quot; --quiet --voice-policy &quot;[InstallVoice]&quot; --torrent-transport &quot;[TorrentSharing]&quot; --sharing &quot;[TorrentSharing]&quot; --sharing-background &quot;[TorrentContinueAfterExit]&quot; --sharing-logon &quot;[TorrentStartAtLogon]&quot; --sharing-upload-kbps &quot;[TorrentUploadLimitKbps]&quot;'
+                  UninstallCommand='--uninstall --install-root &quot;[FluxformInstallRoot]\.&quot; --result-json &quot;[FluxformInstallRoot]\uninstall-result.json&quot; --log &quot;[FluxformInstallRoot]\uninstall.log&quot; --quiet'>
+        <Payload Name="sharing-runtime\FLUXFORM.Seeder.exe" SourceFile="$(var.SeederRuntime)\FLUXFORM.Seeder.exe" />
+        <Payload Name="sharing-runtime\Mono.Nat.dll" SourceFile="$(var.SeederRuntime)\Mono.Nat.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.BEncoding.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.BEncoding.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Client.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Client.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Connections.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Connections.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Dht.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Dht.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Factories.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Factories.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Messages.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Messages.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.PiecePicking.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.PiecePicking.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.PieceWriter.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.PieceWriter.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.PortForwarding.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.PortForwarding.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.Trackers.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.Trackers.dll" />
+        <Payload Name="sharing-runtime\MonoTorrent.dll" SourceFile="$(var.SeederRuntime)\MonoTorrent.dll" />
+        <Payload Name="sharing-runtime\ReusableTasks.dll" SourceFile="$(var.SeederRuntime)\ReusableTasks.dll" />
+        <Payload Name="sharing-runtime\StandardSocketsHttpHandler.dll" SourceFile="$(var.SeederRuntime)\StandardSocketsHttpHandler.dll" />
+        <Payload Name="sharing-runtime\System.Buffers.dll" SourceFile="$(var.SeederRuntime)\System.Buffers.dll" />
+        <Payload Name="sharing-runtime\System.Memory.dll" SourceFile="$(var.SeederRuntime)\System.Memory.dll" />
+        <Payload Name="sharing-runtime\System.Numerics.Vectors.dll" SourceFile="$(var.SeederRuntime)\System.Numerics.Vectors.dll" />
+        <Payload Name="sharing-runtime\System.Runtime.CompilerServices.Unsafe.dll" SourceFile="$(var.SeederRuntime)\System.Runtime.CompilerServices.Unsafe.dll" />
+        <Payload Name="sharing-runtime\licenses\monotorrent-LICENSE" SourceFile="$(var.SeederRuntime)\licenses\monotorrent-LICENSE" />
+        <Payload Name="sharing-runtime\licenses\reusabletasks-LICENSE.md" SourceFile="$(var.SeederRuntime)\licenses\reusabletasks-LICENSE.md" />
+        <Payload Name="sharing-runtime\licenses\system.buffers-LICENSE.TXT" SourceFile="$(var.SeederRuntime)\licenses\system.buffers-LICENSE.TXT" />
+        <Payload Name="sharing-runtime\licenses\system.memory-LICENSE.TXT" SourceFile="$(var.SeederRuntime)\licenses\system.memory-LICENSE.TXT" />
+        <Payload Name="sharing-runtime\licenses\system.numerics.vectors-LICENSE.TXT" SourceFile="$(var.SeederRuntime)\licenses\system.numerics.vectors-LICENSE.TXT" />
+        <Payload Name="sharing-runtime\licenses\system.runtime.compilerservices.unsafe-LICENSE.TXT" SourceFile="$(var.SeederRuntime)\licenses\system.runtime.compilerservices.unsafe-LICENSE.TXT" />
+      </ExePackage>
+    </Chain>
+  </Bundle>
+</Wix>

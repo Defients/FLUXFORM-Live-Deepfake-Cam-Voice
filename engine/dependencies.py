@@ -183,6 +183,8 @@ def dependency_state(root, entry):
         "engine": entry["engine"],
         "required": entry["required"],
         "active_in_default_config": entry["active_in_default_config"],
+        "dependency_role": entry["dependency_role"],
+        "provider": entry["provider"],
         "path": entry["path"],
         "license": entry["license"],
         "restrictions": entry["restrictions"],
@@ -226,6 +228,7 @@ def inventory(root):
         return all(r["state"] == "verified" for r in group)
     restoration_ready = restoration_implementation_present and ready(restoration_required)
     core_visual_ready = ready(core_visual_required)
+    restoration_applicable = restoration_implementation_present
     return {
         "schema_version": SCHEMA_VERSION,
         "root": str(Path(root).resolve()),
@@ -234,7 +237,7 @@ def inventory(root):
             # visual is the fail-closed composite for the current GPEN Legacy
             # configuration; the split fields prevent restoration absence from
             # being misreported as absence of the swap core.
-            "visual": core_visual_ready and restoration_ready,
+            "visual": core_visual_ready and (not restoration_applicable or restoration_ready),
             "core_visual": core_visual_ready,
             "restoration": restoration_ready,
             "restoration_implementation_present": restoration_implementation_present,

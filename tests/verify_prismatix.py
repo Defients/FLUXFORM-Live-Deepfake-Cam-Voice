@@ -259,6 +259,14 @@ def main():
           "VoiceBundledModel" in voice_workspace and "VoiceApplyBundledDefault();" in voice_workspace and
           'Path.Combine("voices", "deffy", "deffy.pth")' in voice_workspace and
           "VoiceApplyBundledDefault();" in voice_studio and "bundled starter" in voice_studio)
+    check("missing RMVPE warning exposes the elevated verified model helper",
+          'VoiceRmvpeMissingProblem = "RMVPE pitch model missing."' in voice_workspace and
+          '"GET-VOXTRIX-MODELS.cmd"' in voice_workspace and
+          "VoiceLaunchModelHelper" in voice_workspace and
+          'Verb = "runas"' in voice_workspace and
+          '"model_helper", VoiceModelHelper' in voice_workspace and
+          'action = helper ? "Get VOXTRIX models" : "Use acoustic mode"' in voice_studio and
+          "verifies its bytes and SHA-256" in voice_studio)
 
     # ---- recent voice-model library ----
     check("dropdown primitive caps popup rows with a preserving default",
@@ -301,7 +309,7 @@ def main():
     tempo = read("src/Tempo.cs")
     build = read("Build.ps1")
     check("tempo analyzer is compiled into the shell",
-          "'Studio.cs', 'Tempo.cs', 'Validation.cs'" in build)
+          "'Studio.cs'" in build and "'Tempo.cs'" in build and "'Validation.cs'" in build)
     check("tempo analyzer is pure and never mutates appearance state",
           "internal static class TempoAnalyzer" in tempo and
           "ParamChanged" not in tempo and "Profiles.Set" not in tempo and
@@ -369,6 +377,34 @@ def main():
           "Double-click the slider to reset" not in read("src/DesignSystem.cs"))
     check("camera backend tip id pinned",
           'TipCameraBackend = "camera_backend"' in read("src/Portal.cs"))
+
+    dependencies = read("src/Dependencies.cs")
+    first_run = read("engine/first_run_setup.py")
+    check("voice output guidance action opens the real picker",
+          '"Next: choose the converted-voice output."' in voice_studio and
+          'voiceOutBox.OpenPopupAt(voiceOutBox, false)' in voice_studio and
+          'handler = () => voiceOutBox.Focus();' not in voice_studio)
+    check("first-run visual setup downloads only pinned official SimSwap artifacts",
+          'neuralchen/SimSwap/releases/download/1.0/arcface_checkpoint.tar' in first_run and
+          'neuralchen/SimSwap/releases/download/1.0/checkpoints.zip' in first_run and
+          '24caf144e9aabd5acd1127b06f13ed3528240adb9e747d77a94ac3f33e672330' in first_run and
+          '52ea5ce4902017b77a2bb811dd9a82f57dee3883e06c18a42d288437263c7a20' in first_run and
+          'did not match the pinned upstream bytes; nothing was installed' in first_run and
+          'os.replace' in first_run)
+    check("first-run visual setup is packaged and exposed as the runtime action",
+          'first_run_setup.py' in read("Build.ps1") and
+          'LaunchFirstRunSetup' in dependencies and
+          'Verb = "runas"' in dependencies and
+          '"Set up models"' in studio and
+          'case SessionPrimaryKind.Runtime: LaunchFirstRunSetup(); break;' in studio)
+    check("first-run visual setup launch uses Windows-safe argument quoting",
+          'Engine.Join("-u", script, "--root", setupRoot, "--status-json", statusPath)' in dependencies and
+          'Arguments = FirstRunSetupArguments(script, root, statusPath)' in dependencies and
+          'ValidateFirstRunSetupLaunch(cases)' in read("src/Validation.cs"))
+    check("public core degrades restoration without blocking verified swap checkpoints",
+          '!RestorationImplementationPresent(root) || RestorationReady(root)' in dependencies and
+          'restoration_present = (root / "src" / "dot" / "gpen" / "face_enhancement.py").is_file()' in read("engine/heartlink.py") and
+          'required_paths = ["arcface_model_path", "checkpoints_dir"]' in read("engine/heartlink.py"))
 
     failed = [name for name, ok in results if not ok]
     print("\n{} checks, {} failed".format(len(results), len(failed)))

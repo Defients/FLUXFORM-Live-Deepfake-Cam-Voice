@@ -15,7 +15,7 @@ from pathlib import Path
 
 CHUNK = 1 << 22
 
-QUICKSTART = """FLUXFORM v1.0.1 - complete bundle
+QUICKSTART = """FLUXFORM v1.0.3 - complete bundle
 =================================
 
 1. Extract this archive (right-click -> Extract All, or any zip tool).

@@ -14,7 +14,7 @@ Everything is explicit: there are no machine-local fallback defaults anywhere.
 ## Version truth
 
 `src/Assembly.cs` `AssemblyInformationalVersion` is the single source of truth
-(currently `1.0.1`). The portable build **fails in preflight** if it drifts
+(currently `1.0.3`). The portable build **fails in preflight** if it drifts
 from `src/Portal.cs`'s display constant or the `README.txt` header. When bumping
 the version, edit all three together; the guard exists so you cannot forget.
 
@@ -88,3 +88,30 @@ per-artifact status lives in `docs/DEPENDENCY-ELIGIBILITY.md`.
 assembles the allowlisted GitHub-ready source tree (vendored sources minus
 checkpoints, docs, CI) and refuses on any boundary violation; `--verify`
 re-checks an existing export. See `docs/GITHUB-SETUP.md`.
+
+## Bootstrap installers
+
+FLUXFORM can be packaged as small network-bootstrapped installers. The NSIS
+installer and WiX Burn bootstrapper are thin wrappers around the shared
+`FLUXFORM.Acquisition.exe` engine; they do not embed the multi-GiB runtime.
+Build them after the release archives/parts exist:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\installer\Build-NSIS.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\installer\Build-WixBundle.ps1
+```
+
+Outputs are written under `dist/installer` with SHA-256 sidecars. The pinned
+portable NSIS/WiX build tools are acquired automatically under
+`dist/build-tools`; machine-wide installation of either toolchain is not
+required. Generate and publish the matching acquisition manifest as described
+in `packaging/INSTALLER.md`, then validate with:
+
+```bash
+./runtime/python.exe -B tests/verify_acquisition.py
+./runtime/python.exe -B tests/verify_installer_packaging.py --require-artifacts
+```
+
+The installer bootstrapper is small; the complete core+voice installation is
+not. It still downloads roughly 6.59 GiB compressed and needs more than 17 GiB
+of temporary peak free space before cache cleanup.

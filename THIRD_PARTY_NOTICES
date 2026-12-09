@@ -20,4 +20,9 @@ MODEL RESTRICTION NOTICE
 
 The pinned SimSwap generator, ArcFace identity, BiSeNet parsing, GPEN-BFR-256 restoration and RetinaFace detector checkpoints are not cleared for commercial redistribution by this audit. SimSwap materials are publicly marked non-commercial; InsightFace/RetinaFace public model terms are research/non-commercial; GPEN materials carry academic/non-commercial notices or unclear redistribution grants. Do not remove this notice or represent the package as commercially cleared. Rights must be obtained or models replaced before commercial/public release.
 
+
+BITTORRENT SHARING RUNTIME NOTICE
+
+Installer-managed peer-assisted distribution uses MonoTorrent 3.0.2 (MIT) and its pinned .NET support dependency closure, including ReusableTasks, StandardSocketsHttpHandler, System.Buffers, System.Memory, System.Numerics.Vectors, System.Runtime.CompilerServices.Unsafe, and related Microsoft.NETCore portions. Exact versions/hashes are pinned in packaging/installer/Build-TorrentRuntime.ps1. License texts are retained in sharing-runtime/licenses in installed trees. These components are used only for the optional sharing/acquisition helper and do not change the separate model/CUDA/cuDNN rights caveats in this notice.
+
 Responsible use: use only imagery and likenesses you are authorized to use, obtain consent where required, disclose transformed/synthetic video where appropriate, and comply with law and platform rules.

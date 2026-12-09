@@ -39,7 +39,7 @@ namespace Fluxform
         private NoticeToast notice;
         private Label inspectorHeading;
 
-        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Help", "About" };
+        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Sharing", "Help", "About" };
 
         private sealed class WorkspaceItem
         {
@@ -297,11 +297,12 @@ namespace Fluxform
                 BackColor = Prism.Panel };
             var icons = new Dictionary<string, FluxIcon> {
                 { "Camera", FluxIcon.Camera }, { "Clean output", FluxIcon.Output },
-                { "Performance", FluxIcon.Performance }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
+                { "Performance", FluxIcon.Performance }, { "Sharing", FluxIcon.Settings }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
             var descriptions = new Dictionary<string, string> {
                 { "Camera", "Camera details: backend, advertised formats, requested and negotiated mode, discovery" },
                 { "Clean output", "Clean output window, output policy and preview display options" },
                 { "Performance", "Performance profile, capture preset, scheduler and live telemetry" },
+                { "Sharing", "Peer-assisted release distribution, cache, helper lifecycle and upload controls" },
                 { "Help", "First-run guide, feature tour, demo, troubleshooting" },
                 { "About", "Version, runtime, model dependencies, diagnostics, workspace preferences and licenses" } };
             foreach (string section in SettingsSections)
@@ -334,6 +335,7 @@ namespace Fluxform
                 case "Camera": return "Capture";
                 case "Clean output": return "Output";
                 case "Performance": return "Performance";
+                case "Sharing": return "Sharing";
                 case "Help": return "Help";
                 default: return "About";
             }
@@ -858,6 +860,7 @@ namespace Fluxform
                 case "Capture": destination = DestSettings; settingsSection = "Camera"; break;
                 case "Output": destination = DestSettings; settingsSection = "Clean output"; break;
                 case "Performance": destination = DestSettings; settingsSection = "Performance"; break;
+                case "Sharing": destination = DestSettings; settingsSection = "Sharing"; break;
                 case "Help": destination = DestSettings; settingsSection = "Help"; break;
                 default: destination = DestSettings; page = "Settings"; break;
             }
@@ -915,6 +918,7 @@ namespace Fluxform
                 case "HYBRATRIX": DrawHybratrixStudio(); break;
                 case "Capture": DrawCamera(); break;
                 case "Performance": DrawPerformance(); break;
+                case "Sharing": DrawSharing(); break;
                 case "Output": DrawOutput(); break;
                 case "Settings": DrawSettingsWorkspace(requested); break;
                 case "Help": DrawHelp(); break;

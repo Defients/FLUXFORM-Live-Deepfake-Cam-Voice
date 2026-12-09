@@ -99,7 +99,9 @@ stale-reference rejection, interface-motion mode-completion behavior, the
 voice-model library (MRU ordering/dedupe/cap, strict `voice_model_history`
 preference round trip and legacy seeding, five-row picker geometry with the
 non-committing gear accessory, and the guarded real `.pth` rename with
-identity-reference migration), and
+identity-reference migration), first-run model-setup Windows command-line
+quoting (a probe execution must preserve spaces, a trailing-backslash install
+root and the status path), and
 FLUX//DIRECTOR cue
 assignment/preference persistence/activation refusal behavior without a camera
 or engine. Director coverage includes the collapsed-by-default cue rail's
@@ -203,3 +205,29 @@ DERMATRIX validation uses the deterministic renderer test plus the real-pipeline
 - `tests/verify_overlap_parity.py` is the exactness harness: replayed-packet serial/overlap/control comparison; strict byte equality is unachievable in this pipeline even serial-vs-serial (MediaPipe threading/CUDA atomics) — verdict is overlap-divergence <= control noise floor. rc=1 means "mismatch verdict", read the diff stats.
 - Benchmark soaks require an exclusive machine — concurrent GPU work starves per-second telemetry rows and fails the active-row gate environmentally.
 - Full report: `audits/NULLTRIX-V/REPORT.md`; state: `audits/NULLTRIX-V/CONTINUATION.md`.
+
+## Bootstrap installer additions (2026-12-08)
+
+- `packaging/installer/Acquisition.cs` is the single acquisition engine used by both installer families. Do not fork download/resume/hash/extraction/upgrade/uninstall logic into NSIS or WiX script.
+- `AppDomain.CurrentDomain.BaseDirectory` ends in a backslash. GUI child-process command lines must use `Engine.Join` (or equivalent Windows argv escaping); naive `"` + path + `"` quoting corrupts trailing-backslash install roots.
+- Build wrappers with `powershell.exe -NoProfile -ExecutionPolicy Bypass -File packaging\installer\Build-NSIS.ps1` and `packaging\installer\Build-WixBundle.ps1`. The scripts download pinned portable NSIS 3.13/WiX 3.14.1 tools into `dist/build-tools`; machine-wide installation is unnecessary.
+- Generate release metadata with `packaging/build_acquisition_manifest.py`; see `packaging/INSTALLER.md` for exact release-upload ordering and hosting constraints.
+- Validation: `./runtime/python.exe -B tests/verify_acquisition.py` plus `./runtime/python.exe -B tests/verify_installer_packaging.py --require-artifacts` after building wrappers.
+- BitTorrent is schema-reserved but intentionally not enabled: dependency target mismatch with the inbox .NET 4.0 toolchain, cache/privacy UX, and unresolved redistribution/provenance review must be settled first.
+
+## Installer/torrent validation additions (2026-12-08)
+
+- Installer regression commands:
+  `./runtime/python.exe -B tests/verify_acquisition.py`
+  `./runtime/python.exe -B tests/verify_torrent_sharing.py`
+  `./runtime/python.exe -B tests/verify_installer_packaging.py --require-artifacts`
+- `tests/verify_torrent_sharing.py` is the authoritative deterministic torrent boundary test: metadata allowlist/determinism, web-seed hybrid install, quiet default-off behavior, manual loopback peer transfer with web seeds disabled, stop-file lifecycle, and uninstall cleanup.
+- BitTorrent web-seed trap: MonoTorrent expands directory-style seeds as `<seed>/<torrent-name>/<file>` only for multi-file torrents; single-file torrents require exact file URLs. `build_acquisition_manifest.py` handles this deliberately.
+- The custom WiX bundle uses `FluxformBootstrapper.cs` and requires the `wix.bootstrapper/host` section in `BootstrapperCore.config`; without it Burn fails before chain execution with `0x80070490`.
+
+## Installer / INITIATRIX additions
+
+- Acquisition/torrent validation: `./runtime/python.exe -B tests/verify_acquisition.py`, `./runtime/python.exe -B tests/verify_torrent_sharing.py`, `./runtime/python.exe -B tests/verify_installer_packaging.py --require-artifacts`, and `./runtime/python.exe -B tests/verify_initiatrix.py`.
+- INITIATRIX audit capture is real-window evidence, not a mockup: `FLUXFORM_INITIATRIX_AUDIT="$root/dist/initiatrix-audit" ./dist/installer/FLUXFORM-Bundle-1.0.1.exe`; set `FLUXFORM_INITIATRIX_NOANIM=1` for reduced-motion evidence.
+- WiX v3 managed bootstrapper applications do not automatically honor `bal:Overridable`; `FluxformBootstrapper.cs` must parse `Command.GetCommandLineArgs()` for supported `Name=Value` variables. Git Bash can rewrite `/quiet`; use `MSYS2_ARG_CONV_EXCL='*'` or PowerShell for Burn command-line tests.
+- `FluxformBootstrapper.cs` is UTF-8 with BOM and .NET Framework csc is encoding-sensitive. Do not let patch scripts turn C# `\n` escapes into literal newlines.
