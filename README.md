@@ -11,10 +11,16 @@
 </p>
 
 <p align="center">
+  <a href="https://deffy.me/downloads/FLUXFORM-Setup-1.1.0.exe"><img alt="Download: NSIS installer" src="https://img.shields.io/badge/%E2%AC%87_Setup-NSIS_installer_v1.1.0-2ea44f?style=for-the-badge" /></a>
+  <a href="https://deffy.me/downloads/FLUXFORM-Bundle-1.1.0.exe"><img alt="Download: MSI bundle" src="https://img.shields.io/badge/%E2%AC%87_Bundle-MSI_v1.1.0-2ea44f?style=for-the-badge" /></a>
+  <a href="https://drive.google.com/file/d/1uZb03zn7_kAzWZGhI4JcMjGI9bugltnN/view?usp=sharing"><img alt="Download: complete zip on Google Drive" src="https://img.shields.io/badge/%E2%AC%87_Complete_Zip-Google_Drive_v1.1.0-2ea44f?style=for-the-badge" /></a>
+</p>
+
+<p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%20x64-1a1d24" />
   <img alt="Runtime" src="https://img.shields.io/badge/engine-Python%203.8%20%2B%20CUDA-1a1d24" />
   <img alt="Shell" src="https://img.shields.io/badge/shell-.NET%20WinForms-1a1d24" />
-  <img alt="Release" src="https://img.shields.io/badge/release-v1.0.1%20public%20preview-1a1d24" />
+  <img alt="Release" src="https://img.shields.io/badge/release-v1.1.0%20public%20preview-1a1d24" />
   <img alt="License" src="https://img.shields.io/badge/license-Apache--2.0%20(source)-1a1d24" />
 </p>
 
@@ -141,13 +147,13 @@ reassembly plus `packaging/assemble_release_asset.py` verification is
 documented in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md). Releases are
 unsigned; verify the published SHA-256 sums.
 
-**Complete bundle mirror:** `FLUXFORM-Complete-v1.0.1-Win64.zip` merges the
+**Complete bundle mirror:** `FLUXFORM-Complete-v1.1.0-Win64.zip` merges the
 base core and the VOXTRIX add-on into one extract-and-run archive — no
 multipart assembly — mirrored on the owner's
-[Google Drive](https://drive.google.com/file/d/1uliy7IzISDZmmMFxxNsV81lhI37Y6HVX/view?usp=sharing).
+[Google Drive](https://drive.google.com/file/d/1uZb03zn7_kAzWZGhI4JcMjGI9bugltnN/view?usp=sharing).
 It always includes the voice runtime; there is currently **no base-only
-variant** on that channel. Build artifact: 6,590,076,396 bytes, SHA-256
-`c1f3c73c694cd5f707eeac385bbdd2062c7c17d08f5362432947532126982340`.
+variant** on that channel. Build artifact: 6,590,473,855 bytes, SHA-256
+`1ac1d9546acd7d745aff02455d1cd2aa7ba952c130b72c59286419efa5dcbd45`.
 
 Then install checkpoints through **Settings → FLUX//NEXUS**: each artifact is
 verified against its pinned SHA-256 before it is installed, and a mismatch is
