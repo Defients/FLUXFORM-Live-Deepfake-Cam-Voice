@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <a href="https://deffy.me/downloads/FLUXFORM-Setup-1.1.0.exe"><img alt="Download: NSIS installer" src="https://img.shields.io/badge/%E2%AC%87_Setup-NSIS_installer_v1.1.0-2ea44f?style=for-the-badge" /></a>
   <a href="https://deffy.me/downloads/FLUXFORM-Bundle-1.1.0.exe"><img alt="Download: MSI bundle" src="https://img.shields.io/badge/%E2%AC%87_Bundle-MSI_v1.1.0-2ea44f?style=for-the-badge" /></a>
+  <a href="https://deffy.me/downloads/FLUXFORM-Setup-1.1.0.exe"><img alt="Download: NSIS installer" src="https://img.shields.io/badge/%E2%AC%87_Setup-NSIS_installer_v1.1.0-2ea44f?style=for-the-badge" /></a>
   <a href="https://drive.google.com/file/d/1uZb03zn7_kAzWZGhI4JcMjGI9bugltnN/view?usp=sharing"><img alt="Download: complete zip on Google Drive" src="https://img.shields.io/badge/%E2%AC%87_Complete_Zip-Google_Drive_v1.1.0-2ea44f?style=for-the-badge" /></a>
 </p>
 
