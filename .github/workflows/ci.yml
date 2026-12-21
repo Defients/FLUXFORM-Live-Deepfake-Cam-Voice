@@ -61,7 +61,16 @@ jobs:
       # portable runtime — see CONTRIBUTING.md and release-qualification.yml.
       - name: Version truth (Assembly.cs == Portal.cs == README.txt)
         run: |
-          python -B -c "import re,pathlib,sys; v=re.search(r'AssemblyInformationalVersion\\(\"([^\"]+)\"\\)',pathlib.Path('src/Assembly.cs').read_text(encoding='utf-8')); v=v.group(1) if v else None; ok=v and (v in pathlib.Path('src/Portal.cs').read_text(encoding='utf-8')) and (v in pathlib.Path('README.txt').read_text(encoding='utf-8').splitlines()[0]); print('version:',v); sys.exit(0 if ok else 1)"
+          @'
+          from pathlib import Path
+          import re
+          def read(name):
+              return Path(name).read_text(encoding="utf-8")
+          version = re.search(r'AssemblyInformationalVersion[(]"([^"]+)"[)]', read("src/Assembly.cs")).group(1)
+          print("version:", version)
+          assert f'const string Version = "{version}";' in read("src/Portal.cs")
+          assert version in read("README.txt").splitlines()[0].split()
+          '@ | python -B -
 
   publication-boundary:
     name: Publication boundary self-check

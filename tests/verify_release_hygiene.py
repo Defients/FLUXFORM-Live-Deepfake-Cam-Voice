@@ -173,9 +173,10 @@ else:
     check(("FLUXFORM-Bundle-" + public_version + ".exe") in readme and
           ("FLUXFORM-Setup-" + public_version + ".exe") in readme,
           "README installer links use the published release version")
-    check(("release-v" + public_version + "%20public%20preview") in readme and
-          ("v" + public_version + " is a public preview") in readme,
-          "README release badge/status use the published release version")
+    base = "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v" + version + "/"
+    check(("v" + version + " is available") in readme and "/releases/tag/v" + version in readme, "README names the published release")
+    for asset in ["FLUXFORM-Bundle-" + version + ".exe", "FLUXFORM-Setup-" + version + ".exe", "SHA256SUMS.txt"]:
+        check(base + asset in readme, "published release link for " + asset)
 check(("currently `" + version + "`") in building,
       "BUILDING portable-version note uses the assembly release version")
 check(('!define PRODUCT_VERSION "' + version + '"') in nsis and
