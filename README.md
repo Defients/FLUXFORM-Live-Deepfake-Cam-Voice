@@ -4,7 +4,7 @@
 Real-time face transformation and optional voice conversion for Windows x64.</p>
 
 <p align="center">
-  <strong>v2.0.0-rc.1 · Source preview</strong> &nbsp; · &nbsp;
+  <strong>v2.0.0-rc.1 · Pre-release</strong> &nbsp; · &nbsp;
   <a href="https://fluxform.live">Website</a> &nbsp; · &nbsp;
   <a href="#install">Install</a> &nbsp; · &nbsp;
   <a href="#studio-tour">Studio tour</a> &nbsp; · &nbsp;
@@ -20,9 +20,16 @@ Build a look, save it as an identity and send a clean video feed to OBS. Face an
 
 ## Install
 
-**v2.0.0-rc.1 is a source preview.** Windows installers for this candidate have not been published. Earlier preview builds have known issues and are not recommended for production use.
+**v2.0.0-rc.1 is a pre-release** for Windows x64. Back up settings and render jobs before testing. Earlier builds have known issues.
 
-Developers can [build the Windows shell](#build-and-contribute). Check [GitHub Releases](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases) for future installer availability.
+| Installer | Choose it for |
+| --- | --- |
+| [**Download guided setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0-rc.1/FLUXFORM-Bundle-2.0.0-rc.1.exe) | A walkthrough, readiness checks and component selection |
+| [**Download lightweight setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0-rc.1/FLUXFORM-Setup-2.0.0-rc.1.exe) | A compact native installer with the same download and verification engine |
+
+Both installers require internet access and are unsigned. Compare the output of `Get-FileHash .\FLUXFORM-Bundle-2.0.0-rc.1.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0-rc.1/SHA256SUMS.txt) before running. Substitute the Setup filename if you chose the lightweight installer.
+
+[Release notes and portable archives](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/tag/v2.0.0-rc.1) · [Manual installation](docs/DISTRIBUTION.md)
 
 ### Render Studio
 

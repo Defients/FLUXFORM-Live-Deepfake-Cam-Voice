@@ -1,6 +1,6 @@
 # Render Studio delivery for 2.0.0-rc.1
 
-The WiX bundle and NSIS setup enable Render Studio by default. Clear the checkbox to skip it. The two online wrappers reference an unpublished GitHub manifest. Keep them local until the matching shell, updater, core archive and manifest have been requalified and staged.
+The WiX bundle and NSIS setup enable Render Studio by default. Clear the checkbox to skip it. Both installers use the [versioned GitHub manifest](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0-rc.1/fluxform-acquisition-manifest.json).
 
 ## How it works
 

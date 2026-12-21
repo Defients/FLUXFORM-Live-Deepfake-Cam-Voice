@@ -161,12 +161,14 @@ building = (ROOT / "BUILDING.md").read_text(encoding="utf-8")
 nsis = (ROOT / "packaging" / "installer" / "FLUXFORM.nsi").read_text(encoding="utf-8")
 bootstrapper = (ROOT / "packaging" / "installer" / "FluxformBootstrapper.cs").read_text(encoding="utf-8")
 
-# An unpublished RC must never direct users to obsolete or unavailable installers.
+# Pre-releases must link to the matching tag, never the stable channel.
 public_version = version
 if "-rc." in version:
-    check(("v" + version + " is a source preview") in readme, "README identifies the source candidate")
-    check("FLUXFORM-Bundle-" not in readme and "FLUXFORM-Setup-" not in readme
-          and "/releases/download/" not in readme, "source preview has no installer links")
+    check(("v" + version + " is a pre-release") in readme, "README identifies the pre-release")
+    base = "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v" + version + "/"
+    for asset in ["FLUXFORM-Bundle-" + version + ".exe", "FLUXFORM-Setup-" + version + ".exe", "SHA256SUMS.txt"]:
+        check(base + asset in readme, "tagged release link for " + asset)
+    check("/releases/latest/" not in readme and "/releases/tag/v" + version in readme, "direct RC tag only")
 else:
     check(("FLUXFORM-Bundle-" + public_version + ".exe") in readme and
           ("FLUXFORM-Setup-" + public_version + ".exe") in readme,

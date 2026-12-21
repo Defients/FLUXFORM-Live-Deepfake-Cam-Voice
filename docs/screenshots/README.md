@@ -2,7 +2,7 @@
 
 ## README gallery · December 21, 2026
 
-The five rc1 images are unedited Windows captures from FLUXFORM 2.0.0-rc.1. Both capture runs used the same executable (SHA-256 `83229198E4239F08A93B61F96E167376408A537A345592B3A2E65576793291A9`) with isolated identity state. The illustrated build is private. These images document its interface and do not establish public feature availability or camera performance.
+The six rc1 images are unedited Windows captures from FLUXFORM 2.0.0-rc.1. Both capture runs used the same executable (SHA-256 `83229198E4239F08A93B61F96E167376408A537A345592B3A2E65576793291A9`) with isolated identity state. The illustrated build is private. These images document its interface and do not establish public feature availability or camera performance.
 
 | File | Capture |
 | --- | --- |
@@ -16,7 +16,7 @@ For the offline views, run `--visual-audit <out-dir> 1440x860` with an isolated 
 
 ## Installer gallery
 
-The guided setup also uses rc1-render.png from the same offline audit (render-studio.png). It shows an empty queue. The public installer excludes the render runtime.
+The guided setup also uses rc1-render.png from the same offline audit (render-studio.png). It shows an empty queue. The installers offer Render Studio as a separate download, selected by default.
 
 ## Archived 1.0.0 gallery
 
