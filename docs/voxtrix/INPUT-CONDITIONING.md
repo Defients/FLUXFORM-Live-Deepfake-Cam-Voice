@@ -153,3 +153,57 @@ where the development tree is reachable** (parent-walk resolution). Bundling
 the voice runtime (unpruned dev runtime ≈ 6.7 GB + worker/core ≈ 0.4 GB)
 into the portable layout is a distinct packaging work item requiring a
 pruned inference-only runtime; documented in PHASE-C-CONTROLPLANE.md.
+
+## P2-E DeepFilterNet measurement and rejection (2026-12-10)
+
+Measurement infrastructure: `voxtrix-lab dfbench` (feature-gated as `dfn`,
+never part of the shipped host) compares the production `NoiseSuppressor`
+(RNNoise) with `deep-filter-rt` 0.2.0 / DeepFilterNet3 on identical oracle
+mixtures. Corpus: the existing 8 s real-speech fixture
+`tests/generated/voxtrix-neural/input-voice-8s.wav` mixed with deterministic
+white, fan-like, and typing-burst noise at 5 and 15 dB SNR. The first 1 s and
+final 200 ms are excluded; alignment uses the measured/confirmed 10 ms RNNoise
+and 30 ms DeepFilterNet3 waveform delays. Full output:
+`tests/generated/dfbench-report.json`; rendered outputs are under
+`tests/generated/dfbench-audio/`.
+
+Predeclared gates were: median +3 dB active-speech SI-SDR and +1 dB consonant
+log-spectral improvement at comparable noise-only attenuation; p95 <= 1000 us
+and worst <= 2500 us per 10 ms frame; <= 40 ms algorithmic delay; <= 10 MB
+compressed model artifact; permissive/redistributable licensing.
+
+Measured result: **reject for integration**. DeepFilterNet3 failed both the
+quality-materiality gate and the real-time cost gate.
+
+- Median quality delta at the nearest measured noise-reduction operating
+  point: **-10.12 dB SI-SDR** and **-0.28 dB consonant-LSD improvement**
+  (negative means worse than RNNoise). Individual low-SNR fan/white scenes
+  sometimes favored DeepFilterNet, but typing and 15 dB scenes did not; the
+  corpus-wide result was not a material win.
+- CPU cost per 10 ms frame on this development machine: RNNoise mean
+  **84.2 us**, p95 **142.6 us**, worst **704.7 us**; DeepFilterNet3 mean
+  **1181-1313 us**, p95 **2441-2738 us**, p99 **2994-4103 us**, worst up to
+  **31.4 ms**. That is roughly 24-27% of one core at p95 before any other
+  audio work, versus about 1.4% for RNNoise.
+- DeepFilterNet3 algorithmic delay: **30 ms** (within the predeclared 40 ms
+  ceiling, but 20 ms more than RNNoise).
+- Probe binary weight grew from **1,942,528 bytes** to about **37 MB** when
+  the feature-gated measurement dependency was enabled; the release build with
+  the dependency took **14 min 09 s** under the workspace thin-LTO profile.
+  This is probe-binary evidence, not a shipped-host measurement, but it is a
+  concrete dependency-weight/maintenance cost.
+- The compressed upstream DeepFilterNet3 ONNX artifact itself is
+  **7,983,136 bytes**, under the 10 MB artifact gate; licensing is separately
+  documented as permissive upstream MIT/Apache-2.0 in LICENSE-AUDIT.md. Those
+  passing gates do not overcome the measured quality/CPU failure.
+
+The result does not prove DeepFilterNet is inferior in every deployment or
+implementation. It proves that the currently practical Rust integration path
+(`deep-filter-rt` 0.2.0/tract, standard streaming DeepFilterNet3, CPU) is not
+a material improvement over the existing RNNoise stage in FLUXFORM's real-time
+budget on this corpus. A future revisit needs new evidence: a faster SIMD/GPU
+streaming runtime, a low-latency model measured end-to-end, or independent
+quality evidence on a broader real-world corpus. The 35 MB low-latency ONNX
+variant and GPU Python reference were not integrated; the Python reference is
+offline/batch-oriented rather than a drop-in 10 ms streaming runtime, so no
+honest product per-frame GPU cost was claimed.

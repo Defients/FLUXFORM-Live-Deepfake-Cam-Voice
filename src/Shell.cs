@@ -19,6 +19,7 @@ namespace Fluxform
     internal sealed partial class Portal
     {
         private const string DestStudio = "Studio", DestIdentities = "Identities", DestVoice = "Voice", DestSettings = "Settings";
+        private const string DestRender = "Render Studio";
         private const string EditFace = "Face source", EditRefinement = "Refinement", EditMakeup = "Makeup";
         // EditHybratrix is declared in HybratrixWorkspace.cs.
 
@@ -39,7 +40,7 @@ namespace Fluxform
         private NoticeToast notice;
         private Label inspectorHeading;
 
-        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Sharing", "Help", "About" };
+        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Interface", "Sharing", "Help", "About" };
 
         private sealed class WorkspaceItem
         {
@@ -51,15 +52,17 @@ namespace Fluxform
         // routes; Navigate() resolves each to its PRISMATIX IV location.
         private static readonly WorkspaceItem[] Workspaces = {
             new WorkspaceItem { Name = "Studio", Icon = FluxIcon.Studio, Description = "Live camera, your look and clean output" },
+            new WorkspaceItem { Name = DestRender, Icon = FluxIcon.Output, Description = "Render and export local video" },
             new WorkspaceItem { Name = "Identities", Icon = FluxIcon.Profiles, Description = "Saved identities: browse, use, update, import and export" },
-            new WorkspaceItem { Name = "Voice", Icon = FluxIcon.Voice, Description = "VOXTRIX microphone → voice model → output" },
+            new WorkspaceItem { Name = "Voice", Icon = FluxIcon.Voice, Description = "Voice microphone → voice model → output" },
             new WorkspaceItem { Name = "Avatars", Icon = FluxIcon.Avatars, Description = "Edit look › Face source" },
-            new WorkspaceItem { Name = "Refinement", Icon = FluxIcon.Refinement, Description = "Edit look › Refinement with FLUX//SPECTRIX" },
+            new WorkspaceItem { Name = "Refinement", Icon = FluxIcon.Refinement, Description = "Edit look › Refinement with Anatomy" },
             new WorkspaceItem { Name = "Makeup", Icon = FluxIcon.Makeup, Description = "Edit look › Makeup presets and customization" },
             new WorkspaceItem { Name = "Capture", Icon = FluxIcon.Capture, Description = "Settings › Camera details: backend, modes, discovery" },
             new WorkspaceItem { Name = "Output", Icon = FluxIcon.Output, Description = "Settings › Clean output policy and window" },
             new WorkspaceItem { Name = "Performance", Icon = FluxIcon.Performance, Description = "Settings › Performance profile and telemetry" },
             new WorkspaceItem { Name = "Settings", Icon = FluxIcon.Settings, Description = "Settings › last visited section" },
+            new WorkspaceItem { Name = "Interface", Icon = FluxIcon.Settings, Description = "Settings > motion, tips and layout" },
             new WorkspaceItem { Name = "About", Icon = FluxIcon.Info, Description = "Settings › About: version, runtime, dependencies and diagnostics" },
             new WorkspaceItem { Name = "Help", Icon = FluxIcon.Info, Description = "Settings › Help, first-run guide, tour and demo" }
         };
@@ -80,8 +83,13 @@ namespace Fluxform
                 // like section-embedded rows.  Parameter grids keep their own
                 // column arithmetic so a resize does not snap them back to one
                 // stretched column.
-                if (Equals(control.Tag, "param_grid")) { LayoutParamGrid(control); continue; }
-                if (control is PrecisionControl || Equals(control.Tag, "reflow_row")) { control.Width = Math.Max(250, RowWidth); continue; }
+                if (Equals(control.Tag, "param_grid") || Equals(control.Tag, "switch_grid")) { LayoutParamGrid(control); continue; }
+                if (control is PrecisionControl || Equals(control.Tag, "reflow_row")) { control.Width = RowWidth; continue; }
+                if (destination == DestSettings && control is FluxButton)
+                    control.Width = Math.Min(RowWidth - Ui.S(10), Math.Max(Ui.S(148), TextRenderer.MeasureText(control.Text, Ui.Button).Width + Ui.S(52)));
+                else if (editor == EditHybratrix && control is FluxButton) control.Width = RowWidth - control.Margin.Horizontal;
+                if (editor != null && control is Label && control.MaximumSize.Width > 0)
+                    control.MaximumSize = new Size(RowWidth - Ui.S(8), 0);
                 var section = control as FluxSection;
                 if (section == null) continue;
                 section.Width = width;
@@ -97,20 +105,20 @@ namespace Fluxform
         private void LayoutParamGrid(Control grid)
         {
             if (grid == null) return;
-            bool two = RowWidth >= Ui.S(640) && grid.Controls.Count > 1;
-            int gap = Ui.S(10);
-            int colW = two ? (RowWidth - gap) / 2 : RowWidth;
+            bool switches = Equals(grid.Tag, "switch_grid");
+            int gap = Ui.S(8);
+            int cols = switches ? Math.Max(1, Math.Min(grid.Controls.Count, (RowWidth + gap) / Ui.S(266)))
+                : RowWidth >= Ui.S(920) && grid.Controls.Count > 1 ? 2 : 1;
+            int colW = (RowWidth + gap) / cols - gap;
             grid.Width = RowWidth;
             int y = 0, col = 0, rowH = 0;
             foreach (Control child in grid.Controls)
             {
-                child.Width = Math.Max(Ui.S(180), colW);
-                child.SetBounds(two && col == 1 ? colW + gap : 0, y, child.Width, Math.Max(Ui.S(48), child.Height));
+                child.SetBounds(col * (colW + gap), y, colW, child.Height);
                 rowH = Math.Max(rowH, child.Height);
-                col++;
-                if (!two || col == 2)
+                if (++col == cols)
                 {
-                    y += rowH + Ui.S(4);
+                    y += rowH + Ui.S(2);
                     col = 0;
                     rowH = 0;
                 }
@@ -136,21 +144,26 @@ namespace Fluxform
         private void BuildShell()
         {
             SuspendLayout();
-            header = new Panel { Dock = DockStyle.Top, Height = Ui.S(60), BackColor = Ui.Void };
+            header = new FluxPanel { Dock = DockStyle.Top, Height = Ui.S(72), BackColor = Ui.Void };
             header.Paint += HeaderPaint;
-            body = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Void };
+            body = new FluxPanel { Dock = DockStyle.Fill, BackColor = Ui.Void };
+            body.Paint += (s, e) => PaintShellLight(body, e.Graphics);
             body.Resize += (s, e) => LayoutShell();
             Controls.Add(body);
             Controls.Add(header);
 
-            brandMark = new BrandMark { BackColor = Ui.Void };
+            brandMark = new BrandMark { BackColor = Color.Transparent };
             header.Controls.Add(brandMark);
-            destinationTabs = new PrismTabs { Style = PrismTabStyle.Destination, BackColor = Ui.Void,
+            destinationTabs = new PrismTabs { Style = PrismTabStyle.Destination, BackColor = Color.Transparent,
                 AccessibleName = "Destinations" };
-            destinationTabs.SetItems(
-                new PrismTabs.Item { Text = "Studio", Description = "Camera, your look and clean output (Ctrl+1)" },
-                new PrismTabs.Item { Text = "Identities", Description = "Saved identities (Ctrl+2)" },
-                new PrismTabs.Item { Text = "Voice", Description = "Voice conversion (Ctrl+3)" });
+            var destinations = new List<PrismTabs.Item> {
+                new PrismTabs.Item { Text = "Studio", Icon = FluxIcon.Camera, Description = "Camera, your look and clean output (Ctrl+1)" },
+                new PrismTabs.Item { Text = "Identities", Icon = FluxIcon.Profiles, Description = "Saved identities (Ctrl+2)" },
+                new PrismTabs.Item { Text = "Voice", Icon = FluxIcon.Voice, Description = "Voice conversion (Ctrl+3)" }
+            };
+            if (RenderStudioAvailable)
+                destinations.Add(new PrismTabs.Item { Text = DestRender, Icon = FluxIcon.Output, Description = "Offline video render queue (Ctrl+4)" });
+            destinationTabs.SetItems(destinations.ToArray());
             destinationTabs.SelectedIndexChanged += (s, e) => GoDestination(destinationTabs.SelectedText);
             header.Controls.Add(destinationTabs);
 
@@ -168,15 +181,15 @@ namespace Fluxform
             header.Controls.Add(headerStop);
             header.Controls.Add(headerVoice);
 
-            searchButton = new FluxButton { Icon = FluxIcon.Search, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+            searchButton = new FluxButton { Icon = FluxIcon.Search, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void, RestingPlate = true, HoverForeColor = Ui.Gold,
                 AccessibleName = "Search commands and settings (Ctrl+K)" };
             searchButton.Click += (s, e) => OpenCommandPalette();
             hints.SetToolTip(searchButton, "Search commands, destinations and exact parameters (Ctrl+K).");
-            helpButton = new FluxButton { Icon = FluxIcon.Help, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+            helpButton = new FluxButton { Icon = FluxIcon.Help, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void, RestingPlate = true, HoverForeColor = Ui.Gold,
                 AccessibleName = "Help (F1)" };
             helpButton.Click += (s, e) => Navigate("Help");
             hints.SetToolTip(helpButton, "Help, first-run guide, feature tour and the optional demo (F1).");
-            settingsButton = new FluxButton { Icon = FluxIcon.Settings, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+            settingsButton = new FluxButton { Icon = FluxIcon.Settings, IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void, RestingPlate = true, HoverForeColor = Ui.Gold,
                 AccessibleName = "Settings (Ctrl+,)" };
             settingsButton.Click += (s, e) => Navigate("Settings");
             hints.SetToolTip(settingsButton, "Settings: camera details, clean output, performance, runtime and diagnostics (Ctrl+,).");
@@ -199,6 +212,7 @@ namespace Fluxform
             BuildPreviewCard();
             BuildLookPanel();
             BuildDirectorPanel();
+            BuildVoiceStrip();
             BuildStudioBar();
             BuildEditChrome();
             BuildInspectorHost();
@@ -235,34 +249,42 @@ namespace Fluxform
         private void FitToWorkingArea()
         {
             if (WindowState != FormWindowState.Normal) return;
-            // Harness captures stay on the primary display. CenterScreen follows
-            // the pointer, which lands the window on a different monitor and
-            // changes the captured pixel size.
-            var area = testRun ? Screen.PrimaryScreen.WorkingArea : Screen.FromControl(this).WorkingArea;
+            var area = Screen.FromControl(this).WorkingArea;
             int w = Math.Min(Width, area.Width), h = Math.Min(Height, area.Height);
             if (w != Width || h != Height || !area.Contains(Bounds))
                 Bounds = new Rectangle(area.Left + Math.Max(0, (area.Width - w) / 2), area.Top + Math.Max(0, (area.Height - h) / 2), w, h);
         }
 
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowPos")]
+        private static extern bool SetAuditBounds(IntPtr window, IntPtr after, int x, int y, int w, int h, uint flags);
+
         private void PlaceOnPrimary(int width, int height)
         {
             var area = Screen.PrimaryScreen.WorkingArea;
-            int w = Math.Max(1, Math.Min(width, area.Width));
-            int h = Math.Max(1, Math.Min(height, area.Height));
+            if (testRun) foreach (var screen in Screen.AllScreens) if (screen.WorkingArea.Width > area.Width) area = screen.WorkingArea;
+            int w = testRun ? width : Math.Max(1, Math.Min(width, area.Width));
+            int h = testRun ? height : Math.Max(1, Math.Min(height, area.Height));
             StartPosition = FormStartPosition.Manual;
             Bounds = new Rectangle(
                 area.Left + Math.Max(0, (area.Width - w) / 2),
                 area.Top + Math.Max(0, (area.Height - h) / 2),
                 w, h);
+            if (testRun && IsHandleCreated)
+            {
+                // WinForms applies the primary monitor's track limit even on
+                // a different screen. Size the real audit HWND before capture.
+                SetAuditBounds(Handle, IntPtr.Zero, Left, Top, width, height, 0x14);
+                PerformLayout();
+            }
         }
 
         private void BuildInspectorHost()
         {
-            inspectorPanel = new PrismPanel { Seed = 71, Padding = new Padding(Ui.S(2), Ui.S(8), Ui.S(2), Ui.S(6)) };
-            inspectorHeading = new Label { Dock = DockStyle.Top, Height = Ui.S(44), Font = Prism.Display, ForeColor = Prism.Text,
-                BackColor = Prism.Panel, Padding = new Padding(Ui.S(16), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft,
+            inspectorPanel = new PrismPanel { CompositeChildren = true, Matte = true, Radius = Ui.S(14), Seed = 71, Padding = new Padding(Ui.S(2), Ui.S(8), Ui.S(2), Ui.S(6)) };
+            inspectorHeading = new Label { Dock = DockStyle.Top, Height = Ui.S(48), Font = Prism.Display, ForeColor = Prism.Text,
+                BackColor = Prism.Panel, Padding = new Padding(Ui.S(14), 0, 0, 0), TextAlign = ContentAlignment.MiddleLeft,
                 UseMnemonic = false, AutoEllipsis = true, Visible = false };
-            rightScroll = new FluxScrollView { Dock = DockStyle.Fill, BackColor = Prism.Panel };
+            rightScroll = new FluxScrollView { InheritBackdrop = true, Dock = DockStyle.Fill, BackColor = Prism.Panel };
             rightScroll.Resize += (s, e) => ReflowInspectorWidths();
             right = rightScroll.Content;
             right.BackColor = Prism.Panel;
@@ -274,8 +296,8 @@ namespace Fluxform
 
         private void BuildWorkspaceCanvas()
         {
-            workspaceCanvas = new PrismPanel { Seed = 31, Padding = new Padding(Ui.S(2)) };
-            var scroll = new FluxScrollView { Dock = DockStyle.Fill, BackColor = Prism.Panel };
+            workspaceCanvas = new PrismPanel { CompositeChildren = true, Matte = true, Radius = Ui.S(14), Seed = 31, Padding = new Padding(Ui.S(2)) };
+            var scroll = new FluxScrollView { InheritBackdrop = true, Dock = DockStyle.Fill, BackColor = Prism.Panel };
             workspaceContent = scroll.Content;
             workspaceContent.BackColor = Prism.Panel;
             workspaceContent.Padding = new Padding(Ui.S(16), Ui.S(14), Ui.S(16), Ui.S(14));
@@ -289,27 +311,33 @@ namespace Fluxform
 
         private void BuildSettingsNav()
         {
-            settingsNav = new PrismPanel { Seed = 23, Padding = new Padding(Ui.S(10), Ui.S(14), Ui.S(10), Ui.S(10)) };
+            settingsNav = new PrismPanel { CompositeChildren = true, Matte = true, Radius = Ui.S(14), Seed = 23, Padding = new Padding(Ui.S(10), Ui.S(14), Ui.S(10), Ui.S(10)) };
             var title = new Label { Text = "Settings", Font = Prism.Display, ForeColor = Prism.Text, BackColor = Prism.Panel,
                 Dock = DockStyle.Top, Height = Ui.S(46), UseMnemonic = false, Padding = new Padding(Ui.S(6), 0, 0, 0),
                 TextAlign = ContentAlignment.MiddleLeft };
-            var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false,
+            var list = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true,
                 BackColor = Prism.Panel };
             var icons = new Dictionary<string, FluxIcon> {
                 { "Camera", FluxIcon.Camera }, { "Clean output", FluxIcon.Output },
-                { "Performance", FluxIcon.Performance }, { "Sharing", FluxIcon.Settings }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
+                { "Performance", FluxIcon.Performance }, { "Interface", FluxIcon.Settings }, { "Sharing", FluxIcon.Settings }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
+            var iconTints = new Dictionary<string, Color> {
+                { "Camera", Color.FromArgb(116, 175, 184) }, { "Clean output", Color.FromArgb(161, 147, 198) },
+                { "Performance", Color.FromArgb(199, 160, 103) }, { "Interface", Ui.Gold }, { "Sharing", Color.FromArgb(116, 169, 139) },
+                { "Help", Color.FromArgb(126, 153, 197) }, { "About", Color.FromArgb(184, 137, 158) } };
             var descriptions = new Dictionary<string, string> {
                 { "Camera", "Camera details: backend, advertised formats, requested and negotiated mode, discovery" },
                 { "Clean output", "Clean output window, output policy and preview display options" },
                 { "Performance", "Performance profile, capture preset, scheduler and live telemetry" },
+                { "Interface", "Motion, layout and first-use guidance" },
                 { "Sharing", "Peer-assisted release distribution, cache, helper lifecycle and upload controls" },
                 { "Help", "First-run guide, feature tour, demo, troubleshooting" },
-                { "About", "Version, runtime, model dependencies, diagnostics, workspace preferences and licenses" } };
+                { "About", "Version, runtime, model dependencies, diagnostics and licenses" } };
             foreach (string section in SettingsSections)
             {
                 string local = section;
                 var button = new FluxButton { Text = section, Icon = icons[section], Kind = FluxButtonKind.Nav, BackColor = Prism.Panel,
-                    Height = Ui.S(42), Width = Ui.S(180), Margin = new Padding(0, 0, 0, Ui.S(3)), Font = Ui.Button,
+                    Height = Ui.S(42), Width = Ui.S(180), Margin = new Padding(0, 0, 0, Ui.S(3)),
+                    Font = Ui.SettingsNavText, UppercaseCaption = true, IconTint = iconTints[section], IconSize = 19,
                     AccessibleName = section + " settings", AccessibleDescription = descriptions[section] };
                 button.Click += (s, e) => Navigate(SectionPage(local));
                 hints.SetToolTip(button, descriptions[section]);
@@ -317,13 +345,21 @@ namespace Fluxform
                 list.Controls.Add(button);
             }
             var back = new FluxButton { Text = "Back to Studio", Icon = FluxIcon.Back, Kind = FluxButtonKind.Ghost, BackColor = Prism.Panel,
-                Dock = DockStyle.Bottom, Height = Ui.S(38), AccessibleName = "Back to Studio" };
+                Dock = DockStyle.Bottom, Height = Ui.S(42), AccessibleName = "Back to Studio",
+                Font = Ui.SettingsNavText, UppercaseCaption = true, IconTint = Color.FromArgb(177, 160, 124),
+                TextAlignCenteredWithIcon = true };
             back.Click += (s, e) => GoDestination(DestStudio);
             settingsNav.Controls.Add(list);
             settingsNav.Controls.Add(title);
             settingsNav.Controls.Add(back);
-            settingsNav.Resize += (s, e) => {
-                foreach (var b in settingsNavButtons) b.Width = Math.Max(Ui.S(60), list.ClientSize.Width - Ui.S(2));
+            list.ClientSizeChanged += (s, e) => {
+                int row = Math.Min(Ui.S(42), Math.Max(Ui.S(30), list.ClientSize.Height / Math.Max(1, settingsNavButtons.Count) - Ui.S(3)));
+                list.SuspendLayout();
+                try
+                {
+                    foreach (var b in settingsNavButtons) b.Size = new Size(Math.Max(Ui.S(60), list.ClientSize.Width - Ui.S(2)), row);
+                }
+                finally { list.ResumeLayout(true); }
             };
             body.Controls.Add(settingsNav);
         }
@@ -334,6 +370,7 @@ namespace Fluxform
             {
                 case "Camera": return "Capture";
                 case "Clean output": return "Output";
+                case "Interface": return "Interface";
                 case "Performance": return "Performance";
                 case "Sharing": return "Sharing";
                 case "Help": return "Help";
@@ -343,6 +380,17 @@ namespace Fluxform
 
         // ---------------- header ----------------
 
+        private static void PaintShellLight(Control surface, Graphics g)
+        {
+            if (!Motion.AtmosphereEnabled) return;
+            Motion.RegisterAtmosphere(surface);
+            double angle = Motion.AtmospherePhase * 2 * Math.PI;
+            Materials.PaintGlow(g, surface.ClientRectangle, Ui.Corruption, 32,
+                .68 + .16 * Math.Sin(angle), surface.Dock == DockStyle.Top ? .95 : 0, .46, 1.12);
+            Materials.PaintGlow(g, surface.ClientRectangle, Prism.EdgeLight, 16,
+                .19 + .09 * Math.Cos(angle), .48, .33, .84);
+        }
+
         private void HeaderPaint(object sender, PaintEventArgs e)
         {
             var g = e.Graphics;
@@ -350,6 +398,7 @@ namespace Fluxform
             Materials.PaintAmbient(g, header.ClientRectangle, false);
             using (var brush = new LinearGradientBrush(header.ClientRectangle, Color.FromArgb(112, Ui.Void), Color.FromArgb(194, Ui.Void), 90f))
                 g.FillRectangle(brush, header.ClientRectangle);
+            PaintShellLight(header, g);
             int y = header.Height - 1;
             using (var brush = new SolidBrush(Ui.StructureSoft)) g.FillRectangle(brush, 0, y, header.Width, 1);
             // Violet edge-light along the foot, strongest beneath the tabs.
@@ -387,7 +436,12 @@ namespace Fluxform
             searchButton.SetBounds(x, (h - icon) / 2, icon, icon);
             int utilitiesLeft = x - Ui.S(8);
 
-            bool narrow = header.Width < Ui.S(1060);
+            // The wordmark remains viable through the reference 1024 px layout:
+            // PrismTabs first absorbs the missing width in its generous padding
+            // before any caption is compressed.  Below roughly 980 px the icon
+            // lockup is the honest density choice.
+            bool narrow = header.Width < Ui.S(980);
+            destinationTabs.ForceDenseIcons = narrow;
             brandMark.Compact = narrow;
             int brandWidth = brandMark.PreferredWidth();
             brandMark.SetBounds(Ui.S(10), 0, brandWidth, h - Ui.S(3));
@@ -414,7 +468,7 @@ namespace Fluxform
             }
 
             int tabsWidth = destinationTabs.PreferredWidth() + Ui.S(16);
-            int left = brandMark.Right + Ui.S(18);
+            int left = brandMark.Right + Ui.S(12);
             int center = (header.Width - tabsWidth) / 2;
             int tabsX = Math.Max(left, Math.Min(center, right - tabsWidth));
             destinationTabs.SetBounds(tabsX, 0, Math.Max(Ui.S(120), Math.Min(tabsWidth, right - tabsX)), h - Ui.S(3));
@@ -520,32 +574,46 @@ namespace Fluxform
 
             if (destination == DestStudio && !editing)
             {
-                var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
+                bool twoLineFooter = compactLayout;
+                int studioBarH = twoLineFooter ? Ui.S(80) : Ui.S(76);
+                var bar = new Rectangle(r.X, r.Bottom - studioBarH, r.Width, studioBarH);
                 place(studioBar, bar);
-                int cueH = compactLayout ? Ui.S(64) : Ui.S(78);
-                Rectangle stage;
+                int cueH = compactLayout ? Ui.S(72) : Ui.S(110);
+                int voiceH = compactLayout ? Ui.S(56) : Ui.S(64);
+                Rectangle stage = new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y);
+
+                int lookW = Math.Max(Ui.S(300), Math.Min(Ui.S(400), r.Width * 24 / 100));
+                bool inspectorVisible = !compactLayout && !lookInspectorCollapsed;
+                Rectangle rightColumn = stage;
+                if (inspectorVisible)
+                {
+                    place(lookPanel, new Rectangle(stage.X, stage.Y, lookW, stage.Height));
+                    rightColumn = new Rectangle(stage.X + lookW + gap, stage.Y,
+                        Math.Max(Ui.S(180), stage.Width - lookW - gap), stage.Height);
+                }
+
+                if (compactLayout && rightColumn.Width < Ui.S(430)) cueH = Ui.S(112);
+                int rowsBottom = bar.Top - gap;
+                if (voiceStripShown)
+                {
+                    place(voiceStrip, new Rectangle(rightColumn.X, rowsBottom - voiceH, rightColumn.Width, voiceH));
+                    rowsBottom -= voiceH + gap;
+                }
                 if (directorCuesExpanded)
                 {
-                    var cue = new Rectangle(r.X, bar.Top - gap - cueH, r.Width, cueH);
-                    place(cueDeck, cue);
-                    stage = new Rectangle(r.X, r.Y, r.Width, cue.Top - gap - r.Y);
+                    place(cueDeck, new Rectangle(rightColumn.X, rowsBottom - cueH, rightColumn.Width, cueH));
+                    rowsBottom -= cueH + gap;
                 }
-                else stage = new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y);
-                int lookW = Ui.S(320);
-                if (!compactLayout)
+                place(previewCard, new Rectangle(rightColumn.X, rightColumn.Y,
+                    rightColumn.Width, Math.Max(Ui.S(80), rowsBottom - rightColumn.Y)));
+
+                if (compactLayout && sheetOpen)
                 {
-                    place(previewCard, new Rectangle(stage.X, stage.Y, stage.Width - lookW - gap, stage.Height));
-                    place(lookPanel, new Rectangle(stage.Right - lookW, stage.Y, lookW, stage.Height));
-                }
-                else
-                {
-                    place(previewCard, stage);
-                    if (sheetOpen)
-                    {
-                        int sheetW = Math.Min(lookW, Math.Max(Ui.S(220), stage.Width - Ui.S(24)));
-                        place(lookPanel, new Rectangle(stage.Right - sheetW, stage.Y, sheetW, stage.Height));
-                        sheetHost = stage;
-                    }
+                    int sheetW = Math.Min(lookW, Math.Max(Ui.S(220), stage.Width - Ui.S(24)));
+                    // Compact Your look opens from the left, matching the
+                    // desktop inspector's position and preserving the subject side.
+                    place(lookPanel, new Rectangle(stage.X, stage.Y, sheetW, stage.Height));
+                    sheetHost = stage;
                 }
                 LayoutStudioBar();
             }
@@ -553,14 +621,18 @@ namespace Fluxform
             {
                 int headH = Ui.S(50);
                 place(editHeader, new Rectangle(r.X, r.Y, r.Width, headH));
-                var bar = new Rectangle(r.X, r.Bottom - barH, r.Width, barH);
+                int editBarH = compactLayout ? Ui.S(62) : Ui.S(76);
+                var bar = new Rectangle(r.X, r.Bottom - editBarH, r.Width, editBarH);
                 place(editBar, bar);
                 var stage = new Rectangle(r.X, r.Y + headH + Ui.S(8), r.Width, bar.Top - gap - (r.Y + headH + Ui.S(8)));
                 int inspectorW = Math.Max(Ui.S(380), Math.Min(Ui.S(760), stage.Width * 48 / 100));
                 if (!compactLayout)
                 {
-                    place(previewCard, new Rectangle(stage.X, stage.Y, stage.Width - inspectorW - gap, stage.Height));
-                    place(inspectorPanel, new Rectangle(stage.Right - inspectorW, stage.Y, inspectorW, stage.Height));
+                    // Editors keep the same left-to-right mental model as Studio:
+                    // controls on the left, the subject/result on the right.
+                    place(inspectorPanel, new Rectangle(stage.X, stage.Y, inspectorW, stage.Height));
+                    place(previewCard, new Rectangle(stage.X + inspectorW + gap, stage.Y,
+                        Math.Max(Ui.S(180), stage.Width - inspectorW - gap), stage.Height));
                 }
                 else if (editShowsPreview) place(previewCard, stage);
                 else place(inspectorPanel, stage);
@@ -569,7 +641,9 @@ namespace Fluxform
             else if (destination == DestIdentities)
             {
                 int wardrobeBarH = compactLayout ? Ui.S(70) : Ui.S(84);
-                var bar = new Rectangle(r.X, r.Bottom - wardrobeBarH, r.Width, wardrobeBarH);
+                int trayInset = compactLayout ? Ui.S(6) : Ui.S(12);
+                var bar = new Rectangle(r.X + trayInset, r.Bottom - wardrobeBarH - Ui.S(3),
+                    Math.Max(Ui.S(160), r.Width - trayInset * 2), wardrobeBarH - Ui.S(6));
                 place(wardrobeBar, bar);
                 place(wardrobeMain, new Rectangle(r.X, r.Y, r.Width, bar.Top - gap - r.Y));
                 LayoutWardrobe();
@@ -604,6 +678,7 @@ namespace Fluxform
                 }
                 LayoutVoiceStudio();
             }
+            else if (destination == DestRender) place(renderSurface, r);
             else
             {
                 int navW = compactLayout ? Ui.S(170) : Ui.S(214);
@@ -623,8 +698,8 @@ namespace Fluxform
                 {
                     // Reading sections keep a composed pair.  Leftover stage
                     // width stays unframed instead of stretching every button.
-                    int maxCanvas = Ui.S(480);
-                    int maxInspector = Ui.S(360);
+                    int maxCanvas = Ui.S(640);
+                    int maxInspector = Ui.S(480);
                     canvasW = Math.Min(maxCanvas, Math.Max(Ui.S(240), (rest.Width - gap) * 56 / 100));
                     inspectorW = Math.Min(maxInspector, Math.Max(Ui.S(240), rest.Width - gap - canvasW));
                     if (canvasW + inspectorW + gap > rest.Width)
@@ -677,8 +752,8 @@ namespace Fluxform
                 }
             }
 
-            foreach (Control control in new Control[] { previewCard, lookPanel, cueDeck, studioBar, editHeader, editBar, inspectorPanel,
-                workspaceCanvas, settingsNav, wardrobeMain, wardrobeBar, voiceStudio, voiceTuning, voiceBar })
+            foreach (Control control in new Control[] { previewCard, lookPanel, cueDeck, voiceStrip, studioBar, editHeader, editBar, inspectorPanel,
+                workspaceCanvas, settingsNav, wardrobeMain, wardrobeBar, voiceStudio, voiceTuning, voiceBar, renderSurface })
                 if (control != null) control.Visible = visible.Contains(control);
             // Compact sheets float above the stage they cover.
             if (compactLayout && sheetOpen && sheetScrim != null && sheetHost.Width > 0)
@@ -810,6 +885,11 @@ namespace Fluxform
             if (name == DestStudio) Navigate(editor == null ? "Studio" : EditorPage(editor));
             else if (name == DestIdentities) Navigate("Identities");
             else if (name == DestVoice) Navigate("Voice");
+            else if (name == DestRender)
+            {
+                if (RenderStudioAvailable) Navigate(DestRender);
+                else SetStatus("Render Studio is not included in this consumer build.", false);
+            }
             else Navigate("Settings");
         }
 
@@ -843,6 +923,11 @@ namespace Fluxform
             if (requested == "Settings")
                 requested = SectionPage(settingsSection);
             name = CanonicalPage(requested);
+            if (name == DestRender && !RenderStudioAvailable)
+            {
+                SetStatus("Render Studio is not included in this consumer build.", false);
+                name = "Studio";
+            }
             if (name == "Settings") settingsSection = "About";
             bool focusInTabs = destinationTabs.Focused;
             string previousDestination = destination;
@@ -857,16 +942,18 @@ namespace Fluxform
                 case "HYBRATRIX": destination = DestStudio; editor = EditHybratrix; break;
                 case "Identities": destination = DestIdentities; break;
                 case "Voice": destination = DestVoice; break;
+                case DestRender: destination = DestRender; break;
                 case "Capture": destination = DestSettings; settingsSection = "Camera"; break;
                 case "Output": destination = DestSettings; settingsSection = "Clean output"; break;
+                case "Interface": destination = DestSettings; settingsSection = "Interface"; break;
                 case "Performance": destination = DestSettings; settingsSection = "Performance"; break;
                 case "Sharing": destination = DestSettings; settingsSection = "Sharing"; break;
                 case "Help": destination = DestSettings; settingsSection = "Help"; break;
                 default: destination = DestSettings; page = "Settings"; break;
             }
             if (previousDestination != destination) { sheetOpen = false; DismissForeignNotice(); }
-            brandMark.Subline = destination == DestVoice ? "VOXTRIX™" : "REAL-TIME IDENTITY STUDIO";
-            destinationTabs.SelectedIndex = destination == DestStudio ? 0 : destination == DestIdentities ? 1 : destination == DestVoice ? 2 : -1;
+            destinationTabs.SelectedIndex = destination == DestStudio ? 0 : destination == DestIdentities ? 1 :
+                destination == DestVoice ? 2 : destination == DestRender ? 3 : -1;
             foreach (var button in settingsNavButtons)
             {
                 button.Selected = destination == DestSettings && button.Text == settingsSection;
@@ -917,6 +1004,7 @@ namespace Fluxform
                 case "Makeup": DrawMakeupStudio(); break;
                 case "HYBRATRIX": DrawHybratrixStudio(); break;
                 case "Capture": DrawCamera(); break;
+                case "Interface": DrawInterfaceSettings(); break;
                 case "Performance": DrawPerformance(); break;
                 case "Sharing": DrawSharing(); break;
                 case "Output": DrawOutput(); break;
@@ -927,6 +1015,7 @@ namespace Fluxform
             RenderWorkspaceSurface(page);
             if (destination == DestIdentities) RefreshWardrobe();
             if (destination == DestVoice) RefreshVoiceStudio();
+            if (destination == DestRender) EnterRenderStudio();
             RefreshEditChrome();
             LayoutShell();
             ShowPageTip();
@@ -962,30 +1051,41 @@ namespace Fluxform
             if (destination == DestIdentities)
                 ShowFirstTip("identities", "Identities are saved looks you can switch between live. Relinking a voice model or index only points to your files; nothing is copied.", wardrobeMain);
             else if (destination == DestVoice)
-                ShowFirstTip("voice", "VOXTRIX is optional. The camera studio never depends on it, and if conversion fails the microphone stays silent rather than passing through raw audio.", voiceStudio);
+            {
+                ShowFirstTip("voice", "Voice is optional. The camera studio never depends on it, and if conversion fails the microphone stays silent rather than passing through raw audio.", voiceStudio);
+                MaybeOfferVoiceWizard();
+                MaybePrewarmVoice();
+            }
             else if (page == "Refinement")
-                ShowFirstTip("refinement", "Changes apply to the running transformation after a short pause. Collapse finished sections to keep this long list manageable.", rightScroll);
+                ShowFirstTip("refinement_overrange", "Exact numeric entry can exceed the slider on supported sculpting controls, up to the documented extended ceiling. Extreme presets use the same bounded path.", rightScroll);
             else if (page == "Output")
-                ShowFirstTip("output_policy", "Strict blacks the clean output during tracking loss. The hold and passthrough policies change what receivers see then, so choose deliberately before going live.", rightScroll);
+                ShowFirstTip("adaptive_live", "Adaptive Live keeps zero-face video live, while face-present uncertainty still holds the last verified frame. Persistent remains available when any live-camera reveal is unacceptable.", rightScroll);
             else if (page == "Performance")
                 ShowFirstTip("performance", "TEMPO turns measured stage costs into plain-language, reversible guidance; the interface never invents unavailable telemetry.", rightScroll);
         }
 
         private void RenderWorkspaceSurface(string name)
         {
-            while (workspaceContent.Controls.Count != 0)
-                workspaceContent.Controls[0].Dispose();
-            if (destination != DestSettings) return;
             workspaceContent.SuspendLayout();
-            switch (name)
+            try
             {
-                case "Capture": DrawCaptureSurface(); break;
-                case "Performance": DrawPerformanceSurface(); break;
-                case "Output": DrawOutputSurface(); break;
-                case "Help": DrawHelpSurface(); break;
-                default: DrawSettingsSurface(); break;
+                bool reuseCapture = name == "Capture" && cameraSummary != null && !cameraSummary.IsDisposed;
+                bool reuseSettings = runtimeSummary != null && !runtimeSummary.IsDisposed && settingsSummaryPage == name
+                    && runtimeSummary.Width == SurfaceWidth();
+                if (destination != DestSettings || !(reuseCapture || reuseSettings))
+                    while (workspaceContent.Controls.Count != 0)
+                        workspaceContent.Controls[0].Dispose();
+                if (destination != DestSettings) return;
+                switch (name)
+                {
+                    case "Capture": DrawCaptureSurface(); break;
+                    case "Performance": DrawPerformanceSurface(); break;
+                    case "Output": DrawOutputSurface(); break;
+                    case "Help": DrawHelpSurface(); break;
+                    default: DrawSettingsSurface(); break;
+                }
             }
-            workspaceContent.ResumeLayout(true);
+            finally { workspaceContent.ResumeLayout(true); }
         }
 
         // Shared refresh of every context surface from authoritative state.
@@ -1002,11 +1102,16 @@ namespace Fluxform
             if (destination == DestIdentities) RefreshWardrobeSelection();
             if (previewMeta != null)
             {
-                string previewMode = SpectrixViewportActive ? "Anatomy preview  •  camera off" :
+                string previewMode = SpectrixViewportActive && engine != null ? "Anatomy preview" : SpectrixViewportActive ? "Anatomy preview  •  camera off" :
                     preview.NativeSize ? "Native size" : "Fit to frame";
                 if (splitCompareArmed) previewMode += "  •  split raw/transformed";
                 previewMeta.Text = previewMode;
+                LayoutPreviewHeader();
             }
+            // Session lifecycle exits are numerous; the strip derives its
+            // visibility centrally here as well as on telemetry, so no stop or
+            // failure path can strand a stale operator-voice row.
+            RefreshVoiceStrip();
         }
 
         // ---------------- keyboard ----------------
@@ -1036,11 +1141,18 @@ namespace Fluxform
             if (keyData == (Keys.Control | Keys.D1)) { GoDestination(DestStudio); return true; }
             if (keyData == (Keys.Control | Keys.D2)) { GoDestination(DestIdentities); return true; }
             if (keyData == (Keys.Control | Keys.D3)) { GoDestination(DestVoice); return true; }
+            if (keyData == (Keys.Control | Keys.D4)) { GoDestination(DestRender); return true; }
             if (keyData == (Keys.Control | Keys.Oemcomma)) { Navigate("Settings"); return true; }
             if (keyData == Keys.F1) { Navigate("Help"); return true; }
             if (keyData == (Keys.Control | Keys.E)) { Navigate(editor == null ? "Refinement" : EditorPage(editor)); return true; }
+            if (keyData == (Keys.Control | Keys.Shift | Keys.L) && destination == DestStudio && editor == null && !(ActiveControl is TextBox))
+            {
+                SetLookInspectorCollapsed(compactLayout ? sheetOpen : !lookInspectorCollapsed);
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.Enter)) { ToggleCamera(); return true; }
             if (keyData == (Keys.Control | Keys.B) && !(ActiveControl is TextBox)) { ToggleTransformationBypass(); return true; }
+            if (keyData == (Keys.Control | Keys.M)) { TogglePrivacyCut(); return true; }
             if (keyData == (Keys.Control | Keys.Shift | Keys.S)) { SaveLiveScreenshot(); return true; }
             if (keyData == (Keys.Control | Keys.Z) && !(ActiveControl is TextBox))
             {
@@ -1066,9 +1178,10 @@ namespace Fluxform
         private readonly Queue<QueuedNotice> noticeQueue = new Queue<QueuedNotice>();
         private static readonly string[] SessionStatePrefixes = {
             "Camera standby", "Starting engine", "Transformed output", "Generated input", "Applying appearance",
-            "Updating appearance", "Switching identity", "Live camera passthrough", "Tracking lost", "Waiting for",
+            "Updating appearance", "Switching identity", "Live camera passthrough", "Live camera — no face", "Tracking lost", "Waiting for",
             "Expired transformed", "Applying identity configuration", "Unreadable transformed", "No verified",
             "Synthetic tracking", "Adjust geometry", "Models and avatar", "Stale camera", "Portable runtime validated",
+            "Camera stalled", "Multiple faces", "Replacement unverified",
             "Identity ready · camera standby", "Avatar selected · camera standby" };
 
         // Result and recovery messages surface as a dismissible floating notice.
@@ -1119,6 +1232,8 @@ namespace Fluxform
     // short dwell and problems dwell longer.  Keyboard reachable.
     internal sealed class NoticeToast : Control
     {
+        internal readonly MotionChannel Entrance;
+        private Bitmap previous;
         private readonly Timer dwell = new Timer();
         private readonly Timer progress = new Timer();
         private bool error;
@@ -1143,7 +1258,9 @@ namespace Fluxform
             TabStop = true;
             Cursor = Cursors.Hand;
             AccessibleRole = AccessibleRole.Alert;
-            dwell.Tick += (s, e) => Dismiss();
+            Entrance = new MotionChannel(this);
+            Entrance.Completed += RetirePrevious;
+            dwell.Tick += (s, e) => Dismiss(true);
             progress.Interval = 80;
             progress.Tick += (s, e) => { if (Visible) Invalidate(); };
         }
@@ -1165,6 +1282,13 @@ namespace Fluxform
 
         public void Show(string text, bool isError, string technicalDetail)
         {
+            if (Visible && IsHandleCreated && Motion.InteractionEnabled && Width > 0 && Height > 0)
+            {
+                var snapshot = new Bitmap(Width, Height);
+                DrawToBitmap(snapshot, ClientRectangle);
+                RetirePrevious();
+                previous = snapshot;
+            }
             Text = text;
             error = isError;
             detail = string.IsNullOrEmpty(technicalDetail) ? null : technicalDetail;
@@ -1176,6 +1300,8 @@ namespace Fluxform
             AccessibleName = (isError ? "Problem: " : "Notice: ") + text +
                 (detail == null ? "" : "  Technical details can be copied from this notice.");
             Visible = true;
+            Entrance.Snap(0);
+            Entrance.To(1, Motion.DialogMs);
             dwell.Stop();
             dwell.Interval = dwellMilliseconds;
             dwell.Start();
@@ -1185,11 +1311,19 @@ namespace Fluxform
             AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
         }
 
-        public void Dismiss()
+        private void RetirePrevious()
+        {
+            if (previous != null) { previous.Dispose(); previous = null; }
+        }
+
+        public void Dismiss(bool animate = false)
         {
             dwell.Stop();
             progress.Stop();
             if (!Visible) return;
+            if (animate) ClosingSurface.Fade(this, FindForm(), 1);
+            Entrance.Snap(0);
+            RetirePrevious();
             Visible = false;
             var handler = Dismissed;
             if (handler != null) handler(this, EventArgs.Empty);
@@ -1258,13 +1392,13 @@ namespace Fluxform
         protected override void OnClick(EventArgs e)
         {
             if (detail != null && detailLink.Contains(PointToClient(Cursor.Position))) return;
-            Dismiss();
+            Dismiss(true);
             base.OnClick(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space || e.KeyCode == Keys.Escape) { Dismiss(); e.Handled = true; }
+            if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space || e.KeyCode == Keys.Escape) { Dismiss(e.KeyCode != Keys.Escape); e.Handled = true; }
             base.OnKeyDown(e);
         }
 
@@ -1272,6 +1406,7 @@ namespace Fluxform
         {
             if (disposing)
             {
+                RetirePrevious();
                 dwell.Dispose();
                 progress.Dispose();
             }
@@ -1281,6 +1416,23 @@ namespace Fluxform
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
+            if (Entrance.Value >= 1 || Width < 1 || Height < 1) { PaintCard(g); return; }
+            g.Clear(BackColor);
+            if (previous != null) g.DrawImageUnscaled(previous, 0, 0);
+            using (var card = new Bitmap(Width, Height))
+            using (var attributes = new System.Drawing.Imaging.ImageAttributes())
+            {
+                using (var canvas = Graphics.FromImage(card)) PaintCard(canvas);
+                attributes.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = (float)Entrance.Value });
+                int dy = (int)Math.Round((1 - Entrance.Value) * Ui.S(10));
+                g.DrawImage(card, new Rectangle(0, dy, Width, Height), 0, 0, Width, Height, GraphicsUnit.Pixel, attributes);
+                detailLink.Offset(0, dy);
+                closeLink.Offset(0, dy);
+            }
+        }
+
+        private void PaintCard(Graphics g)
+        {
             bool highContrast = Prism.HighContrast;
             Color accent = error ? Ui.Error : Ui.Gold;
             Color textColor = highContrast ? SystemColors.WindowText : Prism.Text;
@@ -1332,7 +1484,7 @@ namespace Fluxform
             string heading = error ? "PROBLEM" : "NOTICE";
             DisplayText.Draw(g, heading, Ui.SmallStrong,
                 new Rectangle(textX, Ui.S(10), textWidth, Ui.S(14)),
-                highContrast ? textColor : accent, 1, false);
+                highContrast ? textColor : error ? accent : Ui.GoldDim, 1, false);
 
             int messageY = Ui.S(27);
             int detailReserve = detail == null ? 0 : Ui.S(22);
@@ -1407,8 +1559,7 @@ namespace Fluxform
     // snaps the veil to completion rather than stranding it.
     internal sealed class WorkspaceTransition : Control
     {
-        private readonly Timer clock = new Timer { Interval = 30 };
-        private readonly int started = Environment.TickCount;
+        private readonly MotionChannel progress;
         private Image before, after;
         private bool finishing;
 
@@ -1419,37 +1570,32 @@ namespace Fluxform
             BackColor = Ui.Void;
             before = oldImage;
             after = newImage;
-            clock.Tick += (s, e) => Tick();
-            clock.Start();
+            progress = new MotionChannel(this);
+            progress.Completed += Finish;
         }
 
+        private Control host;
+        private void HostResized(object sender, EventArgs e) { Finish(); }
         protected override void OnParentChanged(EventArgs e)
         {
+            if (host != null) host.Resize -= HostResized;
             base.OnParentChanged(e);
-            // The veil is not part of the layout engine; a resize mid-fade would
-            // leave it covering the wrong bounds, so snap to completion instead.
-            if (Parent != null) Parent.Resize += (s2, e2) => Finish();
+            host = Parent;
+            if (host == null) return;
+            host.Resize += HostResized;
+            progress.To(1, Motion.WorkspaceFadeMs, true);
         }
 
-        private double Progress()
+        protected override void WndProc(ref Message m)
         {
-            int duration = Motion.WorkspaceFadeMs;
-            double raw = duration <= 0 ? 1.0 : (Environment.TickCount - started) / (double)duration;
-            return raw >= 1.0 ? 1.0 : Motion.EaseInOutCubic(Math.Max(0.0, raw));
-        }
-
-        private void Tick()
-        {
-            if (finishing || IsDisposed || Parent == null) { Finish(); return; }
-            if (Progress() >= 1.0) Finish();
-            else Invalidate();
+            if (m.Msg == 0x84) { m.Result = new IntPtr(-1); return; }
+            base.WndProc(ref m);
         }
 
         private void Finish()
         {
             if (finishing) return;
             finishing = true;
-            clock.Stop();
             var parent = Parent;
             if (parent != null) parent.Controls.Remove(this);
             Dispose();
@@ -1468,7 +1614,7 @@ namespace Fluxform
                 g.DrawImage(after, new Rectangle(0, 0, Width, Height));
             else
                 g.Clear(BackColor);
-            double remaining = 1.0 - Progress();
+            double remaining = 1.0 - progress.Value;
             if (before != null && remaining > 0)
             {
                 var matrix = new System.Drawing.Imaging.ColorMatrix { Matrix33 = (float)remaining };
@@ -1486,8 +1632,7 @@ namespace Fluxform
         {
             if (disposing)
             {
-                clock.Stop();
-                clock.Dispose();
+                if (host != null) host.Resize -= HostResized;
                 if (before != null) before.Dispose();
                 if (after != null) after.Dispose();
                 before = null;

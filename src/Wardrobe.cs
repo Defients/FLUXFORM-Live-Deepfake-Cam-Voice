@@ -18,9 +18,11 @@ namespace Fluxform
     internal sealed partial class Portal
     {
         private PrismPanel wardrobeMain, wardrobeBar;
-        private Label wardrobeTitle, wardrobeCount;
+        private FluxLabel wardrobeTitle;
+        private StatusChip wardrobeCount;
         private FluxButton wardrobeNew, wardrobeMenu;
-        private TextBox wardrobeSearch;
+        private FluxTextBox wardrobeSearch;
+        private FluxInputWell wardrobeField;
         private FluxScrollView wardrobeScroll;
         private FlowLayoutPanel wardrobeGrid;
         private Timer wardrobeSearchClock;
@@ -162,17 +164,18 @@ namespace Fluxform
 
         private void BuildWardrobe()
         {
-            wardrobeMain = new PrismPanel { Seed = 83, Lit = true };
-            wardrobeTitle = new Label { Text = "Your identities", Font = Prism.Display, ForeColor = Prism.Text, BackColor = Prism.Panel,
-                AutoSize = false, TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
-            wardrobeCount = new Label { Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Prism.Panel, AutoSize = false,
-                TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false };
+            wardrobeMain = new PrismPanel { Seed = 83, Lit = true, Radius = Ui.S(14) };
+            wardrobeTitle = new FluxLabel { Text = "Your identities", Font = Prism.Display, ForeColor = Prism.Text, BackColor = Prism.Panel,
+                TextAlign = ContentAlignment.MiddleLeft };
+            wardrobeCount = new StatusChip { BackColor = Prism.Panel, Font = Ui.SmallStrong, Framed = true,
+                AccessibleName = "Identity count" };
             wardrobeNew = new FluxButton { Text = "New identity", Icon = FluxIcon.Plus, Kind = FluxButtonKind.Outline, BackColor = Prism.Panel,
                 TextAlignCenteredWithIcon = true, AccessibleName = "New identity from the current look" };
             wardrobeNew.Click += (s, e) => SaveIdentityAs();
-            hints.SetToolTip(wardrobeNew, "Save the current look (face source, refinement, makeup and optional voice) as a new identity.");
-            wardrobeSearch = new FluxTextBox { BackColor = Ui.Carbon, ForeColor = Prism.Text, BorderStyle = BorderStyle.FixedSingle,
+            hints.SetToolTip(wardrobeNew, "Save face source, refinements, makeup and optional voice as a new identity.");
+            wardrobeSearch = new FluxTextBox { BackColor = Ui.Carbon, ForeColor = Prism.Text, BorderStyle = BorderStyle.None,
                 Font = Ui.Body, AccessibleName = "Search identities", CueBanner = "Search identities" };
+            wardrobeField = new FluxInputWell(wardrobeSearch);
             wardrobeSearchClock = new Timer { Interval = 260 };
             wardrobeSearchClock.Tick += (s, e) => { wardrobeSearchClock.Stop(); identitySearch = wardrobeSearch.Text; RefreshWardrobe(); };
             wardrobeSearch.TextChanged += (s, e) => { wardrobeSearchClock.Stop(); wardrobeSearchClock.Start(); };
@@ -185,26 +188,36 @@ namespace Fluxform
                 AccessibleName = "Identity management: import, export, sort and profile conversion" };
             wardrobeMenu.Click += (s, e) => ShowWardrobeMenu();
             hints.SetToolTip(wardrobeMenu, "Import, export, sorting and profile-to-identity conversion.");
-            wardrobeScroll = new FluxScrollView { BackColor = Prism.Panel };
+            wardrobeScroll = new FluxScrollView { InheritBackdrop = true, BackColor = Prism.Panel };
             wardrobeScroll.Content.BackColor = Prism.Panel;
             wardrobeScroll.Content.Padding = new Padding(0);
             wardrobeGrid = new FlowLayoutPanel { BackColor = Prism.Panel, WrapContents = true, FlowDirection = FlowDirection.LeftToRight,
                 Margin = new Padding(0), Padding = new Padding(0), AccessibleRole = AccessibleRole.List, AccessibleName = "Identities" };
             wardrobeScroll.Content.Controls.Add(wardrobeGrid);
-            foreach (Control c in new Control[] { wardrobeTitle, wardrobeCount, wardrobeNew, wardrobeSearch, wardrobeMenu, wardrobeScroll })
+            foreach (Control c in new Control[] { wardrobeTitle, wardrobeCount, wardrobeNew, wardrobeField, wardrobeMenu, wardrobeScroll })
                 wardrobeMain.Controls.Add(c);
-            var searchIcon = new Panel { BackColor = Prism.Panel, Name = "wardrobeSearchIcon" };
-            searchIcon.Paint += (s, e) => FluxIcons.Draw(e.Graphics, FluxIcon.Search, new Rectangle(Ui.S(2), Ui.S(4), Ui.S(18), Ui.S(18)), Ui.Muted);
+            var searchIcon = new FluxPanel { BackColor = Prism.Panel, Name = "wardrobeSearchIcon" };
+            searchIcon.Paint += (s, e) => {
+                var material = searchIcon.Parent as PrismPanel;
+                if (material != null) material.PaintBackdrop(e.Graphics, searchIcon);
+                else using (var brush = new SolidBrush(searchIcon.BackColor)) e.Graphics.FillRectangle(brush, searchIcon.ClientRectangle);
+                FluxIcons.Draw(e.Graphics, FluxIcon.Search, new Rectangle(Ui.S(3), Ui.S(3), Ui.S(18), Ui.S(18)), Ui.GoldDim);
+            };
             wardrobeMain.Controls.Add(searchIcon);
             wardrobeMain.Resize += (s, e) => LayoutWardrobe();
             wardrobeMain.Paint += (s, e) => {
                 int pad = Ui.S(22);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var brush = new LinearGradientBrush(new Rectangle(pad, Ui.S(66), Ui.S(220), 2), Ui.Gold, Color.FromArgb(0, Ui.Gold), 0f))
                     e.Graphics.FillRectangle(brush, pad, Ui.S(66), Ui.S(220), 1);
+                int jewelX = pad + Ui.S(226), jewelY = Ui.S(66);
+                var jewel = new[] { new Point(jewelX, jewelY - Ui.S(4)), new Point(jewelX + Ui.S(4), jewelY),
+                    new Point(jewelX, jewelY + Ui.S(4)), new Point(jewelX - Ui.S(4), jewelY) };
+                using (var jewelBrush = new SolidBrush(Ui.GoldDim)) e.Graphics.FillPolygon(jewelBrush, jewel);
             };
             body.Controls.Add(wardrobeMain);
 
-            wardrobeBar = new PrismPanel { Seed = 89 };
+            wardrobeBar = new PrismPanel { Seed = 89, Radius = Ui.S(18), Lit = true };
             wardrobeSummary = new WardrobeSummary { Owner = this, BackColor = Prism.Panel };
             wardrobeSecondary = new FluxButton { Kind = FluxButtonKind.Outline, Icon = FluxIcon.Pencil, BackColor = Prism.Panel, TextAlignCenteredWithIcon = true };
             wardrobePrimary = new FluxButton { Kind = FluxButtonKind.Primary, Icon = FluxIcon.Play, BackColor = Prism.Panel, Font = Prism.TabStrong, TextAlignCenteredWithIcon = true };
@@ -228,14 +241,17 @@ namespace Fluxform
             int newW = compactLayout ? Ui.S(150) : Ui.S(176);
             int searchLeft = Math.Max(pad + Ui.S(240), wardrobeMenu.Left - Ui.S(8) - (compactLayout ? Ui.S(180) : Ui.S(280)));
             int searchW = Math.Max(Ui.S(120), wardrobeMenu.Left - Ui.S(8) - searchLeft);
-            wardrobeSearch.SetBounds(searchLeft, top + (rowH - Ui.S(36)) / 2, searchW, Ui.S(36));
+            wardrobeField.SetBounds(searchLeft, top + (rowH - Ui.S(36)) / 2, searchW, Ui.S(36));
             var icon = wardrobeMain.Controls["wardrobeSearchIcon"];
-            if (icon != null) icon.SetBounds(wardrobeSearch.Left - Ui.S(28), top + (rowH - Ui.S(26)) / 2, Ui.S(24), Ui.S(26));
-            wardrobeNew.SetBounds(wardrobeSearch.Left - Ui.S(40) - newW, top + (rowH - Ui.S(40)) / 2, newW, Ui.S(40));
+            if (icon != null) icon.SetBounds(wardrobeField.Left - Ui.S(30),
+                wardrobeField.Top + (wardrobeField.Height - Ui.S(24)) / 2, Ui.S(24), Ui.S(24));
+            wardrobeNew.SetBounds(wardrobeField.Left - Ui.S(40) - newW, top + (rowH - Ui.S(40)) / 2, newW, Ui.S(40));
             int titleW = Math.Max(Ui.S(120), Math.Min(Math.Min(Ui.S(280), wardrobeNew.Left - pad - Ui.S(80)),
                 TextRenderer.MeasureText(wardrobeTitle.Text, wardrobeTitle.Font).Width + Ui.S(6)));
             wardrobeTitle.SetBounds(pad, top, titleW, rowH);
-            wardrobeCount.SetBounds(wardrobeTitle.Right + Ui.S(8), top + Ui.S(6), Math.Max(0, wardrobeNew.Left - wardrobeTitle.Right - Ui.S(18)), rowH - Ui.S(6));
+            int countW = Math.Min(Ui.S(148), Math.Max(Ui.S(82), wardrobeCount.PreferredWidthFor(wardrobeCount.Text)));
+            wardrobeCount.SetBounds(wardrobeTitle.Right + Ui.S(10), top + (rowH - Ui.S(30)) / 2,
+                Math.Min(countW, Math.Max(Ui.S(70), wardrobeNew.Left - wardrobeTitle.Right - Ui.S(18))), Ui.S(30));
             var area = new Rectangle(pad - Ui.S(4), Ui.S(84), w - pad * 2 + Ui.S(8), Math.Max(10, wardrobeMain.Height - Ui.S(84) - Ui.S(12)));
             wardrobeScroll.Bounds = area;
             ArrangeWardrobeCards();
@@ -292,7 +308,9 @@ namespace Fluxform
                 if (fits) score += 420;
                 if (shown <= 0 || orphan == 0) score += 520;
                 else score -= 220 * (cols - orphan);
-                if (shown > 0 && shown <= 6 && rows > 1 && fits && aspectMilli >= 880) score += 180;
+                // Reward balanced small grids without favoring a single narrow
+                // column in the middle of a wide desktop.
+                if (shown > 0 && shown <= 6 && cols > 1 && rows > 1 && fits && aspectMilli >= 880) score += 180;
                 if (aspectMilli >= 880) score += Math.Min(220, cardW / 3);
                 int used = cols * cardW + gap * Math.Max(0, cols - 1);
                 if (aspectMilli >= 880 && width - used < width / 3) score += 80;
@@ -352,8 +370,10 @@ namespace Fluxform
             var ordered = sorted.OrderBy(entry => entry.Valid ? GenesisCatalog.Rank(entry.Record.Id) : int.MaxValue);
             wardrobeEntries.AddRange(ordered);
             int valid = entries.Count(x => x.Valid);
-            wardrobeCount.Text = entries.Count == 0 ? "" : needle.Length != 0 ? wardrobeEntries.Count + " of " + entries.Count :
+            string countText = entries.Count == 0 ? "" : needle.Length != 0 ? wardrobeEntries.Count + " of " + entries.Count :
                 valid + (valid == 1 ? " identity" : " identities") + (valid != entries.Count ? " · " + (entries.Count - valid) + " unreadable" : "");
+            wardrobeCount.Set(countText, valid != entries.Count ? PrismTone.Warning : PrismTone.Idle);
+            wardrobeCount.Visible = countText.Length != 0;
             if (wardrobeSelectedPath == null || !wardrobeEntries.Any(x => string.Equals(x.Path, wardrobeSelectedPath, StringComparison.OrdinalIgnoreCase)))
             {
                 var activeEntry = wardrobeEntries.FirstOrDefault(x => x.Valid && activeIdentity != null && x.Record.Id == activeIdentity.Id);
@@ -383,7 +403,7 @@ namespace Fluxform
                     Emblem = needle.Length != 0 ? FluxIcon.Search : FluxIcon.Profiles,
                     Title = needle.Length != 0 ? "No identity matches “" + needle + "”" : "No saved identities yet",
                     Detail = needle.Length != 0 ? "Clear the search to see every identity." :
-                        "An identity keeps a face source, refinement, makeup and optional voice settings together. Save your current look with New identity, or import one from the ⋯ menu.",
+                        "Choose New identity to save your face source, refinements, makeup and optional voice. Import from the ⋯ menu.",
                     Accent = Ui.Gold, BackColor = Prism.Panel };
                 wardrobeMain.Controls.Add(empty);
                 empty.BringToFront();
@@ -670,7 +690,9 @@ namespace Fluxform
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics;
-                using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
+                var material = Parent as PrismPanel;
+                if (material != null) material.PaintBackdrop(g, this);
+                else using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 if (Entry == null || Owner == null)
                 {

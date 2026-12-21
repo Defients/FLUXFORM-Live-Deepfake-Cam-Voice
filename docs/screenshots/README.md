@@ -1,5 +1,25 @@
 # Repository screenshots
 
+## README gallery · December 21, 2026
+
+The five rc1 images are unedited Windows captures from FLUXFORM 2.0.0-rc.1. Both capture runs used the same executable (SHA-256 `83229198E4239F08A93B61F96E167376408A537A345592B3A2E65576793291A9`) with isolated identity state. The illustrated build is private. These images document its interface and do not establish public feature availability or camera performance.
+
+| File | Capture |
+| --- | --- |
+| rc1-studio.png | `--studio-tour` frame `06-live-transforming.png`. The private GPU pipeline applied GENESIS-LYRA to replay input GENESIS-VESPER using the two portraits in `src/Resources/genesis`. The displayed rates are replay measurements. |
+| rc1-identities.png | `--visual-audit` · `identities.png` · four bundled portraits |
+| rc1-refinement.png | `--visual-audit` · `edit-refinement-eyes.png` · offline anatomy view |
+| rc1-output.png | `--visual-audit` · `settings-clean-output.png` · policy controls |
+| rc1-voice.png | `--visual-audit` · `voice.png` · idle, without a pitch model |
+
+For the offline views, run `--visual-audit <out-dir> 1440x860` with an isolated state directory and the test fixture directory configured. For Studio, use the tour arguments below with the two portrait files as source and target. No live camera or microphone input was used.
+
+## Installer gallery
+
+The guided setup also uses rc1-render.png from the same offline audit (render-studio.png). It shows an empty queue. The public installer excludes the render runtime.
+
+## Archived 1.0.0 gallery
+
 Curated captures of FLUXFORM PORTAL **1.0.0**, taken on 2026-12-06 from the
 executable built from this source (`Build.ps1` → `dist/HEARTLINK/FLUXFORM/FLUXFORM.exe`).
 Nothing here is a mock-up or a retouched render; every image is a `PrintWindow`

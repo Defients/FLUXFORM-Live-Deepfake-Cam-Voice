@@ -68,3 +68,15 @@ private local data and are never bundled.
 The package does not include personal avatars, personal profiles, camera IDs,
 OBS, an installer, or a virtual camera driver. The included demo avatar is
 locally generated synthetic artwork for privacy-safe startup testing.
+
+OPTIONAL VIRTUAL CAMERA ADD-ON
+The proof-of-concept native Media Foundation virtual-camera source in vcam/native
+is derived from Simon Mourier's MIT-licensed VCamSample media-source reference
+(commit 58b6d4b0e0c2c97fdffd66d23e7c8da6b89f570d), modified for FLUXFORM.
+The upstream copyright/license notice is vcam/native/VCAMSAMPLE_UPSTREAM_LICENSE.
+Build-time Microsoft C++/WinRT and Windows Implementation Library packages are
+MIT-licensed; their notices are vcam/native/CPPWINRT_LICENSE,
+vcam/native/WIL_LICENSE and vcam/native/WIL_THIRD_PARTY_NOTICES.txt. The add-on
+is optional and is not required by the portable base tree. OBS virtual camera
+code is not used.
+

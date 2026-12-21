@@ -350,6 +350,50 @@ def main():
     queue._enqueue({"revision": 3, "kind": "soft", "geometry": {"jaw_width": 5}, "blemish_action": None})
     check([item["revision"] for item in queue.pending] == [1, 2, 3],
           "a soft revision must not replace a queued blemish action")
+
+    # Identity-local blemish maps: two identity ids must resolve to two
+    # distinct per-identity files beneath settings/blemish-targets/, the
+    # unsaved look (null/absent key) keeps the legacy shared file, and nothing
+    # the wire carries can escape the settings tree.
+    keyed = parser.parse(json.dumps({"revision": 5, "kind": "soft", "geometry": {},
+        "identity_key": "a69ca84f-d8e7-5617-ad42-9b339f0d0f3e"}))
+    check(keyed.get("identity_key") == "a69ca84f-d8e7-5617-ad42-9b339f0d0f3e",
+          "command parser accepts identity key")
+    try:
+        parser.parse(json.dumps({"revision": 6, "kind": "soft", "geometry": {}, "identity_key": 42}))
+        check(False, "command parser rejects non-string identity key")
+    except ValueError:
+        check(True, "command parser rejects non-string identity key")
+    first = heartlink.blemish_store_for_key("a69ca84f-d8e7-5617-ad42-9b339f0d0f3e")
+    second = heartlink.blemish_store_for_key("79c05ba0-5c9c-5982-a156-19b4dfac82e7")
+    shared = heartlink.blemish_store_for_key(None)
+    check(first != second, "two identity ids resolve to two distinct blemish stores")
+    check(first.name == "a69ca84f-d8e7-5617-ad42-9b339f0d0f3e.json" and first.parent.name == "blemish-targets",
+          "identity store keys by identity id beneath settings/blemish-targets/")
+    check(second.name == "79c05ba0-5c9c-5982-a156-19b4dfac82e7.json",
+          "second identity resolves to its own store file")
+    check(shared.name == "blemish-targets.json" and shared.parent.name == "settings",
+          "unsaved look keeps the legacy shared blemish store")
+    evil = heartlink.blemish_store_for_key("../../outside")
+    check(evil.parent.name in ("blemish-targets", "settings") and ".." not in evil.name,
+          "store resolution cannot escape the settings tree")
+    evil2 = heartlink.blemish_store_for_key("a/../../b" + "c" * 40)
+    check(".." not in evil2.name and "/" not in evil2.name and "\\" not in evil2.name,
+          "sanitized identity key strips path separators")
+
+    # The store switch itself: swapping paths drops the live engine so the next
+    # lazily built one reads the new file — a missing file means no marks,
+    # never the previous identity's marks — and undrained clicks die with the
+    # old map.
+    import cosmetrix as cosmetrix_module
+    engine_instance = cosmetrix_module.CosmetrixEngine(blemish_store_path=shared)
+    engine_instance._derma_actions.append({"op": "add", "x": .5, "y": .4})
+    engine_instance.set_blemish_store_path(first)
+    check(engine_instance.blemish_store_path == first, "store switch updates the cosmetrix store path")
+    check(len(engine_instance._derma_actions) == 0, "store switch discards clicks queued for the previous map")
+    check(engine_instance._derma is None, "store switch drops the live engine for lazy reconstruction")
+    engine_instance.set_blemish_store_path(first)
+    check(engine_instance.blemish_store_path == first, "same-path store switch is a no-op")
     queue._enqueue({"revision": 4, "kind": "soft", "geometry": {"jaw_width": 7}, "blemish_action": None})
     check([item["revision"] for item in queue.pending] == [1, 2, 4],
           "plain soft revisions still coalesce after a queued action")
@@ -501,6 +545,27 @@ def main():
         b.cosmetrix.apply = lambda frame, points, tracking_valid=True: frame
         return b
 
+    from verify_cosmetrix import fixture_landmarks
+    for mode in ("live", "compare", "camera", "wrong_generation", "disabled"):
+        b = fresh_bridge()
+        b.set_lighting({"hybratrix_face_harmony": 80, "hybratrix_natural_detail": 40,
+                        "hybratrix_lighting_enabled": mode != "disabled"})
+        b.lighting_compare = mode == "compare"
+        b.cosmetrix.camera_route_active = mode == "camera"
+        b.split_compare_enabled = True
+        b.prov_simswap_seq = b.prov_composite_seq = 26
+        b.prov_simswap_avatar_gen = 2 if mode == "wrong_generation" else 1
+        raw_skin = np.full((720, 1280, 3), 140, dtype=np.uint8)
+        swap = np.full_like(raw_skin, 120)
+        neo = SimpleNamespace(covered=False, appearance_ok=True, points=fixture_landmarks(), session=("dev", 1))
+        capture = time.perf_counter()
+        stamp = ("dev", 1, 26, capture)
+        b.offer(raw_skin, swap, stamp, SimpleNamespace(sequence=26, face_count=1, last_inferred=26),
+                FakeCap(stamp), capture, 26, SimpleNamespace(source_image=object()), neo)
+        check(b.pending is not None and (int(b.pending[2][390, 575, 0]) > 120 if mode == "live"
+              else np.all(b.pending[2] == 120)) and np.all(b.pending[10] == 140),
+              "adaptive skin respects verified output and preserves split reference: " + mode)
+
     def transformed_case(seq, mutate=None, camera_route=False, split=False):
         b = fresh_bridge()
         b.split_compare_enabled = split
@@ -549,6 +614,80 @@ def main():
     unchanged = transformed_case(33)
     check(unchanged.pending is None and unchanged.state == "No verified face replacement",
           "offer rejects byte-identical unverified output")
+
+    # Multi-face refusal naming: a frame processed with two swapped faces is
+    # unverified (face_count != 1) but must name the actionable cause.  The
+    # byte-different mutation guarantees face_count is the only failing gate.
+    multi = fresh_bridge()
+    raw_multi = np.full((64, 64, 3), 110, dtype=np.uint8)
+    frame_multi = raw_multi.copy()
+    frame_multi[32, 32, 0] = 111
+    captured_multi = time.perf_counter()
+    token_multi = ("dev", 1, 50, captured_multi)
+    sc_multi = SimpleNamespace(sequence=50, face_count=2, last_inferred=50)
+    neo_multi = SimpleNamespace(covered=False, appearance_ok=True, points=None, session=("dev", 1))
+    multi.prov_simswap_seq = 50
+    multi.prov_composite_seq = 50
+    multi.prov_simswap_avatar_gen = 1
+    multi.offer(raw_multi, frame_multi, token_multi, sc_multi, FakeCap(token_multi),
+                captured_multi, 50, SimpleNamespace(source_image=object()), neo_multi)
+    check(multi.pending is None and multi.state == "Multiple faces in frame",
+          "multi-face frames are refused with the multiple-faces state, not the generic unverified state")
+
+    # A single unverified face keeps the generic refusal: the granular string
+    # is reserved for the provable multi-face case only.
+    single = transformed_case(51)
+    check(single.pending is None and single.state == "No verified face replacement",
+          "single-face unverified frames keep the generic refusal state")
+
+    adaptive = fresh_bridge()
+    adaptive.output_policy = "adaptive"
+
+    def adaptive_offer(seq, detected, face_count=0, mutate=False):
+        raw = np.full((64, 64, 3), 110, dtype=np.uint8)
+        frame = raw.copy()
+        if mutate:
+            frame[32, 32, 0] = 111
+        captured = time.perf_counter()
+        token = ("dev", 1, seq, captured)
+        sc = SimpleNamespace(sequence=seq, face_count=face_count,
+                             last_inferred=seq if face_count == 1 else None)
+        neox = SimpleNamespace(covered=False, appearance_ok=True, points=None, session=("dev", 1))
+        adaptive.prov_simswap_seq = seq if face_count == 1 else -1
+        adaptive.prov_composite_seq = seq if face_count == 1 else -1
+        adaptive.prov_simswap_avatar_gen = 1
+        optx = SimpleNamespace(source_image=object(), _detect_faces=detected)
+        adaptive.offer(raw, frame, token, sc, FakeCap(token), captured, seq, optx, neox)
+        return raw
+
+    adaptive_offer(60, 0, face_count=0)
+    check(adaptive.pending is None and not adaptive.adaptive_proven and
+          adaptive.state == "No verified face replacement",
+          "adaptive zero-face frame is refused before detector pipeline proof")
+
+    adaptive_offer(61, 1, face_count=1, mutate=True)
+    check(adaptive.pending is not None and adaptive.adaptive_proven,
+          "adaptive verified transformation proves detector pipeline")
+    adaptive.pending = None
+    adaptive.state = "Live"
+
+    adaptive_offer(62, 1, face_count=1)
+    check(adaptive.pending is None and adaptive.state == "No verified face replacement",
+          "adaptive face-present unverified frame never passes camera through")
+
+    adaptive_offer(63, -1, face_count=0)
+    check(adaptive.pending is None and adaptive.state == "No verified face replacement",
+          "adaptive unknown detector outcome never passes camera through")
+
+    zero_raw = adaptive_offer(64, 0, face_count=0)
+    adaptive_prov = adaptive.pending[8] if adaptive.pending is not None else 0
+    check(adaptive.pending is not None and adaptive.pending[2] is zero_raw,
+          "adaptive proven zero-face frame passes the original camera frame")
+    check((adaptive_prov & shm.PROV_PASSTHROUGH_REQUIRED) == shm.PROV_PASSTHROUGH_REQUIRED,
+          "adaptive zero-face passthrough carries required freshness provenance")
+    check((adaptive_prov & (shm.PROV_FACE_DETECTED | shm.PROV_SIMSWAP_INFERRED |
+                            shm.PROV_COMPOSITED | shm.PROV_PIXEL_CHANGED)) == 0,
+          "adaptive zero-face passthrough does not claim transformation")
 
     shared_frame = transformed_case(34)
     # Reuse the same bridge to prove a prior positive equality result is not

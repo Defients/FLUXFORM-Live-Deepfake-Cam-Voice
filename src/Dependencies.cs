@@ -80,13 +80,13 @@ namespace Fluxform
                 "torchvision/ImageNet lineage",
                 "Inactive: only reachable with use_mask=true, which FLUXFORM never enables.",
                 "torchvision automatic download (standard PyTorch channel)"),
-            new DependencyEntry("contentvec-encoder", "ContentVec 500-class speech encoder (VOXTRIX)", "audio", true, true,
+            new DependencyEntry("contentvec-encoder", "ContentVec 500-class speech encoder (Voice)", "audio", true, true,
                 @"voxtrix\worker\rvc_core\assets\hubert_base\pytorch_model.bin", 189206711,
                 "cc8c20f4b90a520757260197a3ff2505705a7adbd20ad9eeaa4e1a9b38442ef5",
                 "MIT (ContentVec, auspicious3000/contentvec — mislabeled hubert_base in RVC lineage)",
                 "MIT attribution. Tensor identity with upstream checkpoint_best_legacy_500.pt verified 2026-12-06; release use still requires owner license sign-off.",
                 "auspicious3000/contentvec release channels or RVC hubert_base distribution"),
-            new DependencyEntry("rmvpe-pitch", "RMVPE pitch extraction model (VOXTRIX)", "audio", true, true,
+            new DependencyEntry("rmvpe-pitch", "RMVPE pitch extraction model (Voice)", "audio", true, true,
                 @"voxtrix\worker\rvc_core\assets\rmvpe\rmvpe.pt", 181184272,
                 "6d62215f4306e3ca278246188607209f09af3dc77ed4232efdd069798c4ec193",
                 "Apache-2.0 implementation (Dream-High/RMVPE); weight is user-acquired from the pinned RVC upstream mirror and is not asserted as redistributable",
@@ -321,7 +321,7 @@ namespace Fluxform
 
         private void DrawDependencies()
         {
-            TextBlock("FLUX//NEXUS — dependency center", Theme.Gold);
+            TextBlock("Model library — dependency center", Theme.Gold);
             TextBlock("Visual and voice inference models are user-acquired dependencies. FLUXFORM does not bundle them. " +
                 "Review each license, acquire the artifact from its upstream project, then import it here. " +
                 "Integrity is verified by SHA-256 before installation; a mismatch is never installed. " +
@@ -374,8 +374,7 @@ namespace Fluxform
         private async void ImportDependencyInteractive(DependencyEntry entry)
         {
             string filter = Path.GetFileName(entry.RelPath) + "|" + Path.GetFileName(entry.RelPath) + "|All files|*.*";
-            using (var dialog = new OpenFileDialog { Filter = filter, RestoreDirectory = true,
-                Title = "Import " + entry.Name + " — acquired from: " + entry.Acquisition })
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) { Filter = filter, Title = "Import " + entry.Name + " — acquired from: " + entry.Acquisition })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 Clear("Verifying " + entry.Name + " integrity…");

@@ -25,7 +25,7 @@ Both wrappers are thin shells around the same engine. Neither reimplements downl
 7. The extraction reads directly from the verified part files through a concatenated stream. It does not first write a second multi-GiB assembled ZIP copy.
 8. The cache is deleted after success unless `--keep-cache` is passed.
 
-Plain HTTP is rejected except loopback HTTP in deterministic tests. The manifest is schema-validated and payload-hash-pinned, but this first implementation is **not cryptographically signed as a document**. HTTPS and the release host are the manifest-authenticity boundary; Authenticode signing of installers and/or manifest signing remain hardening work, especially because current release executables are unsigned.
+Plain HTTP is rejected except loopback HTTP in deterministic tests. The manifest is schema-validated and payload-hash-pinned, but this first implementation is **not cryptographically signed as a document**. HTTPS and the release host are the manifest-authenticity boundary; Authenticode signing of installers and/or manifest signing remain hardening work, especially because current release executables are unsigned. In-app update checks inherit exactly this boundary: the application trusts only the fixed GitHub Releases manifest endpoint, validates the schema/version locally, and still requires explicit operator confirmation before any payload download or file replacement. Automatic checking never implies automatic installation. Manifest signing/Authenticode should be treated as release hardening rather than optional polish before broad distribution.
 
 ## Disk-space requirement
 
@@ -47,7 +47,7 @@ Because FLUXFORM retains its portable application-state layout beneath `app\`, t
 
 ## User-state boundary
 
-Upgrade replaces application payload while preserving user-controlled state. Selective uninstall removes application payload while preserving the same state classes. The manifest's preservation rules currently cover:
+Upgrade replaces application payload while preserving user-controlled state. FLUXFORM v1.1 reuses this same engine for explicit in-app updates: the application downloads only the acquisition manifest when checking, then — after operator confirmation and application shutdown — launches a copy of the acquisition helper outside the running tree. Machine-wide installations use the protected root helper with one UAC elevation; portable installations use the payload-local `updater\FLUXFORM.Updater.exe` copy and a sibling `<portable-root>.update-work` workspace. Update mode waits for the owning process, supports `--target-app-root` for portable roots, preserves the detected voice/vcam component selection, skips machine registration and camera-driver re-registration where appropriate, and leaves the update result/log as machine-readable evidence. Selective uninstall removes application payload while preserving the same state classes. The manifest's preservation rules currently cover:
 
 - `settings/`
 - `identities/`
@@ -124,7 +124,9 @@ Upload these assets to the same GitHub release:
 - `FLUXFORM-Setup-<version>.exe` and its `.sha256.txt`
 - `FLUXFORM-Bundle-<version>.exe` and its `.sha256.txt`
 
-Do not upload `FLUXFORM.Acquisition.exe` as a required user-facing artifact; it is embedded in the wrappers.
+`fluxform-acquisition-manifest.json` is also the in-app update feed. Publish it as a release asset on the release marked **Latest**; the application checks `releases/latest/download/fluxform-acquisition-manifest.json` so no mutable redirect or separate update service is required. The payload URLs inside the manifest must remain the versioned release-asset URLs generated for that release. If a release is not marked Latest, in-app clients will continue to see the older manifest.
+
+Do not upload `FLUXFORM.Acquisition.exe` as a required user-facing artifact; it is embedded in the wrappers and in the application payload's update helper.
 
 The v1.0.2 real-release metadata was checked against the live GitHub assets: range requests return HTTP 206 after GitHub's release-asset redirect, so resumable downloads are compatible with that host.
 
@@ -137,7 +139,7 @@ Deterministic small-fixture validation of the acquisition engine:
 ./runtime/python.exe -B tests/verify_torrent_sharing.py
 ```
 
-The acquisition regression covers multipart installation, direct concatenated extraction, resume, hash failure, optional component inclusion/exclusion, upgrade state preservation, loopback-only HTTP policy, ZIP traversal rejection, machine-readable progress records, pre-signalled cooperative cancellation, delete-all cancellation, stale-operation cancellation immunity, and selective uninstall. The torrent regression additionally covers deterministic trackerless metadata, exact payload-file allowlists, hybrid web-seed installation, default-off quiet behavior, manual loopback peer transfer with web seeds disabled, stop-file lifecycle, cache retention policy, and uninstall removal of sharing artifacts.
+The acquisition regression covers multipart installation, direct concatenated extraction, resume, hash failure, optional component inclusion/exclusion, upgrade state preservation, loopback-only HTTP policy, ZIP traversal rejection, machine-readable progress records, pre-signalled cooperative cancellation, delete-all cancellation, stale-operation cancellation immunity, portable target-root update mode with owner-process waiting and registration suppression, and selective uninstall. The torrent regression additionally covers deterministic trackerless metadata, exact payload-file allowlists, hybrid web-seed installation, default-off quiet behavior, manual loopback peer transfer with web seeds disabled, stop-file lifecycle, cache retention policy, and uninstall removal of sharing artifacts.
 
 Static/artifact validation of both installer families:
 
@@ -166,7 +168,7 @@ FLUXFORM_INITIATRIX_AUDIT="$(pwd -W)/dist/initiatrix-audit" ./dist/installer/FLU
 The output contains `01-contact.png` through `10-error.png` plus `audit.json`. Set `FLUXFORM_INITIATRIX_NOANIM=1` to validate reduced-motion behavior. Static validation is:
 
 ```bash
-./runtime/python.exe -B tests/verify_initiatrix.py --audit dist/initiatrix-audit --bundle dist/installer/FLUXFORM-Bundle-1.0.5.exe
+./runtime/python.exe -B tests/verify_initiatrix.py --audit dist/initiatrix-audit --bundle dist/installer/FLUXFORM-Bundle-1.1.3.exe
 ```
 
 ## Installer behavior notes

@@ -416,18 +416,24 @@ class CosmetrixEngine:
         self.values = dict(values or {})
         self._mask_cache.clear()
         self.camera_only = not bool(self.values.get("cosmetrix_identity_swap", True))
-        effect_keys = (
+        makeup_effect_keys = (
             "complexion_foundation_enabled", "complexion_blush_enabled",
             "complexion_contour_enabled", "complexion_highlight_enabled",
             "complexion_concealer_enabled", "lip_color_enabled", "lip_gradient_enabled", "eyeshadow_enabled",
-            "eyebrow_enabled", "creative_freckles_enabled", "facial_hair_stubble_enabled")
-        any_effect = any(enabled(self.values, key) for key in effect_keys) or \
+            "eyebrow_enabled", "creative_freckles_enabled")
+        any_makeup_effect = any(enabled(self.values, key) for key in makeup_effect_keys) or \
             percent(self.values, "complexion_redness_reduction") > 0.0
         master = enabled(self.values, "cosmetrix_enabled")
+        # Five O'Clock Shadow is facial refinement rather than decorative makeup:
+        # it follows the Refinement master. A missing key keeps the registry's
+        # neutral true value so direct engine/unit use preserves historical behavior.
+        refinement_master = bool(self.values.get("refinement_enabled", True))
+        stubble_configured = enabled(self.values, "facial_hair_stubble_enabled")
         # Configured state preserves historical toggle semantics used by routing,
         # presets and status. Effective state independently answers whether a
         # nonzero-amplitude contribution can reach pixels.
-        self.cosmetic_active = master and any_effect
+        self.cosmetic_active = (master and any_makeup_effect) or \
+            (refinement_master and stubble_configured)
         lip_opacity = percent(self.values, "lip_color_opacity", 65)
         lip_specular = (str(self.values.get("lip_color_finish", "satin")) == "gloss" and
                         percent(self.values, "lip_color_specular", 35) > .01)
@@ -454,15 +460,15 @@ class CosmetrixEngine:
                         percent(self.values, "creative_freckles_opacity", 45) > 0.0,
             "stubble": self._stubble_is_effective(),
         }
-        self.complexion_effective = any(self.effect_effective[key] for key in
+        self.complexion_effective = master and any(self.effect_effective[key] for key in
             ("foundation", "concealer", "contour", "highlight", "blush", "redness"))
-        self.eyes_effective = self.effect_effective["eyeshadow"] or self.effect_effective["eyebrow"]
-        self.lips_effective = self.effect_effective["lip_color"] or self.effect_effective["lip_gradient"]
-        self.creative_effective = self.effect_effective["freckles"]
-        self.facial_hair_effective = self.effect_effective["stubble"]
-        self.cosmetic_effective = master and (self.complexion_effective or self.eyes_effective or
-                                               self.lips_effective or self.creative_effective or
-                                               self.facial_hair_effective)
+        self.eyes_effective = master and (self.effect_effective["eyeshadow"] or self.effect_effective["eyebrow"])
+        self.lips_effective = master and (self.effect_effective["lip_color"] or self.effect_effective["lip_gradient"])
+        self.creative_effective = master and self.effect_effective["freckles"]
+        self.facial_hair_effective = refinement_master and self.effect_effective["stubble"]
+        self.cosmetic_effective = (self.complexion_effective or self.eyes_effective or
+                                   self.lips_effective or self.creative_effective or
+                                   self.facial_hair_effective)
         self.derma_active = (
             master and
             enabled(self.values, "complexion_blemish_enabled") and
@@ -514,6 +520,22 @@ class CosmetrixEngine:
         except Exception as error:
             self._derma_error = str(error)
             return None
+
+    def set_blemish_store_path(self, path):
+        """Switch the machine-local manual blemish store to a different file.
+
+        Identity-local stores key manual targets by the local identity id.
+        DermEngine persists eagerly on every mutation, so dropping the live
+        engine loses nothing already applied: the next lazy construction
+        rebuilds against the new store (including the legacy-radius migration)
+        and loads that file's targets.  A missing file therefore means no
+        marks — never the previous identity's marks.  Clicks queued but not
+        yet drained belonged to the previous map and are discarded with it."""
+        if path == self.blemish_store_path:
+            return
+        self.blemish_store_path = path
+        self._derma = None
+        self._derma_actions.clear()
 
     def queue_blemish_action(self, action):
         if not action:
@@ -922,6 +944,8 @@ class CosmetrixEngine:
             names.append("blemish_removal")
         if not self.cosmetic_active:
             return names
+        makeup_master = enabled(self.values, "cosmetrix_enabled")
+        refinement_master = bool(self.values.get("refinement_enabled", True))
         for key, name in (
                 ("complexion_foundation_enabled", "foundation"),
                 ("complexion_blush_enabled", "blush"),
@@ -934,7 +958,8 @@ class CosmetrixEngine:
                 ("eyebrow_enabled", "eyebrow"),
                 ("creative_freckles_enabled", "freckles"),
                 ("facial_hair_stubble_enabled", "stubble")):
-            if enabled(self.values, key):
+            gate = refinement_master if key == "facial_hair_stubble_enabled" else makeup_master
+            if gate and enabled(self.values, key):
                 names.append(name)
         if percent(self.values, "complexion_redness_reduction") > 0:
             names.append("redness_reduction")
@@ -1060,6 +1085,65 @@ class CosmetrixEngine:
             return frame
         finally:
             self.times.append((time.perf_counter() - started) * 1000.0)
+
+    def reset_finish(self):
+        self._finish_state = None
+
+    def adaptive_finish(self, frame, camera, points, harmony, detail, session, now):
+        """Only the transformed ROI contributes spatial detail. Camera contributes three medians."""
+        confidence = face_confidence(points, frame.shape)
+        if confidence < .4 or camera.shape != frame.shape:
+            self._finish_state = None
+            return frame
+        bounds = self._face_region(frame, points)
+        if bounds is None:
+            self._finish_state = None
+            return frame
+        x, y, right, bottom = bounds
+        roi = frame[y:bottom, x:right]
+        width = right - x
+        alpha = self._foundation_alpha(points, bounds, max(2., width * .023), confidence)
+        correction = np.zeros(3, np.float32)
+        if harmony:
+            # Sample across the protected skin mask. Reject clipped pairs and
+            # inconsistent motion/occlusion before temporal integration.
+            step = max(2, width // 48)
+            a = roi[::step, ::step]
+            b = camera[y:bottom:step, x:right:step]
+            valid = (alpha[::step, ::step] > confidence * .72)
+            valid &= ((a > 5) & (a < 250) & (b > 5) & (b < 250)).all(axis=2)
+            if valid.sum() >= 64:
+                delta = b[valid].astype(np.float32) - a[valid]
+                median = np.median(delta, axis=0)
+                spread = np.median(np.abs(delta - median))
+                light = median @ np.array([.114, .587, .299], np.float32)
+                correction = (np.clip(light, -22, 22) + np.clip(median - light, -10, 10))
+                correction *= clamp01((32 - spread) / 20)
+                previous = getattr(self, "_finish_state", None)
+                if previous and previous[0] == session and 0 < now - previous[1] < .25:
+                    mix = 1 - math.exp(-(now - previous[1]) / .18)
+                    correction = previous[2] + mix * (correction - previous[2])
+                self._finish_state = (session, now, correction)
+            else:
+                self._finish_state = None
+        else:
+            self._finish_state = None
+
+        change = correction * (harmony * .01)
+        if detail:
+            # Face-scale luminance residual. Suppress amplification of flat
+            # sensor noise, sharp contours and already high-contrast patches.
+            gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY).astype(np.float32)
+            blur = cv2.GaussianBlur(gray, (0, 0), max(.8, min(2., width / 180)))
+            residual = gray - blur
+            energy = cv2.boxFilter(np.abs(residual), -1, (9, 9))
+            weight = 1 / (1 + (energy / 10) ** 2)
+            if detail > 0:
+                weight *= np.minimum(1., energy / 2.5)
+            fine = np.clip(residual, -9, 9) * weight * (detail * .01)
+            change = change + fine[:, :, None]
+        roi[:] = np.clip(roi + alpha[:, :, None] * change, 0, 255).round().astype(np.uint8)
+        return frame
 
     def _face_region(self, frame, points):
         return local_bounds(points, OVAL, frame.shape, 8)

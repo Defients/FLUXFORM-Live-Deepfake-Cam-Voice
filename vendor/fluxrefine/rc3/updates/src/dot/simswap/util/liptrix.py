@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 from dot.simswap.util.philtrix import _frame, _lat, _smoothstep, _ver
+from dot.fluxscope import run_stage
 
 PRESETS = {
     "off": {
@@ -522,7 +523,7 @@ def soften_edges(image, mouth, params):
     return out, peak
 
 
-def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None):
+def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None, instrument_scope=None):
     """Compose LIPTRIX onto an optional PHILTRIX/midline field and remap once.
 
     Sets ``params.debug_view`` when debug is on. The returned image is never
@@ -532,8 +533,8 @@ def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None):
         return _remap(image, base_disp)
     caller = params
     params = params.clamped()
-    shifted = shift_mouth_landmarks(landmarks, base_disp)
-    mouth = analyze_mouth(shifted if base_disp is not None else landmarks)
+    shifted = run_stage(instrument_scope, "lip_landmark_shift", shift_mouth_landmarks, landmarks, base_disp)
+    mouth = run_stage(instrument_scope, "lip_analyze", analyze_mouth, shifted if base_disp is not None else landmarks)
     if mouth is None:
         if caller.debug:
             caller.debug_view = {
@@ -542,11 +543,13 @@ def render_lips(image, landmarks, params, pose_gate=1.0, base_disp=None):
             }
         return _remap(image, base_disp)
     before = image if caller.debug else None
-    lip_disp = geometry_displacement(image.shape[0], image.shape[1], mouth, params, pose_gate) if params.geometry_active() else None
-    composed = compose_displacements(base_disp, lip_disp)
-    warped = _remap(image, composed)
+    lip_disp = (run_stage(instrument_scope, "lip_geometry", geometry_displacement,
+                          image.shape[0], image.shape[1], mouth, params, pose_gate)
+                if params.geometry_active() else None)
+    composed = run_stage(instrument_scope, "lip_compose", compose_displacements, base_disp, lip_disp)
+    warped = run_stage(instrument_scope, "lip_remap", _remap, image, composed)
     # Edge mask follows the post-PHILTRIX mouth, which is where the border lands.
-    warped, photo_max = soften_edges(warped, mouth, params)
+    warped, photo_max = run_stage(instrument_scope, "lip_edge_soften", soften_edges, warped, mouth, params)
     disp_max = 0.0 if composed is None else float(max(np.max(np.abs(composed[0])), np.max(np.abs(composed[1]))))
     slope = 0.0 if composed is None else _max_slope(*composed)
     if caller.debug and before is not None:

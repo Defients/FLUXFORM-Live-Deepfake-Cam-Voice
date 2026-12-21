@@ -289,12 +289,30 @@ namespace Fluxform
         }
 
         public double Value { get { return current; } }
+        internal bool Active { get { return durationMs > 0; } }
+        internal double Target { get { return target; } }
+
+        public event Action ValueChanged;
+        public event Action Completed;
+
+        private void NotifyValueChanged()
+        {
+            var changed = ValueChanged;
+            if (changed != null) changed();
+        }
+
+        private void NotifyCompleted()
+        {
+            var completed = Completed;
+            if (completed != null) completed();
+        }
 
         public void Snap(double value)
         {
             current = start = target = value;
             elapsedMs = 0;
             durationMs = 0;
+            NotifyValueChanged();
         }
 
         public void To(double value, int durationMilliseconds)
@@ -308,41 +326,57 @@ namespace Fluxform
             {
                 Snap(value);
                 if (owner != null && owner.IsHandleCreated && !owner.IsDisposed) owner.Invalidate();
+                NotifyCompleted();
                 return;
             }
             if (Math.Abs(target - value) < .0001 && durationMs > 0) return;
             start = current;
             target = value;
             elapsedMs = 0;
-            durationMs = durationMilliseconds;
+            // Reduced keeps state changes legible but materially shortens every
+            // channel instead of merely hiding atmosphere.  Static snaps above.
+            durationMs = Motion.Mode == MotionMode.Reduced ?
+                Math.Max(1.0, durationMilliseconds * .55) : durationMilliseconds;
             easingInOut = inOut;
             Motion.Enroll(this);
         }
 
         internal void Complete()
         {
-            if (durationMs <= 0) return;
+            if (durationMs <= 0 || (owner != null && owner.IsDisposed)) return;
             current = target;
             elapsedMs = durationMs;
             durationMs = 0;
+            NotifyValueChanged();
             if (owner != null && owner.IsHandleCreated && !owner.IsDisposed) owner.Invalidate();
+            NotifyCompleted();
         }
 
         // Returns true while still animating.  Called exclusively by the
         // motion clock on the UI thread.
         internal bool Advance(double milliseconds)
         {
-            if (durationMs <= 0) return false;
+            if (durationMs <= 0 || (owner != null && owner.IsDisposed)) return false;
             elapsedMs += milliseconds;
             double t = Math.Min(1, elapsedMs / durationMs);
             double eased = easingInOut ? Motion.EaseInOutCubic(t) : Motion.EaseOutCubic(t);
             current = start + (target - start) * eased;
-            if (owner != null && owner.IsHandleCreated && !owner.IsDisposed) owner.Invalidate();
-            if (t >= 1)
+            bool finished = t >= 1;
+            if (finished)
             {
                 current = target;
                 durationMs = 0;
-                return false;
+            }
+            NotifyValueChanged();
+            if (owner != null && owner.IsHandleCreated && !owner.IsDisposed) owner.Invalidate();
+            if (finished)
+            {
+                if (durationMs <= 0)
+                {
+                    NotifyCompleted();
+                    return false;
+                }
+                return true;
             }
             return true;
         }

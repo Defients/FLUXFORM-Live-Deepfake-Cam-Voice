@@ -9,6 +9,7 @@ description = "VOXTRIX asynchronous neural voice conversion transport"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 ringbuf = { workspace = true }
+nnnoiseless = { version = "0.5.2", default-features = false }
 windows-sys = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_System_Memory",

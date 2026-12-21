@@ -19,7 +19,42 @@ namespace Fluxform
     // tracking recovers or a hard invalidation clears it. Passthrough is the
     // explicit live-camera opt-in: fresh unmodified camera frames continue only
     // while both worker and shell policy allow them.
-    internal enum OutputPolicy { Strict, Balanced, Continuity, Persistent, Passthrough }
+    // Adaptive is the hybrid opt-in: the worker passes fresh unmodified camera
+    // frames through only while its per-frame detector proves zero faces in frame
+    // (and only after one verified transformation has proven the detector alive);
+    // a detected-but-unverified face falls back to the same unbounded verified-frame
+    // hold as Persistent, and hard invalidation still clears.  Its residual leak
+    // surface — detector false negatives — is narrower than Passthrough's, which
+    // passes the camera during any tracking loss regardless of face presence.
+    internal enum OutputPolicy { Strict, Balanced, Continuity, Persistent, Passthrough, Adaptive }
+
+    // Holdable worker states: the single authoritative classification shared
+    // by the Engine reader thread, Engine.SetOutputPolicy and the Studio hold
+    // path.  A state on this list means the last verified frame may be held
+    // under the active output policy instead of blacking immediately; anything
+    // else is a hard black.  Keeping one list is what makes "a missing hold
+    // list turns a Persistent hold into a black" structurally impossible —
+    // the worker-side refusal reasons ("Multiple faces in frame" joins the
+    // generic unverified state) are classification-only and never relax what
+    // counts as a verified frame.
+    internal static class HoldableState
+    {
+        internal static readonly string[] All = {
+            "Tracking lost", "No verified face replacement", "Multiple faces in frame",
+            "Stale camera frame", "Waiting for CAMTRIX" };
+
+        internal static bool Is(string state)
+        {
+            for (int i = 0; i < All.Length; i++)
+                if (All[i] == state) return true;
+            return false;
+        }
+
+        internal static bool IsCameraStall(string state)
+        {
+            return state == "Stale camera frame" || state == "Waiting for CAMTRIX";
+        }
+    }
 
     internal static class MetricMath
     {
@@ -78,11 +113,17 @@ namespace Fluxform
         private double? lastRevisionLatencyMs, appliedGpenStrength;
         private Dictionary<string, object> lastEffectiveConfig;
         private readonly Dictionary<int, long> dispatchQpc = new Dictionary<int, long>();
-        private volatile OutputPolicy outputPolicy = OutputPolicy.Balanced;
+        private volatile OutputPolicy outputPolicy = OutputPolicy.Adaptive;
         private volatile int continuityHoldMs = 750;
+        // The local identity id whose blemish map the worker should edit.
+        // Volatile shell state read at dispatch time; null keys the legacy
+        // shared store (the unsaved look).
+        private volatile string identityKey;
+        public string IdentityKey { set { identityKey = value; } }
         private long trackingHoldSince;
         private volatile CleanOutputHost cleanOutput;
         private volatile bool cleanSuppressed;
+        private volatile bool stopRequested;
         private volatile bool preserveAvatarTransitionOutput;
         private long cleanLegacySeq;
 
@@ -99,8 +140,8 @@ namespace Fluxform
                                   bool manualCamera = false, byte[] referenceBgr = null, byte[] referenceJpeg = null)
         {
             var host = cleanOutput;
-            if (host == null || !host.IsOpen || cleanSuppressed) return;
-            if (outputPolicy == OutputPolicy.Persistent) deadlineQpc = long.MaxValue;
+            if (host == null || cleanSuppressed || (!host.IsOpen && !host.HasProgramOutputSinks)) return;
+            if (outputPolicy == OutputPolicy.Persistent || outputPolicy == OutputPolicy.Adaptive) deadlineQpc = long.MaxValue;
             if (pooled != null) pooled.AddRef();
             host.PresentFrame(new OutputFrame {
                 Bgr = bgr, JpegBytes = jpeg, JpegOffset = jpegOffset, ReferenceBgr = referenceBgr, ReferenceJpeg = referenceJpeg,
@@ -190,7 +231,7 @@ namespace Fluxform
             if (!Directory.Exists(source))
                 throw new DirectoryNotFoundException("Choose the existing DOT package folder (src\\dot) in Advanced.");
             if (!File.Exists(worker))
-                throw new FileNotFoundException("The PORTAL worker is missing. Extract the entire folder.");
+                throw new FileNotFoundException("The camera worker is missing. Extract the entire folder.");
             var start = new ProcessStartInfo {
                 FileName = python, WorkingDirectory = root,
                 Arguments = "-I -B -u " + Join(worker, mode, "--source", source, "--width",
@@ -332,10 +373,9 @@ namespace Fluxform
             string current;
             long holdSince;
             lock (sync) { current = state; holdSince = trackingHoldSince; }
-            bool holdable = current == "Tracking lost" || current == "No verified face replacement";
-            if (!holdable) return;
+            if (!HoldableState.Is(current)) return;
             var host = cleanOutput;
-            if (host == null || !host.HasFrame) return;
+            if (host == null || !host.HasProgramFrame) return;
             if (policy == OutputPolicy.Strict || policy == OutputPolicy.Balanced || policy == OutputPolicy.Passthrough)
                 host.ClearImmediate();
             else if (policy == OutputPolicy.Continuity)
@@ -373,6 +413,8 @@ namespace Fluxform
                 { "geometry", new Dictionary<string, object>() },
                 { "output_policy", outputPolicy.ToString().ToLowerInvariant() },
                 { "blemish_action", action } };
+            string blemishKey = identityKey;
+            if (blemishKey != null) command["identity_key"] = blemishKey;
             try
             {
                 child.StandardInput.WriteLine(new JavaScriptSerializer().Serialize(command));
@@ -423,7 +465,7 @@ namespace Fluxform
                     if (clearClean && !(avatarPath != null && preserveAvatarOutput))
                     {
                         var host = cleanOutput;
-                        if (host != null) host.ClearImmediate();
+                        if (host != null) host.ClearImmediate(ProgramOutputBlackReason.ApplyBarrier);
                     }
                 }
                 dispatchQpc[number] = Stopwatch.GetTimestamp();
@@ -432,6 +474,8 @@ namespace Fluxform
             var command = new Dictionary<string, object> {
                 { "revision", number }, { "kind", barrier ? "barrier" : "soft" },
                 { "geometry", values }, { "output_policy", outputPolicy.ToString().ToLowerInvariant() } };
+            string identityKeyValue = identityKey;
+            if (identityKeyValue != null) command["identity_key"] = identityKeyValue;
             if (gpen != null) command["gpen"] = (double)gpen.Value;
             if (cameraBypass != null) command["camera_bypass"] = cameraBypass.Value;
             if (lightingBypass != null) command["lighting_bypass"] = lightingBypass.Value;
@@ -540,6 +584,7 @@ namespace Fluxform
                             throw new EndOfStreamException();
                         long received = Stopwatch.GetTimestamp();
                         bool cleanClear = false, cleanHold = false;
+                        var cleanClearReason = ProgramOutputBlackReason.OutputInvalidated;
                         long cleanHoldUntil = 0;
                         lock (sync)
                         {
@@ -669,7 +714,7 @@ namespace Fluxform
                                 double copyMs;
                                 var slotResult = shm.ReadSlot((int)slotIndex, writeSeq, frameSequence,
                                     packetRevision, generation, avatarGeneration, requiredProvenance,
-                                    frame, out copyMs, outputPolicy == OutputPolicy.Passthrough);
+                                    frame, out copyMs, outputPolicy == OutputPolicy.Passthrough || outputPolicy == OutputPolicy.Adaptive);
                                 if (slotResult == SlotReadResult.Abandoned)
                                 {
                                     framePool.Return(frame);
@@ -802,7 +847,7 @@ namespace Fluxform
                                     continue;
                                 }
                                 if (!ShmProtocol.ProvenanceAccepted(jpegProvenance, requiredProvenance,
-                                    outputPolicy == OutputPolicy.Passthrough))
+                                    outputPolicy == OutputPolicy.Passthrough || outputPolicy == OutputPolicy.Adaptive))
                                 {
                                     wireInvalid++;
                                     continue;
@@ -859,8 +904,7 @@ namespace Fluxform
                                 case 2:
                                     ClearPending();
                                     state = (string)json["state"];
-                                    bool holdableState = state == "Tracking lost" ||
-                                        state == "No verified face replacement";
+                                    bool holdableState = HoldableState.Is(state);
                                     if (holdableState)
                                     {
                                         if (trackingHoldSince == 0) trackingHoldSince = received;
@@ -890,15 +934,16 @@ namespace Fluxform
                                             outputPolicy == OutputPolicy.Passthrough))
                                             cleanClear = true;
                                         else if (state != "Live" &&
-                                            (outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent))
+                                            (outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent ||
+                                            outputPolicy == OutputPolicy.Adaptive))
                                         {
                                             cleanHold = true;
-                                            cleanHoldUntil = outputPolicy == OutputPolicy.Persistent ? long.MaxValue :
+                                            cleanHoldUntil = outputPolicy == OutputPolicy.Persistent || outputPolicy == OutputPolicy.Adaptive ? long.MaxValue :
                                                 trackingHoldSince + continuityHoldMs * Stopwatch.Frequency / 1000;
                                         }
                                     }
                                     break;
-                                case 3: ClearPending(); error = (string)json["error"]; cleanClear = true; break;
+                                case 3: ClearPending(); error = (string)json["error"]; cleanClear = true; cleanClearReason = ProgramOutputBlackReason.WorkerError; break;
                                 case 4: metrics = json; break;
                                 case 5: query = json; break;
                                 case 8: UpdateAck(json, received); break;
@@ -908,7 +953,7 @@ namespace Fluxform
                         if (cleanClear)
                         {
                             var host = cleanOutput;
-                            if (host != null) host.ClearImmediate();
+                            if (host != null) host.ClearImmediate(cleanClearReason);
                         }
                         if (cleanHold)
                         {
@@ -928,7 +973,7 @@ namespace Fluxform
             {
                 lock (sync) { exited = true; ClearPending(); }
                 var host = cleanOutput;
-                if (host != null) host.ClearImmediate();
+                if (host != null) host.ClearImmediate(stopRequested ? ProgramOutputBlackReason.ExplicitStop : ProgramOutputBlackReason.WorkerDeath);
             }
         }
 
@@ -941,7 +986,7 @@ namespace Fluxform
             string target = Path.GetFullPath(scratch);
             if (!string.Equals(Path.GetDirectoryName(target), parent, StringComparison.OrdinalIgnoreCase) ||
                 !Regex.IsMatch(Path.GetFileName(target), "^fluxform-heartlink-[0-9a-f]{32}$"))
-                throw new InvalidOperationException("Invalid PORTAL session directory.");
+                throw new InvalidOperationException("Invalid FLUXFORM session directory.");
             try { Directory.Delete(target, true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -949,6 +994,7 @@ namespace Fluxform
 
         public void Dispose()
         {
+            stopRequested = true;
             try
             {
                 if (!child.HasExited)

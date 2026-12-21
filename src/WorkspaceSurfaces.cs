@@ -14,6 +14,17 @@ namespace Fluxform
 {
     internal sealed partial class Portal
     {
+        private static IEnumerable<T> DescendantControls<T>(Control root) where T : Control
+        {
+            if (root == null) yield break;
+            foreach (Control child in root.Controls)
+            {
+                var match = child as T;
+                if (match != null) yield return match;
+                foreach (var nested in DescendantControls<T>(child)) yield return nested;
+            }
+        }
+
         // ---------------- bounded appearance adjustment history ----------------
 
         private sealed class AppearanceEdit
@@ -79,6 +90,7 @@ namespace Fluxform
                     gpen = (decimal)Convert.ToDouble(blend, CultureInfo.InvariantCulture);
                 Changed();
                 Navigate(page);
+                RefreshSymmetrixQuickControls();
                 return true;
             }
             finally { suppressAppearanceHistory = false; }
@@ -90,7 +102,10 @@ namespace Fluxform
             var edit = undoStack[undoStack.Count - 1];
             undoStack.RemoveAt(undoStack.Count - 1);
             redoStack.Push(edit);
-            return ApplyHistoricalEdit(edit, true);
+            bool result = ApplyHistoricalEdit(edit, true);
+            RestoreSymmetrixHistoryState(edit, true);
+            RefreshSymmetrixQuickControls();
+            return result;
         }
 
         private bool RedoAppearance()
@@ -98,13 +113,17 @@ namespace Fluxform
             if (redoStack.Count == 0) return false;
             var edit = redoStack.Pop();
             undoStack.Add(edit);
-            return ApplyHistoricalEdit(edit, false);
+            bool result = ApplyHistoricalEdit(edit, false);
+            RestoreSymmetrixHistoryState(edit, false);
+            RefreshSymmetrixQuickControls();
+            return result;
         }
 
         private void ClearAppearanceHistory()
         {
             undoStack.Clear();
             redoStack.Clear();
+            ClearSymmetrixHistoryState();
         }
 
         private sealed class SelectablePanel : Panel
@@ -134,7 +153,7 @@ namespace Fluxform
             return Math.Max(180, workspaceContent.Width - workspaceContent.Padding.Horizontal - 2);
         }
 
-        private int WrappedTextHeight(string text, Font font, int width, int minimum)
+        private static int WrappedTextHeight(string text, Font font, int width, int minimum)
         {
             if (string.IsNullOrEmpty(text)) return minimum;
             var measured = TextRenderer.MeasureText(text, font, new Size(Math.Max(40, width), 2000),
@@ -146,7 +165,7 @@ namespace Fluxform
         {
             int width = SurfaceWidth();
             var label = new Label { Text = title, Font = Ui.Heading, ForeColor = Ui.Spectral,
-                AutoSize = false, Width = width, Height = 32, Margin = new Padding(0, 0, 0, 2), UseMnemonic = false };
+                AutoSize = false, Width = width, Height = Math.Max(32, Ui.Heading.Height + 3), Margin = new Padding(0, 0, 0, 2), UseMnemonic = false };
             workspaceContent.Controls.Add(label);
             if (!string.IsNullOrEmpty(detail))
             {
@@ -158,107 +177,62 @@ namespace Fluxform
             return label;
         }
 
-        private Panel SurfaceCard(string title, string body, Color accent)
+        private sealed class SummaryCard : FluxPanel
         {
-            // Scar-glass elevation: a whisper of violet depth in the fill,
-            // angular cut geometry, grain in the margins, and the accent
-            // edge as a lit instrument trace rather than a flat stripe.
-            Color fill = Ui.Blend(Ui.Blend(Ui.Carbon, Ui.CarbonRaised, .42), Ui.ScarGlass, .24);
-            var card = new Panel { Width = SurfaceWidth(), Height = 92, Margin = new Padding(0, 0, 0, 10),
-                BackColor = Ui.Obsidian };
-            var heading = new Label { Text = title, Font = Ui.Subhead, ForeColor = accent,
-                AutoEllipsis = true, UseMnemonic = false, BackColor = fill };
-            var text = new Label { Text = body, Font = Ui.Body, ForeColor = Ui.Muted,
-                UseMnemonic = false, BackColor = fill };
-            bool arranging = false;
-            Action arrange = () => {
-                if (arranging) return;
-                arranging = true;
-                try
+            private readonly string heading;
+            private int headingHeight;
+            private string detail;
+            private Color accent;
+            private readonly Color fill = Ui.Blend(Ui.Blend(Ui.Carbon, Ui.CarbonRaised, .42), Ui.ScarGlass, .24);
+
+            public SummaryCard(string title)
+            {
+                heading = title;
+                AccessibleName = title;
+                AccessibleRole = AccessibleRole.StaticText;
+                BackColor = Ui.Obsidian;
+                Margin = new Padding(0, 0, 0, 10);
+            }
+
+            public void SetContent(int width, string body, Color color)
+            {
+                if (Width == width && detail == body && accent == color) return;
+                detail = body;
+                accent = color;
+                AccessibleDescription = body;
+                int bodyHeight = WrappedTextHeight(body, Ui.Body, Math.Max(80, width - 30), 18);
+                headingHeight = WrappedTextHeight(heading, Ui.Subhead, Math.Max(80, width - 30), 22);
+                Size = new Size(width, Math.Max(82, 32 + headingHeight + bodyHeight));
+                Invalidate();
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Ui.S(12)))
                 {
-                    int innerWidth = Math.Max(80, card.Width - 30);
-                    heading.SetBounds(16, 11, innerWidth, 22);
-                    int bodyHeight = WrappedTextHeight(body, Ui.Body, innerWidth, 18);
-                    text.SetBounds(16, 37, innerWidth, bodyHeight + 3);
-                    card.Height = Math.Max(82, 37 + bodyHeight + 17);
+                    using (var gradient = new System.Drawing.Drawing2D.LinearGradientBrush(ClientRectangle,
+                        Ui.Blend(fill, accent, .092), Ui.Blend(fill, Ui.Carbon, .22), 14f))
+                        g.FillPath(gradient, path);
+                    Ui.StrokePath(g, path, Ui.Blend(fill, accent, .27), 1);
                 }
-                finally { arranging = false; }
-            };
-            card.Resize += (s, e) => arrange();
-            card.Paint += (s, e) => {
-                using (var brush = new SolidBrush(card.BackColor))
-                    e.Graphics.FillRectangle(brush, card.ClientRectangle);
-                using (var path = Ui.CutPanel(new Rectangle(0, 0, card.Width - 1, card.Height - 1), 11)) {
-                    Ui.FillPath(e.Graphics, path, fill);
-                    var state = e.Graphics.Save();
-                    e.Graphics.SetClip(path);
-                    Materials.PaintSurface(e.Graphics, new Rectangle(0, 0, card.Width, card.Height), MaterialKind.CarbonPanel, 13);
-                    using (var brush = new SolidBrush(Color.FromArgb(178, fill)))
-                        e.Graphics.FillRectangle(brush, card.ClientRectangle);
-                    // Accent edge: bright at the crown, decaying downward like
-                    // a lit trace etched into the slab edge.
-                    using (var brush = new LinearGradientBrush(new Rectangle(0, 0, 4, card.Height),
-                        accent, Ui.Blend(fill, accent, .18), 90f))
-                        e.Graphics.FillRectangle(brush, 0, 0, 3, card.Height - 1);
-                    using (var pen = new Pen(Ui.Blend(fill, Ui.GoldDim, .34), 1))
-                        e.Graphics.DrawLine(pen, 13, 1, card.Width - 14, 1);
-                    e.Graphics.Restore(state);
-                    Ui.StrokePath(e.Graphics, path, Ui.Structure, 1);
-                }
-            };
-            card.Controls.Add(heading);
-            card.Controls.Add(text);
-            arrange();
+                TextRenderer.DrawText(g, heading, Ui.Subhead, new Rectangle(16, 11, Width - 30, headingHeight),
+                    accent, TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+                TextRenderer.DrawText(g, detail, Ui.Body, new Rectangle(16, headingHeight + 15, Width - 30, Height - headingHeight - 26),
+                    Ui.Spectral, TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
+            }
+        }
+
+        private SummaryCard SurfaceCard(string title, string body, Color accent)
+        {
+            var card = new SummaryCard(title);
+            card.SetContent(SurfaceWidth(), body, accent);
             workspaceContent.Controls.Add(card);
             return card;
         }
 
-        private string avatarSearch = "";
-        private bool restoreAvatarSearchFocus;
         private readonly Dictionary<string, Image> avatarThumbCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
-
-        private Image AvatarThumbnail(string path)
-        {
-            string key = path + "|" + (File.Exists(path) ? File.GetLastWriteTimeUtc(path).Ticks.ToString(CultureInfo.InvariantCulture) : "missing");
-            Image cached;
-            if (avatarThumbCache.TryGetValue(key, out cached)) return cached;
-            if (avatarThumbCache.Count >= 32)
-            {
-                var first = new List<string>(avatarThumbCache.Keys)[0];
-                avatarThumbCache[first].Dispose();
-                avatarThumbCache.Remove(first);
-            }
-            try
-            {
-                using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var image = Image.FromStream(stream))
-                {
-                    var thumb = new Bitmap(164, 104);
-                    using (var graphics = Graphics.FromImage(thumb))
-                    {
-                        graphics.Clear(Ui.Void);
-                        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        double scale = Math.Min(164.0 / image.Width, 104.0 / image.Height);
-                        int w = Math.Max(1, (int)(image.Width * scale));
-                        int h = Math.Max(1, (int)(image.Height * scale));
-                        graphics.DrawImage(image, (164 - w) / 2, (104 - h) / 2, w, h);
-                    }
-                    avatarThumbCache[key] = thumb;
-                    return thumb;
-                }
-            }
-            catch (Exception)
-            {
-                var broken = new Bitmap(164, 104);
-                using (var graphics = Graphics.FromImage(broken))
-                {
-                    graphics.Clear(Ui.Void);
-                    FluxIcons.Draw(graphics, FluxIcon.Warning, new Rectangle(68, 34, 28, 28), Ui.Warning);
-                }
-                avatarThumbCache[key] = broken;
-                return broken;
-            }
-        }
 
         private void ChooseGalleryAvatar(string path)
         {
@@ -335,151 +309,32 @@ namespace Fluxform
             });
         }
 
-        private void DrawAvatarSurface()
-        {
-            SurfaceHeading("Identity gallery", "Source imagery remains local and is never modified. Cards use bounded thumbnails rather than repeatedly decoding full-resolution identity images. Imported faces-library images can be removed with the corner control on each card.");
-            int surfaceWidth = SurfaceWidth();
-            var tools = new Panel { Width = surfaceWidth, Height = 38, Margin = new Padding(0, 0, 0, 10), BackColor = Ui.Obsidian };
-            var import = new FluxButton { Text = "Import consented image", Icon = FluxIcon.Avatars,
-                Kind = FluxButtonKind.Accent, Left = 0, Top = 2, Width = 190, Height = 32,
-                Enabled = !synthetic && !querying, AccessibleName = "Import consented avatar image" };
-            import.Click += (s, e) => ChooseConsentedAvatar();
-            var avatarFilter = new FluxTextBox { Left = 198, Top = 5, Width = Math.Max(80, tools.Width - 202),
-                Text = avatarSearch, BackColor = Ui.Carbon, ForeColor = Ui.Spectral,
-                BorderStyle = BorderStyle.FixedSingle, Font = Ui.Body, AccessibleName = "Search identity gallery", CueBanner = "Search identity gallery" };
-            var filterClock = new Timer { Interval = 300 };
-            filterClock.Tick += (s, e) => {
-                filterClock.Stop();
-                if (avatarSearch == avatarFilter.Text) { restoreAvatarSearchFocus = true; RenderWorkspaceSurface("Avatars"); }
-            };
-            avatarFilter.TextChanged += (s, e) => { avatarSearch = avatarFilter.Text; filterClock.Stop(); filterClock.Start(); };
-            avatarFilter.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Enter) { filterClock.Stop(); restoreAvatarSearchFocus = true; RenderWorkspaceSurface("Avatars"); e.SuppressKeyPress = true; }
-            };
-            tools.Disposed += (s, e) => { filterClock.Stop(); filterClock.Dispose(); };
-            tools.Resize += (s, e) => avatarFilter.Width = Math.Max(80, tools.Width - 202);
-            hints.SetToolTip(avatarFilter, "Filter identity cards by file name.");
-            tools.Controls.Add(import);
-            tools.Controls.Add(avatarFilter);
-            workspaceContent.Controls.Add(tools);
-            if (restoreAvatarSearchFocus)
-            {
-                restoreAvatarSearchFocus = false;
-                avatarFilter.Focus();
-                avatarFilter.SelectionStart = avatarFilter.TextLength;
-            }
-            var files = new List<string>();
-            Action<string> scan = folder => {
-                if (!Directory.Exists(folder)) return;
-                foreach (string pattern in new[] { "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp" })
-                    try { files.AddRange(Directory.GetFiles(folder, pattern)); } catch (Exception) { }
-            };
-            scan(IdentityStore.FaceLibraryFolder(root));
-            scan(Path.Combine(root, "assets"));
-            scan(Path.Combine(root, "assets", "identities", "genesis"));
-            // The curated library (faces/assets) is pinned first so selecting a
-            // face can never evict it.  Sibling images next to a face chosen
-            // elsewhere are a convenience scan — bounded separately so a large
-            // folder cannot push the packaged identities past the cap.
-            var curated = files.Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).ToList();
-            var siblings = new List<string>();
-            if (!string.IsNullOrEmpty(avatar) && File.Exists(avatar))
-            {
-                string dir = Path.GetDirectoryName(avatar);
-                string rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                if (dir == null || !Path.GetFullPath(dir).StartsWith(rootFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    var extra = new List<string>();
-                    Action<string> scanSibling = folder => {
-                        if (!Directory.Exists(folder)) return;
-                        foreach (string pattern in new[] { "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp" })
-                            try { extra.AddRange(Directory.GetFiles(folder, pattern)); } catch (Exception) { }
-                    };
-                    scanSibling(dir);
-                    siblings = extra.Distinct(StringComparer.OrdinalIgnoreCase)
-                        .Where(f => !curated.Contains(f, StringComparer.OrdinalIgnoreCase))
-                        .OrderBy(f => Path.GetFileName(f), StringComparer.OrdinalIgnoreCase).Take(24).ToList();
-                }
-                if (!curated.Contains(avatar, StringComparer.OrdinalIgnoreCase) &&
-                    !siblings.Contains(avatar, StringComparer.OrdinalIgnoreCase))
-                    siblings.Insert(0, avatar);
-            }
-            files = curated.Concat(siblings).Take(48).ToList();
-            if (!string.IsNullOrWhiteSpace(avatarSearch))
-                files = files.Where(f => Path.GetFileName(f).IndexOf(avatarSearch.Trim(), StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-            if (files.Count == 0)
-            {
-                SurfaceCard(string.IsNullOrWhiteSpace(avatarSearch) ? "NO LOCAL IDENTITIES" : "NO MATCHING IDENTITIES",
-                    string.IsNullOrWhiteSpace(avatarSearch) ?
-                    "Import a consented image with the action above. The included FLUX//GENESIS identities appear here when installed." :
-                    "No local identity file name matches the current filter.", Ui.Warning);
-                return;
-            }
-            int cardWidth = Math.Max(190, (SurfaceWidth() - 14) / 2);
-            var grid = new TableLayoutPanel { Width = SurfaceWidth(), Height = ((files.Count + 1) / 2) * 168,
-                ColumnCount = 2, Margin = new Padding(0, 0, 0, 8), BackColor = Ui.Obsidian };
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-            for (int i = 0; i < files.Count; i++)
-            {
-                string file = files[i];
-                bool active = string.Equals(file, avatar, StringComparison.OrdinalIgnoreCase);
-                var card = new SelectablePanel { Width = cardWidth, Height = 158, Margin = new Padding(0, 0, 8, 8),
-                    BackColor = active ? Ui.CarbonRaised : Ui.Carbon, Cursor = Cursors.Hand,
-                    AccessibleName = Path.GetFileNameWithoutExtension(file) + " identity" };
-                var picture = new PictureBox { Left = 10, Top = 10, Width = 164, Height = 104,
-                    SizeMode = PictureBoxSizeMode.Zoom, Image = AvatarThumbnail(file), BackColor = Ui.Void };
-                var title = new Label { Text = Path.GetFileNameWithoutExtension(file), Left = 10, Top = 121,
-                    Width = cardWidth - 20, Height = 20, Font = active ? Ui.BodyStrong : Ui.Body,
-                    ForeColor = active ? Ui.Gold : Ui.Spectral, AutoEllipsis = true, UseMnemonic = false };
-                var badge = new Label { Text = active ? "ACTIVE" : "AVAILABLE", Left = 10, Top = 139,
-                    Width = cardWidth - 20, Height = 15, Font = Ui.MonoSmall, ForeColor = active ? Ui.Gold : Ui.Muted,
-                    AutoEllipsis = true, UseMnemonic = false };
-                card.Controls.Add(picture);
-                card.Controls.Add(title);
-                card.Controls.Add(badge);
-                if (GalleryIdentityRemovable(file))
-                {
-                    var remove = new FluxButton { Icon = FluxIcon.Close, IconOnly = true, IconSize = 12,
-                        Kind = FluxButtonKind.Ghost, Width = 24, Height = 24,
-                        Left = cardWidth - 33, Top = 7, TabStop = false,
-                        AccessibleName = "Remove " + Path.GetFileNameWithoutExtension(file) + " from the identity gallery" };
-                    remove.Click += (s, e) => RemoveGalleryIdentity(file);
-                    hints.SetToolTip(remove, "Remove this image from the local faces library.");
-                    card.Controls.Add(remove);
-                    remove.BringToFront();
-                }
-                card.Paint += (s, e) => {
-                    using (var pen = new Pen(active ? Ui.Gold : card.Focused ? Ui.Cyan : Ui.Structure, active ? 1.8f : 1f))
-                        e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-                };
-                EventHandler choose = (s, e) => ChooseGalleryAvatar(file);
-                card.Click += choose;
-                picture.Click += choose;
-                title.Click += choose;
-                badge.Click += choose;
-                hints.SetToolTip(card, file);
-                grid.Controls.Add(card, i % 2, i / 2);
-            }
-            workspaceContent.Controls.Add(grid);
-        }
+        private SummaryCard cameraSummary, requestSummary, negotiatedSummary, discoverySummary;
 
         private void DrawCaptureSurface()
         {
-            SurfaceHeading("Current capture", "Requested size is what FLUXFORM asks for. Negotiated mode is what the device actually opened. They are allowed to differ.");
+            bool create = cameraSummary == null || cameraSummary.IsDisposed;
+            if (create)
+                SurfaceHeading("Current capture", "Requested is the size you chose. Negotiated is the mode the camera opened.");
+            int cardWidth = SurfaceWidth();
             string device = camera == null ? "No camera selected" : camera.Name;
             string deviceDetail = camera == null ?
-                "Choose a camera in the controls beside this column. Discovery runs after the portable runtime is ready." :
+                "Choose a camera once the runtime is ready." :
                 camera.Backend.ToUpperInvariant() + "  ·  " + camera.Class;
-            SurfaceCard("Camera", device + "\n" + deviceDetail, camera == null ? Ui.Warning : Ui.Cyan);
-            SurfaceCard("Requested", width + " × " + height + " at " + fps + " fps\n" + preset + " preset", Ui.Gold);
+            if (create) cameraSummary = new SummaryCard("Camera");
+            cameraSummary.SetContent(cardWidth, device + "\n" + deviceDetail, camera == null ? Ui.Warning : Ui.Cyan);
+            if (create) requestSummary = new SummaryCard("Requested");
+            requestSummary.SetContent(cardWidth, width + " × " + height + " at " + fps + " fps\n" + preset + " preset", Ui.Gold);
             string negotiated = metrics == null ?
-                "No live session yet. Width, height, format and backend appear here after capture starts." :
+                "Start capture to see size, format and backend." :
                 TextMetric("capture_width") + " × " + TextMetric("capture_height") + " at " + Metric("capture_negotiated") + " fps\n" +
                 TextMetric("capture_format") + "  ·  " + TextMetric("capture_backend");
-            SurfaceCard("Negotiated", negotiated, Ui.Rupture);
-            SurfaceCard("Discovery", cameraNote + "\n" + gpu, Ui.Muted);
+            if (create) negotiatedSummary = new SummaryCard("Negotiated");
+            negotiatedSummary.SetContent(cardWidth, negotiated, Ui.Rupture);
+            if (create) discoverySummary = new SummaryCard("Discovery");
+            discoverySummary.SetContent(cardWidth, cameraNote + "\n" + gpu, Ui.Muted);
+            if (create) workspaceContent.Controls.AddRange(new Control[] {
+                cameraSummary, requestSummary, negotiatedSummary, discoverySummary });
         }
 
         private int LibraryProfileModifiedCount(Dictionary<string, object> values)
@@ -491,87 +346,6 @@ namespace Fluxform
                 if (values.TryGetValue(p.Id, out value) && !object.Equals(value, p.Neutral)) count++;
             }
             return count;
-        }
-
-        private void DrawProfileSurface()
-        {
-            SurfaceHeading("Profile intelligence", "Appearance profiles preserve transformation parameters only. Capture, runtime and output preferences remain separate.");
-            SurfaceCard("ACTIVE CONFIGURATION", (activeFile == null ? "Unsaved / neutral" : Path.GetFileNameWithoutExtension(activeFile)) +
-                (Dirty ? "\nModified since last save" : "\nNo unsaved appearance changes"), Dirty ? Ui.Gold : Ui.Cyan);
-            SurfaceCard("PERSISTENCE", "Atomic JSON writes with sibling backup. Schema v1 files remain readable; saves use schema v2.", Ui.Rupture);
-            SurfaceCard("RECOVERY", recordDraft ? "Private recovery draft enabled." : "Recovery draft disabled. Enable it in the inspector if desired.", Ui.Muted);
-
-            var heading = new Label { Text = "PROFILE LIBRARY", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 22, Margin = new Padding(0, 2, 0, 5), UseMnemonic = false };
-            workspaceContent.Controls.Add(heading);
-            string[] files = new string[0];
-            try
-            {
-                if (Directory.Exists(ProfilesFolder))
-                    files = Directory.GetFiles(ProfilesFolder, "*.json");
-            }
-            catch (Exception) { }
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-            if (files.Length == 0)
-            {
-                SurfaceCard("NO STORED PROFILES", "Save or import an appearance profile to build a local creative library.", Ui.Warning);
-                return;
-            }
-            int shown = 0;
-            foreach (string file in files.Take(24))
-            {
-                shown++;
-                bool valid = true;
-                string problem = null;
-                Dictionary<string, object> values = null;
-                try { values = Profiles.Load(file); }
-                catch (Exception error) { valid = false; problem = error.Message; }
-                bool active = string.Equals(file, activeFile, StringComparison.OrdinalIgnoreCase);
-                var row = new SelectablePanel { Width = SurfaceWidth(), Height = 64,
-                    Margin = new Padding(0, 0, 0, 7), BackColor = active ? Ui.CarbonRaised : Ui.Carbon,
-                    Cursor = valid ? Cursors.Hand : Cursors.No, AccessibleName = Path.GetFileNameWithoutExtension(file) + " profile" };
-                string detail;
-                if (!valid) detail = "Incompatible or unreadable profile";
-                else
-                {
-                    int modified = LibraryProfileModifiedCount(values);
-                    detail = modified == 0 ? "Neutral appearance" : modified + " modified control" + (modified == 1 ? "" : "s");
-                    try { detail += "  •  " + File.GetLastWriteTime(file).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture); } catch (Exception) { }
-                }
-                var title = new Label { Text = Path.GetFileNameWithoutExtension(file), Left = 13, Top = 8,
-                    Width = row.Width - 98, Height = 21, Font = active ? Ui.BodyStrong : Ui.Body,
-                    ForeColor = active ? Ui.Gold : valid ? Ui.Spectral : Ui.Error,
-                    AutoEllipsis = true, UseMnemonic = false, BackColor = row.BackColor };
-                var meta = new Label { Text = detail, Left = 13, Top = 32, Width = row.Width - 28,
-                    Height = 18, Font = Ui.Small, ForeColor = valid ? Ui.Muted : Ui.Error,
-                    AutoEllipsis = true, UseMnemonic = false, BackColor = row.BackColor };
-                var badge = new Label { Text = active ? "ACTIVE" : valid ? "LOAD" : "INVALID", Left = row.Width - 76,
-                    Top = 10, Width = 62, Height = 17, Font = Ui.MonoSmall,
-                    ForeColor = active ? Ui.Gold : valid ? Ui.Cyan : Ui.Error,
-                    TextAlign = ContentAlignment.MiddleRight, UseMnemonic = false, BackColor = row.BackColor };
-                row.Controls.Add(title); row.Controls.Add(meta); row.Controls.Add(badge);
-                row.Paint += (s, e) => {
-                    using (var pen = new Pen(active ? Ui.Gold : row.Focused ? Ui.Cyan : Ui.Structure, active ? 1.6f : 1f))
-                        e.Graphics.DrawRectangle(pen, 0, 0, row.Width - 1, row.Height - 1);
-                };
-                if (valid)
-                {
-                    string target = file;
-                    EventHandler load = (s, e) => TryProfile(() => SetProfile(Profiles.Load(target), target), true);
-                    row.Click += load;
-                    title.Click += load; meta.Click += load; badge.Click += load;
-                    hints.SetToolTip(row, "Load " + file + (Dirty ? ". You will be asked how to handle the unsaved active appearance first." : "."));
-                }
-                else hints.SetToolTip(row, problem == null ? "This profile cannot be read." : problem);
-                workspaceContent.Controls.Add(row);
-            }
-            if (files.Length > shown)
-            {
-                var more = new Label { Text = "Showing " + shown + " of " + files.Length + " stored profiles.",
-                    Font = Ui.Small, ForeColor = Ui.Faint, Width = SurfaceWidth(), Height = 20,
-                    Margin = new Padding(0, 0, 0, 8), UseMnemonic = false };
-                workspaceContent.Controls.Add(more);
-            }
         }
 
         private readonly Dictionary<string, Sparkline> telemetrySparklines = new Dictionary<string, Sparkline>(StringComparer.Ordinal);
@@ -680,7 +454,7 @@ namespace Fluxform
                 {
                     verdict.Text = "TEMPO — waiting for live measurements";
                     budget.Text = "measured telemetry unavailable";
-                    summary.Text = "Start the camera or synthetic demo. TEMPO reports measured evidence only.";
+                    summary.Text = "Start the camera or demo to see performance.";
                 }
                 else
                 {
@@ -692,7 +466,7 @@ namespace Fluxform
                     verdict.ForeColor = analysis.Health == TempoHealth.Healthy ? Ui.Success :
                         analysis.Health == TempoHealth.CameraBound ? Ui.Cyan :
                         analysis.Health == TempoHealth.Unavailable ? Ui.Muted :
-                        analysis.Health == TempoHealth.Strained ? Ui.Gold : Ui.Error;
+                        analysis.Health == TempoHealth.Strained ? Ui.Warning : Ui.Error;
                     string fpsText = analysis.TransformFps == null ? "—" : analysis.TransformFps.Value.ToString("0.0", CultureInfo.InvariantCulture) + " fps";
                     string frame = analysis.FrameBudgetMs > 0 ? analysis.FrameBudgetMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms budget" : "budget unavailable";
                     string processing = analysis.ProcessingMeanMs == null ? "—" : analysis.ProcessingMeanMs.Value.ToString("0.0", CultureInfo.InvariantCulture) + " ms processing";
@@ -703,21 +477,53 @@ namespace Fluxform
                 Invalidate();
             }
 
+            private int atlasHeaderY, firstRowY, labelWidth, valueWidth;
+            private bool compactAtlas;
+            private const string AtlasNote = "Nested rows overlap their host span. The shares are not an exact additive total.";
+
             private int StageRowHeight()
             {
-                return Width < 620 ? 38 : 24;
+                return Math.Max(Ui.Small.Height, Ui.MonoSmall.Height) + (compactAtlas ? 20 : 9);
+            }
+
+            private string StageLabel(TempoStage stage)
+            {
+                int count;
+                string suffix = tempoChildCount.TryGetValue(stage.Id, out count) && !tempoExpanded.Contains(stage.Id) ?
+                    "  +" + count.ToString(CultureInfo.InvariantCulture) : "";
+                return stage.Label + (stage.ParentId == null && stage.Nested ? " \u00b7 nested" : "") + suffix;
+            }
+
+            private static string StageValue(TempoStage stage, bool compact)
+            {
+                string mean = stage.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms";
+                if (compact) return mean;
+                return mean + (stage.GpuMs.HasValue ? "  \u2022  gpu " : "  \u2022  p95 ") +
+                    (stage.GpuMs ?? stage.P95Ms).ToString("0.0", CultureInfo.InvariantCulture);
             }
 
             private void Arrange()
             {
                 int width = Math.Max(220, Width);
-                verdict.SetBounds(14, 8, width - 28, 22);
-                budget.SetBounds(14, 31, width - 28, 17);
-                summary.SetBounds(14, 50, width - 28, 24);
+                verdict.Font = Width < Ui.S(620) ? Ui.BodyStrong : Ui.Subhead;
+                verdict.SetBounds(14, 8, width - 28, WrappedTextHeight(verdict.Text, verdict.Font, width - 28, 20) + 2);
+                budget.SetBounds(14, verdict.Bottom + 1, width - 28, WrappedTextHeight(budget.Text, budget.Font, width - 28, 16) + 2);
+                summary.SetBounds(14, budget.Bottom + 2, width - 28, WrappedTextHeight(summary.Text, summary.Font, width - 28, 16) + 2);
                 RebuildTempoRows();
-                int stages = visibleStages.Count;
-                verdict.Font = Width < 620 ? Ui.BodyStrong : Ui.Subhead;
-                atlasBottom = 82 + Math.Max(1, stages) * StageRowHeight() + 43;
+                atlasHeaderY = summary.Bottom + 8;
+                firstRowY = atlasHeaderY + Ui.MonoSmall.Height + 6;
+                labelWidth = valueWidth = 0;
+                int meanWidth = 0;
+                foreach (var stage in visibleStages)
+                {
+                    labelWidth = Math.Max(labelWidth, 18 + TextRenderer.MeasureText(StageLabel(stage), Ui.Small).Width);
+                    valueWidth = Math.Max(valueWidth, TextRenderer.MeasureText(StageValue(stage, false), Ui.MonoSmall).Width);
+                    meanWidth = Math.Max(meanWidth, TextRenderer.MeasureText(StageValue(stage, true), Ui.MonoSmall).Width);
+                }
+                compactAtlas = Width < Ui.S(620) || width < labelWidth + valueWidth + Ui.S(100) + 48;
+                if (compactAtlas) valueWidth = meanWidth;
+                atlasBottom = firstRowY + Math.Max(1, visibleStages.Count) * StageRowHeight() +
+                    WrappedTextHeight(AtlasNote, Ui.Small, width - 32, 17) + 8;
                 int y = atlasBottom + 8;
                 int adviceCount = analysis == null ? 0 : analysis.Advice.Count;
                 for (int i = 0; i < 3; i++)
@@ -729,13 +535,15 @@ namespace Fluxform
                     adviceButton[i].Tag = advice;
                     adviceButton[i].Text = advice.ActionKind == TempoActionKind.Parameter ? "Apply" : "Open";
                     adviceButton[i].AccessibleName = adviceButton[i].Text + " — " + advice.Title;
-                    adviceButton[i].SetBounds(width - 106, y + 10, 92, 28);
-                    int textWidth = Math.Max(120, width - 128);
+                    int buttonWidth = Ui.S(86);
+                    adviceButton[i].SetBounds(width - buttonWidth - 14, y + 4, buttonWidth, Ui.S(30));
+                    int textWidth = Math.Max(64, width - buttonWidth - 40);
                     adviceTitle[i].Text = advice.Title;
                     adviceEvidence[i].Text = advice.Evidence + "  " + advice.QualityNote;
-                    adviceTitle[i].SetBounds(16, y, textWidth, 20);
-                    adviceEvidence[i].SetBounds(16, y + 21, textWidth, 45);
-                    y += 74;
+                    adviceTitle[i].SetBounds(16, y, textWidth, WrappedTextHeight(advice.Title, Ui.BodyStrong, textWidth, 18) + 2);
+                    adviceEvidence[i].SetBounds(16, adviceTitle[i].Bottom + 2, textWidth,
+                        WrappedTextHeight(adviceEvidence[i].Text, Ui.Small, textWidth, 24) + 3);
+                    y = Math.Max(adviceEvidence[i].Bottom, adviceButton[i].Bottom) + 10;
                 }
                 Height = Math.Max(128, y + 8);
             }
@@ -746,21 +554,20 @@ namespace Fluxform
                 using (var pen = new Pen(Ui.Structure)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
                 using (var brush = new SolidBrush(Ui.Gold)) e.Graphics.FillRectangle(brush, 0, 0, 3, Math.Max(78, atlasBottom));
                 using (var brush = new SolidBrush(Ui.Faint))
-                    e.Graphics.DrawString("PIPELINE COST ATLAS — measured window", Ui.MonoSmall, brush, 16, 80);
+                    e.Graphics.DrawString("PIPELINE COST ATLAS — measured window", Ui.MonoSmall, brush, 16, atlasHeaderY);
                 tempoRowBounds.Clear();
                 if (analysis == null || analysis.Stages.Count == 0)
                 {
                     using (var brush = new SolidBrush(Ui.Muted))
-                        e.Graphics.DrawString("No measured stage window yet; nothing is estimated.", Ui.Small, brush, 16, 103);
+                        e.Graphics.DrawString("No measured stage window yet; nothing is estimated.", Ui.Small, brush, 16, firstRowY);
                     return;
                 }
-                int y = 103;
-                bool compactAtlas = Width < 620;
+                int y = firstRowY;
                 int rowHeight = StageRowHeight();
-                int labelWidth = compactAtlas ? Math.Min(150, Math.Max(105, Width / 2 - 20)) : Math.Min(170, Math.Max(118, Width / 4));
-                int valueWidth = compactAtlas ? 64 : 138;
                 int barLeft = compactAtlas ? 16 : 16 + labelWidth + 8;
-                int barWidth = compactAtlas ? Math.Max(90, Width - 32) : Math.Max(70, Width - barLeft - valueWidth - 16);
+                int valueLeft = Width - 16 - valueWidth;
+                int barWidth = Math.Max(1, (compactAtlas ? Width - 16 : valueLeft - 8) - barLeft);
+                const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
                 foreach (var stage in visibleStages)
                 {
                     bool child = stage.ParentId != null;
@@ -784,37 +591,30 @@ namespace Fluxform
                         using (var brush = new SolidBrush(Ui.Muted)) e.Graphics.FillPolygon(brush, tri);
                     }
                     int labelX = child ? 34 : parent ? 30 : 16;
-                    string label = stage.Label + (!child && stage.Nested ? " · nested" : "");
-                    using (var brush = new SolidBrush(stage.Nested ? Ui.Cyan : Ui.Spectral))
-                        e.Graphics.DrawString(label, Ui.Small, brush, labelX, y);
-                    if (parent && !open)
-                    {
-                        var labelSize = e.Graphics.MeasureString(label, Ui.Small);
-                        using (var brush = new SolidBrush(Ui.Faint))
-                            e.Graphics.DrawString(" +" + tempoChildCount[stage.Id].ToString(CultureInfo.InvariantCulture),
-                                Ui.MonoSmall, brush, labelX + labelSize.Width - 6, y + 1);
-                    }
-                    string value = compactAtlas ? stage.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms" :
-                        stage.GpuMs != null ?
-                            stage.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms  •  gpu " + stage.GpuMs.Value.ToString("0.0", CultureInfo.InvariantCulture) :
-                            stage.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) + " ms  •  p95 " + stage.P95Ms.ToString("0.0", CultureInfo.InvariantCulture);
-                    using (var brush = new SolidBrush(Ui.Muted))
-                        e.Graphics.DrawString(value, Ui.MonoSmall, brush, compactAtlas ? 16 + labelWidth + 5 : barLeft + barWidth + 7, y);
-                    var track = new Rectangle(barLeft, y + (compactAtlas ? 21 : 4), barWidth, compactAtlas ? 7 : 9);
+                    int labelRight = (compactAtlas ? valueLeft : barLeft) - 6;
+                    TextRenderer.DrawText(e.Graphics, StageLabel(stage), Ui.Small,
+                        new Rectangle(labelX, y, Math.Max(1, labelRight - labelX), Ui.Small.Height + 2),
+                        stage.Nested ? Ui.Cyan : Ui.Spectral, flags);
+                    TextRenderer.DrawText(e.Graphics, StageValue(stage, compactAtlas), Ui.MonoSmall,
+                        new Rectangle(valueLeft, y, valueWidth, Ui.MonoSmall.Height + 2), Ui.Muted, flags | TextFormatFlags.Right);
+                    int trackY = compactAtlas ? rowHeight - 15 : Math.Max(1, (Ui.Small.Height - 9) / 2);
+                    var track = new Rectangle(barLeft, y + trackY, barWidth, compactAtlas ? 7 : 9);
                     using (var brush = new SolidBrush(Ui.Structure)) e.Graphics.FillRectangle(brush, track);
-                    Color accent = stage.Share >= .25 ? Ui.Error : stage.Share >= .12 ? Ui.Gold : Ui.Cyan;
+                    Color accent = stage.Share >= .25 ? Ui.Error : stage.Share >= .12 ? Ui.Warning : Ui.Cyan;
                     using (var brush = new SolidBrush(accent))
                         e.Graphics.FillRectangle(brush, track.X, track.Y, Math.Max(2, (int)Math.Round(barWidth * Math.Min(1.0, stage.Share))), track.Height);
                     y += rowHeight;
                 }
-                using (var brush = new SolidBrush(Ui.Faint))
-                    e.Graphics.DrawString("Nested rows overlap their host span; shares are not an exact additive total.", Ui.Small, brush, 16, y + 2);
+                TextRenderer.DrawText(e.Graphics, AtlasNote, Ui.Small,
+                    new Rectangle(16, y + 2, Math.Max(1, Width - 32), Math.Max(1, atlasBottom - y)), Ui.Faint,
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             }
         }
 
         private void ApplyTempoAdvice(TempoAdvice advice)
         {
             if (advice == null) return;
+            CompleteTip("performance");
             if (advice.ActionKind == TempoActionKind.Parameter && !string.IsNullOrEmpty(advice.ParameterKey))
             {
                 object before = Profiles.Get(geometry, advice.ParameterKey);
@@ -844,16 +644,16 @@ namespace Fluxform
 
         private void DrawPerformanceSurface()
         {
-            SurfaceHeading("FLUXSCOPE telemetry", "Measured values only. Missing runtime data is shown as unavailable rather than manufactured.");
+            SurfaceHeading("Performance overview", "A dash or unavailable value means no measurement.");
             telemetrySparklines.Clear();
-            var grid = new TableLayoutPanel { Width = SurfaceWidth(), Height = 250, ColumnCount = 2, RowCount = 2,
+            var grid = new TableLayoutPanel { Width = SurfaceWidth(), Height = Math.Max(250, 2 * (Ui.SmallStrong.Height + Ui.Heading.Height + Ui.Small.Height + 30)), ColumnCount = 2, RowCount = 2,
                 Margin = new Padding(0, 0, 0, 12), BackColor = Ui.Obsidian };
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             grid.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             grid.Controls.Add(NewMetricCard("TRANSFORM", "transformed_fps", "fps", Ui.Cyan), 0, 0);
-            grid.Controls.Add(NewMetricCard("CAPTURE", "capture", "fps", Ui.Gold), 1, 0);
+            grid.Controls.Add(NewMetricCard("CAPTURE", "capture", "fps", Ui.GoldDim), 1, 0);
             grid.Controls.Add(NewMetricCard("LATENCY P95", "display_age_p95_ms", "ms", Ui.Rupture), 0, 1);
             grid.Controls.Add(NewMetricCard("GPU", "gpu_percent", "%", Ui.Success), 1, 1);
             workspaceContent.Controls.Add(grid);
@@ -924,39 +724,45 @@ namespace Fluxform
 
         private void DrawOutputSurface()
         {
-            SurfaceHeading("Output state", "A separate window for receivers. The picture is a verified transformation or black. Studio chrome is never drawn into that frame.");
-            SurfaceCard("Window", output == null || !output.IsOpen ? "Clean output is closed. Open it from Studio when you are ready to send a picture." :
+            SurfaceHeading("Output state", "A separate window for receivers, free of Studio controls.");
+            SurfaceCard("Window", output == null || !output.IsOpen ? "Open Clean Output from Studio." :
                 "Clean output is open  ·  " + (output.HasFrame ? output.IsManualCameraFrame ? "manual camera comparison active" : output.IsPassthroughFrame ? "live camera while tracking is lost" : "verified frame" : "black, waiting for a verified frame"),
                 output != null && output.IsOpen ? Ui.Cyan : Ui.Muted);
             SurfaceCard("During tracking loss", OutputPolicyText(outputPolicy) + (outputPolicy == OutputPolicy.Continuity ? "  ·  hold " + continuityHoldMs + " ms" :
                 outputPolicy == OutputPolicy.Persistent ? "  ·  keeps the last verified frame" :
+                outputPolicy == OutputPolicy.Adaptive ? "  ·  live camera while no face is in frame" :
                 outputPolicy == OutputPolicy.Passthrough ? "  ·  unmodified camera while tracking is lost" : ""),
                 outputPolicy == OutputPolicy.Strict ? Ui.Error :
                 outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent ||
-                outputPolicy == OutputPolicy.Passthrough ? Ui.Gold : Ui.Cyan);
-            SurfaceCard("How to capture it", "In OBS or another receiver, use Window Capture and select FLUXFORM Clean Output. The frame has no watermark, controls, or branding. Ctrl+B is a deliberate privacy-boundary comparison that temporarily sends unmodified camera video, and it is labelled while it is on.", Ui.Rupture);
+                outputPolicy == OutputPolicy.Adaptive ||
+                outputPolicy == OutputPolicy.Passthrough ? Ui.Warning : Ui.Cyan);
+            SurfaceCard("How to capture it", "In OBS, choose Window Capture → FLUXFORM Clean Output. Ctrl+B temporarily sends raw camera video to viewers. A label appears while it’s on.", Ui.Rupture);
         }
+
+        private SummaryCard runtimeSummary, settingsDetail, settingsMode;
+        private string settingsSummaryPage;
 
         private void DrawSettingsSurface()
         {
-            SurfaceHeading("Application settings", "Portable runtime validation, development overrides, workspace preferences and licensing information are consolidated here.");
-            var brandArt = new Panel { Width = SurfaceWidth(), Height = 180,
-                Margin = new Padding(0, 0, 0, 10), BackColor = Ui.Carbon };
-            brandArt.Paint += (s, e) => {
-                using (var path = Ui.CutPanel(new Rectangle(0, 0, brandArt.Width - 1, brandArt.Height - 1), 13))
-                {
-                    var state = e.Graphics.Save();
-                    e.Graphics.SetClip(path);
-                    BrandAssets.DrawArtwork(e.Graphics, brandArt.ClientRectangle);
-                    e.Graphics.Restore(state);
-                    Ui.StrokePath(e.Graphics, path, Ui.Structure, 1);
-                }
-            };
-            workspaceContent.Controls.Add(brandArt);
-            SurfaceCard("PORTABLE RUNTIME", validationHealthy ? "Validated. Global Python, Conda and development folders are not required." :
-                "Validation has not completed successfully. Inspect the Settings inspector for diagnostics and repair actions.", validationHealthy ? Ui.Success : Ui.Warning);
-            SurfaceCard("VERSION", "FLUXFORM PORTAL " + Version + "\nCORRUPTURE 3.0 / Living Obsidian presentation architecture", Ui.Gold);
-            SurfaceCard("DISTRIBUTION", "Private non-commercial portable build. Read THIRD-PARTY.txt before redistribution; upstream model rights remain restricted.", Ui.Error);
+            bool ui = page == "Interface", sharing = page == "Sharing";
+            if (runtimeSummary == null || runtimeSummary.IsDisposed)
+            {
+                settingsSummaryPage = page;
+                SurfaceHeading(ui ? "Interface" : sharing ? "Sharing preferences" : "FLUXFORM  " + Version,
+                    ui ? "Adjust how the studio responds to you." : sharing ? "Manage the distribution of release files." : "Real-time appearance and voice studio");
+                settingsMode = SurfaceCard(ui ? "Motion" : sharing ? "Release files" : "Local installation", "", Ui.Gold);
+                runtimeSummary = SurfaceCard("Runtime", "", Ui.Cyan);
+                settingsDetail = SurfaceCard(ui ? "First-use guidance" : sharing ? "Privacy" : "Voice routing", "", Ui.Gold);
+            }
+            int width = SurfaceWidth();
+            settingsMode.SetContent(width, ui ? Motion.Mode.ToString() : sharing ? "Review transfer and cache controls before enabling sharing." :
+                "Version " + Version + "    /    Windows 64-bit", Ui.Gold);
+            runtimeSummary.SetContent(width, validationHealthy ? "Validated and ready" : "Readiness unconfirmed. Check runtime diagnostics.",
+                validationHealthy ? Ui.Success : Ui.Warning);
+            settingsDetail.SetContent(width, ui ? (tipsEnabled ? "Tips enabled" : "Tips off") :
+                sharing ? "Only release content is eligible for sharing." :
+                "Selected input   " + (string.IsNullOrEmpty(voiceInputDevice) ? "System default" : voiceInputDevice) +
+                "\nSelected output   " + (string.IsNullOrEmpty(voiceOutputDevice) ? "System default" : voiceOutputDevice), Ui.GoldDim);
         }
 
         // ---------------- command palette ----------------
@@ -973,7 +779,19 @@ namespace Fluxform
         private void OpenCommandPalette()
         {
             using (var form = BuildCommandPaletteForm())
+            {
+                form.Shown += (s, e) => {
+                    string tip = FirstRunTip("command_palette_wheel", "Type to filter. Use arrows or scroll to select. Enter runs, Esc closes.");
+                    if (tip != null)
+                    {
+                        var bubble = FluxTipBubble.ShowAt(form, form.Bounds, tip);
+                        var palette = form as PaletteSurface;
+                        if (palette != null) palette.InstructionTip = bubble;
+                        bubble.Dismissed += () => MarkTipSeen("command_palette_wheel");
+                    }
+                };
                 form.ShowDialog(this);
+            }
         }
 
         private Form BuildCommandPaletteForm()
@@ -981,6 +799,7 @@ namespace Fluxform
             var commands = new List<PaletteCommand>();
             foreach (var item in Workspaces)
             {
+                if (item.Name == DestRender && !RenderStudioAvailable) continue;
                 var spec = item;
                 commands.Add(new PaletteCommand { Title = "Go to " + spec.Name, Detail = spec.Description, Icon = spec.Icon,
                     Group = "Destinations", Action = () => Navigate(spec.Name) });
@@ -993,6 +812,12 @@ namespace Fluxform
                 Icon = FluxIcon.Stop, Group = "Session", Enabled = engine != null, Action = Stop });
             commands.Add(new PaletteCommand { Title = "Open clean output", Detail = "Dedicated receiver-safe window",
                 Icon = FluxIcon.External, Group = "Session", Action = OpenOutput });
+            bool lookSheetHidden = compactLayout ? !sheetOpen : lookInspectorCollapsed;
+            commands.Add(new PaletteCommand { Title = lookSheetHidden ? "Show Your look" : "Hide Your look",
+                Detail = compactLayout ? "Open or dismiss the compact Your look sheet (Ctrl+Shift+L)" :
+                    "Collapse or restore the Studio identity inspector and return its width to the preview (Ctrl+Shift+L)",
+                Technical = "ui:your-look", Group = "Studio", Enabled = destination == DestStudio && editor == null,
+                Action = () => SetLookInspectorCollapsed(compactLayout ? sheetOpen : !lookInspectorCollapsed) });
             commands.Add(new PaletteCommand { Title = directorCuesExpanded ? "Hide director cue rail" : "Show director cue rail",
                 Detail = directorCuesExpanded ? "Collapse the Studio cue rail and return vertical space to the preview" :
                     "Expand the Studio cue rail; cue shortcuts remain available while it is hidden",
@@ -1016,7 +841,7 @@ namespace Fluxform
             }
             commands.Add(new PaletteCommand { Title = "Assign identities to director cues", Detail = "Open the wardrobe card menu assignment workflow",
                 Group = "Director cues", Action = () => Navigate("Identities") });
-            commands.Add(new PaletteCommand { Title = "Save active identity", Detail = "Persist the complete current appearance in FLUX//IDENTITY",
+            commands.Add(new PaletteCommand { Title = "Save active identity", Detail = "Persist the complete current appearance in Identity",
                 Group = "Identity", Action = SaveIdentityAs });
             commands.Add(new PaletteCommand { Title = "Update active identity", Detail = "Write unsaved appearance changes to the active identity",
                 Group = "Identity", Enabled = activeIdentity != null && Dirty, Action = UpdateActiveIdentity });
@@ -1026,6 +851,10 @@ namespace Fluxform
                 Detail = "Toggle the privacy-boundary camera comparison (Ctrl+B)",
                 Group = "Session", Enabled = engine != null && !synthetic && replayWorker == null,
                 Action = ToggleTransformationBypass });
+            commands.Add(new PaletteCommand { Title = privacyCut ? "Resume output after privacy cut" : "Privacy cut — black output, silence voice",
+                Detail = "Black the clean output and silence program voice without stopping the engine (Ctrl+M)",
+                Group = "Session", Enabled = engine != null || VoiceConversionRunning(),
+                Action = TogglePrivacyCut });
             commands.Add(new PaletteCommand { Title = "Open performance advisor", Detail = "TEMPO measured bottleneck analysis and reversible tuning actions",
                 Group = "Performance", Action = () => Navigate("Performance") });
             commands.Add(new PaletteCommand { Title = "Session diagnostics", Detail = "Open detailed telemetry",
@@ -1034,7 +863,7 @@ namespace Fluxform
                 Group = "Edit", Enabled = undoStack.Count != 0, Action = () => { if (UndoAppearance()) { } } });
             commands.Add(new PaletteCommand { Title = "Redo appearance edit", Detail = "Re-apply the most recently undone edit (Ctrl+Y)",
                 Group = "Edit", Enabled = redoStack.Count != 0, Action = () => { if (RedoAppearance()) { } } });
-            commands.Add(new PaletteCommand { Title = "Refinement master on", Detail = "Enable NEOTRIX geometry and refinement as one undoable edit",
+            commands.Add(new PaletteCommand { Title = "Refinement master on", Detail = "Enable Face shape geometry and refinement as one undoable edit",
                 Group = "Refinement",
                 Enabled = !(Profiles.GetBool(geometry, "neotrix_enabled") && Profiles.GetBool(geometry, "refinement_enabled")),
                 Action = () => SetRefinementMasterEnabled(true) });
@@ -1059,7 +888,7 @@ namespace Fluxform
             {
                 var localLook = look;
                 commands.Add(new PaletteCommand { Title = "Apply cosmetic look " + localLook,
-                    Detail = "COSMETRIX look · one undoable edit", Technical = "look:" + localLook,
+                    Detail = "Makeup look · one undoable edit", Technical = "look:" + localLook,
                     Group = "Makeup looks", Action = () => ApplyCosmetrixLook(localLook) });
             }
             commands.Add(new PaletteCommand { Title = "Save cosmetic look", Detail = "Store current cosmetics as a named look in settings/looks",
@@ -1085,10 +914,25 @@ namespace Fluxform
             private readonly TextBox search;
             private readonly Panel listHost;
             private readonly Label emptyLabel;
-            private int selected = -1, hot = -1, scroll;
+            private int selected = -1, hot = -1, cooling = -1, scroll;
+            internal readonly MotionChannel Entrance;
+            private readonly MotionChannel wheel, glow, fade, press;
+            private void Highlight(int hit)
+            {
+                if (hit == hot) return;
+                cooling = hot;
+                fade.Snap(glow.Value);
+                fade.To(0, Motion.HoverMs);
+                hot = hit;
+                glow.Snap(0);
+                glow.To(1, Motion.HoverMs);
+            }
             private readonly Portal owner;
+            private FluxTipBubble instructionTip;
+            private bool closingPalette;
 
             internal TextBox SearchBox { get { return search; } }
+            internal FluxTipBubble InstructionTip { set { instructionTip = value; } }
 
             public PaletteSurface(List<PaletteCommand> commands, Portal owner)
             {
@@ -1124,21 +968,37 @@ namespace Fluxform
                     FluxIcons.Draw(e.Graphics, FluxIcon.Search, new Rectangle(r.X + Ui.S(10), r.Y + (r.Height - Ui.S(16)) / 2, Ui.S(16), Ui.S(16)), Ui.Muted);
                 };
                 search.Dock = DockStyle.None;
-                searchHost.Resize += (s, e) => search.SetBounds(Ui.S(14) + Ui.S(32), Ui.S(10) + Ui.S(7),
-                    Math.Max(Ui.S(80), searchHost.Width - Ui.S(28) - Ui.S(40)), Ui.S(22));
-                search.SetBounds(Ui.S(46), Ui.S(17), Math.Max(Ui.S(80), width - Ui.S(28) - Ui.S(72)), Ui.S(22));
+                Action sizeSearch = () => search.SetBounds(Ui.S(46),
+                    Ui.S(10) + (Ui.S(34) - search.PreferredHeight) / 2,
+                    Math.Max(Ui.S(80), searchHost.Width - Ui.S(72)), search.PreferredHeight);
+                searchHost.Resize += (s, e) => sizeSearch();
+                sizeSearch();
 
-                listHost = new Panel { Dock = DockStyle.Fill, BackColor = Ui.ScarDeep, Padding = new Padding(Ui.S(10), Ui.S(4), Ui.S(10), 0) };
+                listHost = new FluxPanel { Dock = DockStyle.Fill, BackColor = Ui.ScarDeep, Padding = new Padding(Ui.S(10), Ui.S(4), Ui.S(10), 0) };
+                Entrance = WindowMotion.Enter(this);
+                wheel = new MotionChannel(listHost);
+                wheel.ValueChanged += delegate { scroll = (int)Math.Round(wheel.Value); };
+                glow = new MotionChannel(listHost);
+                fade = new MotionChannel(listHost);
+                press = new MotionChannel(listHost);
                 listHost.Paint += PaintList;
                 listHost.MouseMove += (s, e) => {
                     int index = HitRow(e.Y);
-                    if (index != hot) { hot = index; listHost.Invalidate(); }
+                    Highlight(index);
                 };
-                listHost.MouseLeave += (s, e) => { hot = -1; listHost.Invalidate(); };
+                listHost.MouseLeave += (s, e) => { Highlight(-1); };
                 listHost.MouseDown += (s, e) => {
                     int index = HitRow(e.Y);
-                    if (index >= 0) { SelectRow(index); ActivateSelection(); }
+                    if (index >= 0)
+                    {
+                        SelectRow(index);
+                        press.Snap(1);
+                        press.To(0, Motion.PressMs);
+                        ActivateSelection();
+                    }
                 };
+                listHost.MouseWheel += PaletteWheel;
+                search.MouseWheel += PaletteWheel;
                 emptyLabel = new Label { Text = "No matching command. Parameter names, workspace aliases and actions are searchable.",
                     Dock = DockStyle.Bottom, Height = Ui.S(30), Font = Ui.Small, ForeColor = Ui.Warning,
                     BackColor = Ui.ScarDeep, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false, Visible = false };
@@ -1193,7 +1053,8 @@ namespace Fluxform
                     matched++;
                 }
                 selected = rows.Count == 0 ? -1 : FirstCommand(0);
-                scroll = 0;
+                wheel.Snap(0);
+                hot = cooling = -1;
                 emptyLabel.Visible = matched == 0;
                 listHost.Invalidate();
             }
@@ -1269,16 +1130,47 @@ namespace Fluxform
                     {
                         if (position < Ui.S(4)) scroll += position - Ui.S(4);
                         else if (position + h > listHost.Height - Ui.S(4)) scroll += position + h - (listHost.Height - Ui.S(4));
-                        scroll = Math.Max(0, scroll);
+                        wheel.Snap(Math.Max(0, scroll));
                         return;
                     }
                     position += h;
                 }
             }
 
+            private void PaletteWheel(object s, MouseEventArgs e)
+            {
+                int total = Ui.S(8);
+                foreach (var row in rows) total += RowHeight(row);
+                int max = Math.Max(0, total - listHost.Height + Ui.S(8));
+                wheel.To(Math.Max(0, Math.Min(max, (int)wheel.Target - e.Delta)), Motion.HoverMs);
+                listHost.Invalidate();
+                var handled = e as HandledMouseEventArgs;
+                if (handled != null) handled.Handled = true;
+            }
+
+            internal void TestInput(int kind)
+            {
+                if (kind==0)
+                {
+                    int y=0;
+                    while(y<listHost.Height && HitRow(y)<0) y++;
+                    typeof(Control).GetMethod("OnMouseDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                        .Invoke(listHost,new object[]{new MouseEventArgs(MouseButtons.Left,1,24,y,0)});
+                }
+                else PaletteKey(search,new KeyEventArgs(kind==2 ? Keys.Escape : Keys.Enter));
+            }
+
+            private void CompleteInstructionTip()
+            {
+                var bubble = instructionTip;
+                instructionTip = null;
+                if (bubble != null && !bubble.IsDisposed) bubble.FadeOutAndCloseDetached(owner);
+            }
+
             private void PaletteKey(object s, KeyEventArgs e)
             {
-                if (e.KeyCode == Keys.Escape) { Close(); e.SuppressKeyPress = true; }
+                if (closingPalette) { e.SuppressKeyPress = true; return; }
+                if (e.KeyCode == Keys.Escape) { closingPalette = true; e.SuppressKeyPress = true; CompleteInstructionTip(); Close(); }
                 else if (e.KeyCode == Keys.Enter) { ActivateSelection(); e.SuppressKeyPress = true; }
                 else if (e.KeyCode == Keys.Down) { MoveSelection(1); e.SuppressKeyPress = true; }
                 else if (e.KeyCode == Keys.Up) { MoveSelection(-1); e.SuppressKeyPress = true; }
@@ -1288,12 +1180,17 @@ namespace Fluxform
 
             private void ActivateSelection()
             {
+                if (closingPalette || IsDisposed || Disposing || owner.IsDisposed || owner.Disposing) return;
                 if (selected < 0 || selected >= rows.Count) return;
                 var command = rows[selected] as PaletteCommand;
                 if (command == null) return;
                 if (!command.Enabled) { listHost.Invalidate(); return; }
+                closingPalette = true;
+                CompleteInstructionTip();
+                ClosingSurface.Fade(this, owner, Opacity);
                 Close();
-                owner.BeginInvoke(new Action(command.Action));
+                if (!owner.IsDisposed && !owner.Disposing && owner.IsHandleCreated)
+                    owner.BeginInvoke(new Action(() => { if (!owner.IsDisposed && !owner.Disposing) command.Action(); }));
             }
 
             private void PaintList(object s, PaintEventArgs e)
@@ -1311,24 +1208,26 @@ namespace Fluxform
                         if (row is string)
                         {
                             TextRenderer.DrawText(g, ((string)row).ToUpperInvariant(), Ui.BrandSub,
-                                new Rectangle(Ui.S(14), position + Ui.S(8), width, h - Ui.S(8)), Ui.Gold,
+                                new Rectangle(Ui.S(14), position + Ui.S(8), width, h - Ui.S(8)), Ui.GoldDim,
                                 TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                         }
                         else
                         {
                             var command = (PaletteCommand)row;
-                            bool isSelected = i == selected, isHot = i == hot;
+                            bool isSelected = i == selected;
+                            double light = i == hot ? glow.Value : i == cooling ? fade.Value : 0;
                             var r = new Rectangle(Ui.S(8), position + 1, width, h - 2);
-                            if (isSelected || isHot)
+                            if (isSelected) r.Inflate(-(int)Math.Round(press.Value * Ui.S(3)), 0);
+                            if (isSelected || light > 0)
                                 using (var path = Ui.Rounded(r, Ui.S(7)))
                                 {
                                     if (isSelected)
                                         using (var brush = new LinearGradientBrush(r, Ui.Blend(Ui.CarbonRaised, Ui.Gold, .055), Ui.CarbonRaised, 90f))
                                             g.FillPath(brush, path);
-                                    else Ui.FillPath(g, path, Ui.Blend(Ui.Carbon, Ui.Spectral, .04));
+                                    else Ui.FillPath(g, path, Ui.Blend(Ui.ScarDeep, Ui.Spectral, .08 * light));
                                     if (isSelected) Ui.StrokePath(g, path, Ui.Blend(Prism.Edge, Ui.Gold, .4), 1f);
                                 }
-                            Color primary = command.Enabled ? (isSelected ? Ui.Gold : Ui.Spectral) : Ui.Faint;
+                            Color primary = command.Enabled ? (isSelected ? Ui.GoldDim : Ui.Spectral) : Ui.Faint;
                             int x = r.X + Ui.S(12);
                             var icon = command.Icon;
                             if (icon == FluxIcon.None)
@@ -1365,6 +1264,8 @@ namespace Fluxform
         private async Task VisualAudit(string outputFolder, string sizeSpec)
         {
             bool auditOriginalCuesExpanded = directorCuesExpanded;
+            voiceDevicesQueried = true;
+            voicePrewarmEnabled = false;
             try
             {
                 Directory.CreateDirectory(outputFolder);
@@ -1378,6 +1279,30 @@ namespace Fluxform
                 PlaceOnPrimary(requestedWidth, requestedHeight);
                 await Task.Delay(300);
                 var manifest = new List<object>();
+                Action<Control, string, string> surfaceShot = (control, name, note) => {
+                    string file = Path.Combine(outputFolder, name + ".png");
+                    control.Refresh();
+                    CaptureHandle(control.Handle, file);
+                    manifest.Add(new Dictionary<string, object> {
+                        { "state", name }, { "file", file }, { "note", note }, { "scale", Ui.Scale },
+                        { "compact", compactLayout }, { "motion_mode", Motion.Mode.ToString() } });
+                };
+                Func<Control, object> controlGeometry = control => {
+                    if (control == null) return null;
+                    float scale = Ui.Scale <= 0 ? 1f : Ui.Scale;
+                    return new Dictionary<string, object> {
+                        { "x", control.Left / scale }, { "y", control.Top / scale },
+                        { "width", control.Width / scale }, { "height", control.Height / scale },
+                        { "visible", control.Visible }
+                    };
+                };
+                Func<object> studioGeometry = () => new Dictionary<string, object> {
+                    { "bar", controlGeometry(studioBar) }, { "look_button", controlGeometry(lookButton) },
+                    { "camera", controlGeometry(cameraSelect) }, { "cue_toggle", controlGeometry(cueDeckToggle) },
+                    { "capture", controlGeometry(captureMetric) }, { "transform", controlGeometry(transformMetric) },
+                    { "output", controlGeometry(outputButton) }, { "output_menu", controlGeometry(outputMenuButton) },
+                    { "privacy_cut", controlGeometry(privacyCutControl) }, { "session", controlGeometry(sessionButton) }
+                };
                 Func<string, string, Task> shot = async (name, note) => {
                     LayoutShell();
                     Refresh();
@@ -1388,7 +1313,8 @@ namespace Fluxform
                         { "state", name }, { "file", file }, { "note", note },
                         { "client", ClientSize.Width + "x" + ClientSize.Height }, { "outer", Width + "x" + Height },
                         { "compact", compactLayout }, { "scale", Ui.Scale }, { "scale_simulated", Ui.ScaleSimulated },
-                        { "device_scale", Ui.DeviceScale }, { "chip", previewChip.Text }
+                        { "device_scale", Ui.DeviceScale }, { "chip", previewChip.Text },
+                        { "studio_footer", studioGeometry() }
                     });
                 };
                 // The included collection seeds into the isolated audit state exactly as on first run.
@@ -1437,14 +1363,204 @@ namespace Fluxform
                     directorCueIds[auditCue == 0 ? 0 : 3] = auditCues[auditCue].Record.Id;
                 Navigate("Studio");
                 await shot("studio-ready", "Returning user: camera, identity and Start camera visible; populated FLUX//DIRECTOR cues remain live while the rail is collapsed");
+                // State A is an operational composition, not the generated
+                // illustration's subject or pixels.  Start the authorized
+                // synthetic demo through the real session path and wait for a
+                // verified frame where the isolated dependency inventory permits.
+                Start(true);
+                var frameDeadline = DateTime.UtcNow.AddSeconds(90);
+                while (engine != null && !sessionHadFrame && DateTime.UtcNow < frameDeadline)
+                    await Task.Delay(500);
+                // A missing-dependency start deliberately routes to the setup
+                // workspace in production.  Composition evidence must return to
+                // Studio either way rather than inheriting that navigation.
+                Navigate("Studio");
+                await shot("studio-transforming", sessionHadFrame ?
+                    "State A: verified synthetic transformation with cue and voice rows hidden; uninterrupted video-only Studio" :
+                    "State A requested through the real synthetic path; no verified frame arrived before the bounded visual-audit deadline");
                 if (cueDeckToggle != null) cueDeckToggle.PerformClick();
                 await shot("studio-cues-expanded", "Studio cue-rail toggle used: FLUX//DIRECTOR cue tiles visible and the preview yields vertical space");
+                // Harness-only presenter fixture: production telemetry is not
+                // synthesized or intercepted here; the audit fills the same
+                // presentation snapshot the live presenter already owns so all
+                // four row combinations can be inspected at native resolution.
+                voiceStrip.SetPresentation(new VoiceStudioStrip.Presentation {
+                    Status = "Voice converting", Model = "Deffy", InputAvailable = true, OutputAvailable = true,
+                    InputDb = -18, OutputDb = -21, InputPeakDb = -7, OutputPeakDb = -9, LatencyMs = 84 });
+                voiceStripShown = true;
+                await shot("studio-cues-voice-expanded", "State B: eight DIRECTOR cues above the independent VOXTRIX row; the preview yields exactly both row heights");
                 if (cueDeckToggle != null) cueDeckToggle.PerformClick();
+                await shot("studio-voice-only", "VOXTRIX row without DIRECTOR cues: independent rows keep their own visibility and spacing");
+                // SYMMETRIX before/after comparison instrument: expand the section
+                // so the authored empty state enters the audited composition, then
+                // exercise the real capture and hold paths where verified output
+                // permits.  No state is synthesized — capture and hold run through
+                // the same operator entry points the buttons raise.
+                voiceStripShown = false;
+                if (symmetrixCompareToggle != null && !symmetrixCompareToggle.IsDisposed && !symmetrixCompareExpanded)
+                    symmetrixCompareToggle.PerformClick();
+                await Task.Delay(200);
+                if (lookScroll != null) lookScroll.ScrollTo(100000);
+                await shot("studio-symmetrix-compare-empty", "SYMMETRIX Before / After expanded: the empty instrument names the capture step and the privacy boundary");
+                if (symmetrixComparePanel != null && sessionHadFrame)
+                {
+                    // The audit session is synthetic, so capture MUST refuse here —
+                    // authored-before comparison of demo input would be dishonest
+                    // evidence.  These shots document that refusal surface and that
+                    // the reason wraps in full rather than clipping.
+                    CaptureSymmetrixCompareReference(symmetrixComparePanel);
+                    await Task.Delay(200);
+                    if (lookScroll != null) lookScroll.ScrollTo(100000);
+                    await shot("studio-symmetrix-compare-refused", "Capture correctly refuses synthetic/demo input through the real validation lattice; the refusal reason wraps in full");
+                }
+                // The comparison rendering itself (divider grip, before/after tags,
+                // rounded interior) cannot be evidenced through the synthetic
+                // session, so the audit composes the instrument offline: the REAL
+                // controller and panel, driven with a constructed-but-fully-valid
+                // facts snapshot and the authorized fixture art — the same
+                // presenter-fixture pattern the voice strip uses.  TryCapture and
+                // TryBeginHold validation run for real; only frame provenance is
+                // harness-constructed.
+                using (var compareProbe = new SymmetrixCompareController())
+                {
+                    Bitmap probeBefore = null, probeAfter = null;
+                    try
+                    {
+                        string probeFace = fixtures.Count == 0 ? null : fixtures[0];
+                        if (probeFace != null && File.Exists(probeFace))
+                        {
+                            using (var source = new Bitmap(probeFace))
+                            {
+                                probeBefore = new Bitmap(source, new Size(320, 240));
+                                probeAfter = new Bitmap(source, new Size(320, 240));
+                            }
+                        }
+                        else
+                        {
+                            probeBefore = new Bitmap(320, 240);
+                            probeAfter = new Bitmap(320, 240);
+                            using (var g = Graphics.FromImage(probeBefore)) g.Clear(Color.FromArgb(112, 118, 124));
+                            using (var g = Graphics.FromImage(probeAfter)) g.Clear(Color.FromArgb(112, 118, 124));
+                        }
+                        // The after side shifts warm-dark so the divider comparison
+                        // reads as a treatment difference rather than two copies.
+                        // Ownership of the warmed bitmap transfers to probeAfter
+                        // (disposed in the finally below) — a using here would
+                        // dispose it out from under the comparison.
+                        var warm = new Bitmap(probeAfter.Width, probeAfter.Height);
+                        using (var g = Graphics.FromImage(warm))
+                        {
+                            var matrix = new System.Drawing.Imaging.ColorMatrix(new[] {
+                                new[] { 1.08f, 0f, 0f, 0f, 0f },
+                                new[] { 0f, 0.97f, 0f, 0f, 0f },
+                                new[] { 0f, 0f, 0.82f, 0f, 0f },
+                                new[] { 0f, 0f, 0f, 1f, 0f },
+                                new[] { 0f, 0f, 0f, 0f, 1f } });
+                            var attributes = new System.Drawing.Imaging.ImageAttributes();
+                            attributes.SetColorMatrix(matrix);
+                            g.DrawImage(probeAfter, new Rectangle(0, 0, warm.Width, warm.Height),
+                                0, 0, probeAfter.Width, probeAfter.Height, GraphicsUnit.Pixel, attributes);
+                        }
+                        probeAfter.Dispose();
+                        probeAfter = warm;
+                        Func<Bitmap, SymmetrixCompareFrameFacts> probeFacts = bitmap => {
+                            long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                            long future = now + System.Diagnostics.Stopwatch.Frequency * 30;
+                            return new SymmetrixCompareFrameFacts {
+                                Bitmap = bitmap, BitmapCurrent = true, EngineRunning = true, SameEngineSession = true,
+                                Applying = false, HeldFrame = false, PassthroughFrame = false, ManualCameraFrame = false,
+                                SyntheticOrDemo = false, IdentityTransition = false, ProgramBlack = false,
+                                UncertainOutput = false, VerifiedOutput = true, RequireAcknowledgement = true,
+                                NowQpc = now, FrameDeadlineQpc = future, CaptureDeadlineQpc = future,
+                                FrameSequence = 42, FrameGeneration = 3, ExpectedFrameGeneration = 3,
+                                FrameRevision = 7, RequestedRevision = 7, AppliedRevision = 7,
+                                AvatarGeneration = 2, ExpectedAvatarGeneration = 2
+                            };
+                        };
+                        string probeError;
+                        bool probeCaptured = compareProbe.TryCapture(probeFacts(probeBefore), out probeError);
+                        bool probeHeld = probeCaptured && compareProbe.TryBeginHold(probeFacts(probeAfter), out probeError);
+                        // After-side payload: top-down BGR rows exactly as the live
+                        // verified-output events carry them.
+                        byte[] probePayload;
+                        using (var locked = new Bitmap(probeAfter.Width, probeAfter.Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                        {
+                            using (var g = Graphics.FromImage(locked))
+                                g.DrawImageUnscaled(probeAfter, 0, 0);
+                            var area = new Rectangle(0, 0, locked.Width, locked.Height);
+                            var bits = locked.LockBits(area, System.Drawing.Imaging.ImageLockMode.ReadOnly,
+                                System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                            try
+                            {
+                                probePayload = new byte[locked.Width * 3 * locked.Height];
+                                int rowBytes = locked.Width * 3;
+                                for (int y = 0; y < locked.Height; y++)
+                                    System.Runtime.InteropServices.Marshal.Copy(bits.Scan0 + y * bits.Stride, probePayload, y * rowBytes, rowBytes);
+                            }
+                            finally { locked.UnlockBits(bits); }
+                        }
+                        var probeEvent = new ProgramOutputEvent {
+                            Kind = ProgramOutputEventKind.Present, Width = probeAfter.Width, Height = probeAfter.Height,
+                            Stride = probeAfter.Width * 3, PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                            Payload = probePayload, Sequence = 42, PayloadHash = "audit-fixture",
+                            Held = false, Passthrough = false, ManualCamera = false };
+                        if (probeCaptured)
+                        {
+                            Color probeTone = Materials.BaseTone(MaterialKind.BrushedPanel);
+                            using (var instrument = new SymmetrixComparePanel(compareProbe, () => probeEvent) {
+                                Width = Math.Max(Ui.S(190), symmetrixInspectorRowWidth), Height = Ui.S(224) })
+                            using (var host = new Form {
+                                FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual,
+                                BackColor = probeTone, ShowInTaskbar = false,
+                                Width = instrument.Width + Ui.S(24), Height = instrument.Height + Ui.S(24) })
+                            {
+                                host.Location = new Point(Math.Max(0, Left + 40), Math.Max(0, Top + 60));
+                                instrument.Location = new Point(Ui.S(12), Ui.S(12));
+                                host.Controls.Add(instrument);
+                                host.Show(this);
+                                instrument.SetCompareState(true, false, "Before reference is ready.");
+                                await Task.Delay(300);
+                                string readyFile = Path.Combine(outputFolder, "symmetrix-instrument-ready.png");
+                                CaptureHandle(host.Handle, readyFile);
+                                manifest.Add(new Dictionary<string, object> {
+                                    { "state", "symmetrix-instrument-ready" }, { "file", readyFile },
+                                    { "note", "Offline instrument composition: reference captured through the real controller validation; idle state names the hold interaction" },
+                                    { "scale", Ui.Scale } });
+                                if (probeHeld)
+                                {
+                                    instrument.SetCompareState(true, true, "Comparing the frozen before reference with current verified output.");
+                                    await Task.Delay(300);
+                                    string holdFile = Path.Combine(outputFolder, "symmetrix-instrument-holding.png");
+                                    CaptureHandle(host.Handle, holdFile);
+                                    manifest.Add(new Dictionary<string, object> {
+                                        { "state", "symmetrix-instrument-holding" }, { "file", holdFile },
+                                        { "note", "Offline instrument composition: real controller hold render — frozen before beside current after, divider grip, stage tags, rounded interior" },
+                                        { "scale", Ui.Scale } });
+                                    compareProbe.EndHold();
+                                }
+                                host.Close();
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        if (probeBefore != null) probeBefore.Dispose();
+                        if (probeAfter != null) probeAfter.Dispose();
+                    }
+                }
+                SetLookInspectorCollapsed(true);
+                await shot("studio-look-collapsed", "Your look collapsed for this UI session: the live result reclaims the inspector width and the footer exposes the restore control");
+                SetLookInspectorCollapsed(false);
+                if (engine != null)
+                {
+                    Stop();
+                    await Task.Delay(700);
+                }
                 Navigate("Avatars");
                 await shot("edit-face-source", "Edit look › Face source");
                 refinementRegion = "Face shape";
                 Navigate("Refinement");
-                var jaw = right.Controls.OfType<PrecisionControl>().FirstOrDefault(c => c.ParameterKey == "jaw_width");
+                var jaw = DescendantControls<PrecisionControl>(right).FirstOrDefault(c => c.ParameterKey == "jaw_width");
                 if (jaw != null) jaw.Focus();
                 await Task.Delay(250);
                 await shot("edit-refinement-anatomy", "Edit look › Refinement, keyboard focus on Jaw width");
@@ -1475,7 +1591,7 @@ namespace Fluxform
                 // the sequence proves the transition is temporal, not a state snap.
                 refinementRegion = "Face shape";
                 Navigate("Refinement");
-                var motionTarget = right.Controls.OfType<PrecisionControl>().FirstOrDefault(c => c.ParameterKey == "chin_length");
+                var motionTarget = DescendantControls<PrecisionControl>(right).FirstOrDefault(c => c.ParameterKey == "chin_length");
                 var motionClock = System.Diagnostics.Stopwatch.StartNew();
                 if (motionTarget != null) motionTarget.Focus();
                 // Instrumented evidence, not just frames: the MotionChannel value is
@@ -1521,6 +1637,55 @@ namespace Fluxform
                 await shot("identities-no-match", "Search with no results");
                 identitySearch = "";
                 RefreshWardrobe();
+                if (RenderStudioAvailable)
+                {
+                    Navigate(DestRender);
+                    await Task.Delay(350);
+                    for (int i = 0; renderBusy && i < 60; i++) await Task.Delay(50);
+                    await shot("render-studio", "Render Studio job selection and queue surface");
+                    if (renderQueue.Items.Count == 0)
+                    {
+                        string previousStatus = renderStatus.Text;
+                        try
+                        {
+                            string[] phases = { "running", "queued", "paused", "completed", "failed", "canceled" };
+                            string[] names = { "Dusk", "Arc", "Prism", "First light", "Midnight", "Reflection" };
+                            int[] frames = { 274, 0, 186, 1440, 48, 32 };
+                            for (int i = 0; i < phases.Length; i++)
+                                renderQueue.Items.Add(new Dictionary<string, object> {
+                                    { "destination", names[i] + ".mp4" }, { "state", phases[i] },
+                                    { "workflow", i % 2 == 0 ? "transform" : "restore" },
+                                    { "display_identity", i % 2 == 0 ? "LYRA" : "—" }, { "committed", frames[i] } });
+                            RenderUpdateQueueEmpty();
+                            renderQueue.SelectedIndex = 0;
+                            renderStatus.Text = "Queue preview  ·  Sample exports";
+                            LayoutShell();
+                            if (renderQueue.ItemHeight > renderQueue.ClientSize.Height ||
+                                renderQueueHeader.Bottom > renderQueue.Top)
+                                throw new InvalidOperationException("Render queue clips its first job at " + renderQueue.Bounds);
+                            surfaceShot(this, "render-studio-jobs", "Presentation fixtures only. No job submitted.");
+                        }
+                        finally
+                        {
+                            renderQueue.ClearItems();
+                            RenderUpdateQueueEmpty();
+                            renderStatus.Text = previousStatus;
+                            RenderButtons();
+                        }
+                    }
+                    // A real popup closes on focus loss. Capture its own window in
+                    // this UI turn, before an unrelated activation can dismiss it.
+                    using (var popup = renderWorkflow.OpenPopupAt(renderWorkflow, false))
+                    {
+                        if (popup == null || popup.IsDisposed || !popup.Visible ||
+                            !popup.Controls.OfType<FluxList>().Any(list => list.Items.Count > 0))
+                            throw new InvalidOperationException("Workflow picker did not open with a populated list.");
+                        renderWorkflow.PopupEntrance.Complete();
+                        popup.Refresh();
+                        surfaceShot(popup, "dropdown-popup-open", "Workflow picker with owner-drawn selection");
+                        popup.Close();
+                    }
+                }
                 Navigate("Voice");
                 await Task.Delay(400);
                 await shot("voice", "Voice destination (" + (VoiceRuntimeProblem() == null ? "add-on present" : "add-on absent") + ")");
@@ -1535,7 +1700,16 @@ namespace Fluxform
                     voiceTuningSimple = false;
                     voiceAdvancedOpen = true;
                     RebuildVoiceTuning(false);
+                    if (compactLayout && !sheetOpen) ToggleSheet();
                     await shot("voice-advanced", "Voice tuning advanced detail with expert settings expanded");
+                    var calibration = voiceTuningContent.Controls.Cast<Control>().FirstOrDefault(c => c.Text == "Calibration");
+                    if (calibration != null)
+                    {
+                        voiceTuningScroll.FitContent();
+                        voiceTuningScroll.ScrollTo(Math.Max(0, calibration.Top - Ui.S(8)));
+                        await shot("voice-calibration", "Calibration and static comparison actions");
+                        voiceTuningScroll.ResetScroll();
+                    }
                     voiceTuningSimple = true;
                     voiceAdvancedOpen = false;
                     RebuildVoiceTuning(false);
@@ -1567,6 +1741,14 @@ namespace Fluxform
                     Navigate(SectionPage(section));
                     await shot("settings-" + section.ToLowerInvariant().Replace(' ', '-'),
                         section == "Performance" ? "Settings › Performance — populated TEMPO validation fixture" : "Settings › " + section);
+                    if (section == "Interface")
+                    {
+                        var reduce = right.Controls.OfType<FluxDropdown>().Single(row => row.AccessibleName == "Interface motion");
+                        rightScroll.FitContent();
+                        rightScroll.ScrollTo(Math.Max(0, reduce.Top - Ui.S(86)));
+                        await shot("settings-motion", "Motion, layout and first-use tips");
+                        rightScroll.ResetScroll();
+                    }
                 }
                 metrics = visualMetricsBackup;
                 // Destination-selection motion evidence.  These are genuine frames
@@ -1593,6 +1775,86 @@ namespace Fluxform
                 snap("motion-destination-t105", "Destination selection 105 ms after navigation");
                 await Task.Delay(110);
                 snap("motion-destination-t215", "Destination selection 215 ms after navigation — settled");
+                noticeQueue.Clear();
+                notice.Dismiss();
+                ShowNotice("Choose an identity to inspect its saved appearance and voice settings.", false);
+                LayoutShell();
+                notice.Entrance.Complete();
+                snap("notice-toast-visible", "Notice above the active workspace");
+                notice.Dismiss();
+                using (var prompt = new FluxInputDialog("Save identity", "Identity name", "Use a recognizable wardrobe name.",
+                    "LYRA", "Save identity", IdentityStore.NormalizeName, new FluxToggleRow { Text = "Include voice settings", Checked = true }))
+                {
+                    prompt.Show(this);
+                    await Task.Delay(320);
+                    surfaceShot(prompt, "identity-name-prompt", "Shared input well, optional toggle and action row");
+                    prompt.Close();
+                }
+                using (var wizard = new FirstTransformationWizard(this))
+                {
+                    wizard.Show(this);
+                    await Task.Delay(350);
+                    var actionBounds = wizard.RectangleToClient(wizard.next.RectangleToScreen(wizard.next.ClientRectangle));
+                    if (!wizard.ClientRectangle.Contains(actionBounds) || wizard.Region == null ||
+                        !wizard.Region.IsVisible(actionBounds.Right - 1, actionBounds.Bottom - 1))
+                        throw new InvalidOperationException("Wizard region clipped the action row.");
+                    string[] onboardingShots = { "onboarding-welcome", "onboarding-environment", "onboarding-models",
+                        "onboarding-camera", "onboarding-appearance", "onboarding-output" };
+                    for (int onboardingStep = 0; onboardingStep < onboardingShots.Length; onboardingStep++)
+                    {
+                        if (onboardingStep > 0)
+                        {
+                            // Prime the state each step guards on so the walk
+                            // captures every page: a camera for step three, a
+                            // GENESIS portrait for the appearance gate.
+                            if (onboardingStep == 4 && string.IsNullOrEmpty(avatar) && GenesisCatalog.Definitions.Length != 0)
+                            {
+                                string genesis = IdentityStore.ResolveReference(root, GenesisCatalog.Definitions[0].AssetReference);
+                                if (System.IO.File.Exists(genesis)) avatar = genesis;
+                            }
+                            wizard.next.PerformClick();
+                            if (onboardingStep == 1)
+                            {
+                                var layer = DescendantControls<WizardStepTransition>(wizard).FirstOrDefault();
+                                var rail = DescendantControls<StepRail>(wizard).Single();
+                                if (Motion.InteractionEnabled && layer == null)
+                                    throw new InvalidOperationException("Wizard step did not capture its outgoing page.");
+                                // Deterministic samples. PrintWindow latency is not animation time.
+                                int priorSample = 0;
+                                foreach (int ms in new[] { 35, 105, 215 })
+                                {
+                                    if (layer != null) layer.Phase.Advance(ms - priorSample);
+                                    rail.Position.Advance(ms - priorSample);
+                                    rail.Settle.Advance(ms - priorSample);
+                                    surfaceShot(wizard, "motion-wizard-t" + ms, "Wizard channels advanced to " + ms + " ms");
+                                    priorSample = ms;
+                                }
+                            }
+                            await Task.Delay(350);
+                        }
+                        string file = Path.Combine(outputFolder, onboardingShots[onboardingStep] + ".png");
+                        CaptureHandle(wizard.Handle, file);
+                        manifest.Add(new Dictionary<string, object> {
+                            { "state", onboardingShots[onboardingStep] }, { "file", file },
+                            { "note", "First Transformation guided setup step " + (onboardingStep + 1) },
+                            { "compact", compactLayout }, { "scale", Ui.Scale } });
+                    }
+                    wizard.Close();
+                }
+                MotionMode originalMotion = Motion.Mode;
+                try
+                {
+                    Motion.ApplyMode(MotionMode.Static);
+                    using (var wizard = new FirstTransformationWizard(this))
+                    {
+                        wizard.Show(this);
+                        wizard.next.PerformClick();
+                        if (DescendantControls<WizardStepTransition>(wizard).Any()) throw new InvalidOperationException("Static retained a wizard layer.");
+                        surfaceShot(wizard, "motion-wizard-static", "Immediate first step change in Static mode");
+                        wizard.Close();
+                    }
+                }
+                finally { Motion.ApplyMode(originalMotion); }
                 using (var palette = BuildCommandPaletteForm())
                 {
                     palette.Show(this);
@@ -1677,6 +1939,8 @@ namespace Fluxform
             }
             finally
             {
+                voiceStripShown = false;
+                if (lookInspectorCollapsed) lookInspectorCollapsed = false;
                 if (directorCuesExpanded != auditOriginalCuesExpanded)
                 {
                     directorCuesExpanded = auditOriginalCuesExpanded;

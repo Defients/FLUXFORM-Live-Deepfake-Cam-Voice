@@ -71,6 +71,46 @@ def main():
         results.append({"test": name, "passed": bool(ok), "detail": detail})
         print(("PASS " if ok else "FAIL ") + name + (" — " + str(detail)[:160] if detail else ""))
 
+    cache_probe_code = r'''
+import importlib.util
+import os
+import sys
+
+for key in ("NUMBA_CACHE_DIR", "FLUXFORM_NUMBA_CACHE_DIR"):
+    os.environ.pop(key, None)
+spec = importlib.util.spec_from_file_location("rvc_worker_under_test", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+print(os.environ.get("NUMBA_CACHE_DIR", ""))
+'''
+    cache_probe = subprocess.run(
+        [str(args.python), "-I", "-c", cache_probe_code, str(args.worker)],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20,
+    )
+    cache_value = cache_probe.stdout.strip().splitlines()[-1] if cache_probe.stdout.strip() else ""
+    cache_path = pathlib.Path(cache_value) if cache_value else None
+    inside_worker = False
+    if cache_path is not None:
+        try:
+            cache_path.resolve().relative_to(args.worker.resolve().parent)
+            inside_worker = True
+        except (OSError, ValueError):
+            inside_worker = False
+    cache_ok = (
+        cache_probe.returncode == 0
+        and cache_path is not None
+        and cache_path.is_absolute()
+        and cache_path.name == "numba-cache"
+        and cache_path.parent.name == "voxtrix"
+        and cache_path.parent.parent.name.lower() == "fluxform"
+        and not inside_worker
+    )
+    check(
+        "worker relocates numba cache outside installation tree",
+        cache_ok,
+        "path=" + (cache_value or "<empty>") + " stderr=" + cache_probe.stderr.strip()[:120],
+    )
+
     proc = subprocess.Popen(
         [str(args.host)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, bufsize=1,

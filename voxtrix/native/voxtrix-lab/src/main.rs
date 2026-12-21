@@ -6,6 +6,9 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Instant;
 
+#[cfg(feature = "dfn")]
+mod dfbench;
+
 #[derive(Serialize)]
 struct BenchReport {
     blocks: usize,
@@ -102,6 +105,21 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        "dfbench" => {
+            #[cfg(feature = "dfn")]
+            match dfbench::dfbench(&args[2..]) {
+                Ok(report) => println!("{report}"),
+                Err(error) => {
+                    eprintln!("dfbench failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+            #[cfg(not(feature = "dfn"))]
+            {
+                eprintln!("dfbench requires: cargo run -p voxtrix-lab --release --features dfn -- dfbench ...");
+                std::process::exit(2);
+            }
+        }
         other => {
             eprintln!("unknown command: {other}");
             std::process::exit(2);
@@ -315,3 +333,4 @@ fn neural_render(args: &[String]) -> Result<String, String> {
     };
     serde_json::to_string_pretty(&report).map_err(|e| e.to_string())
 }
+

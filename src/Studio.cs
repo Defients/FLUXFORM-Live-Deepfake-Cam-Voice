@@ -33,6 +33,7 @@ namespace Fluxform
         }
         private string guiSchedulerNote;
         private long heldSince;
+        private string holdReason;
         // Benchmark-only observer invoked synchronously when a complete row is
         // materialized.  Long-running evidence can therefore stream to disk
         // without forcing metricHistory to grow beyond the interactive bound.
@@ -125,6 +126,7 @@ namespace Fluxform
         private void Start(bool generated)
         {
             if (engine != null || querying) return;
+            if (RenderYieldForLive(() => Start(generated))) return;
             if (!generated && camera == null)
             {
                 SetStatus("Choose a camera before starting. Use the camera selector in Studio.", true);
@@ -164,13 +166,14 @@ namespace Fluxform
                 if (output != null) engine.AttachCleanOutput(output);
                 engine.SetOutputPolicy(outputPolicy, continuityHoldMs);
                 synthetic = generated;
+                var applied = geometry;
                 if (generated && Profiles.Geometry.All(key => Profiles.GetInt(geometry, key) == 0))
                 {
-                    geometry["jaw_width"] = -32;
-                    geometry["eye_height"] = 25;
-                    Title();
+                    applied = Profiles.Clone(geometry);
+                    applied["jaw_width"] = -32;
+                    applied["eye_height"] = 25;
                 }
-                engine.Apply(geometry);
+                engine.Apply(applied);
                 metrics = null;
                 guiFrames = cleanFrames = metricsUpdates = 0;
                 displayExpired = displayDecodeFailed = 0;
@@ -195,11 +198,79 @@ namespace Fluxform
             }
         }
 
+        // Bounded warm-restart budget.  The count resets only on a verified
+        // frame (proof the relaunched worker is genuinely healthy), so a crash
+        // loop exhausts exactly WarmRestartMax relaunches no matter how fast it
+        // spins; slowness is never death — the relaunch simply waits through
+        // the same model load a manual start would.  Harnesses pin the budget
+        // to zero when they exercise the legacy death-is-final fault path.
+        internal static int WarmRestartMax = 2;
+        private int warmRestartAttempts;
+
+        // Relaunches the visual worker after proven death with the session's
+        // own parameters.  Returns false when the relaunch itself cannot even
+        // be constructed — the caller then takes the ordinary fault path.
+        // Output stays black until the first verified frame of the new worker;
+        // nothing about the dead process (held frames, bypass states) survives.
+        private bool TryWarmRestart()
+        {
+            var dead = engine;
+            try
+            {
+                warmRestartAttempts++;
+                engine = null;
+                if (dead != null)
+                {
+                    dead.FrameReady -= QueueFrameUpdate;
+                    dead.Dispose();
+                }
+                manualCameraBypass = false;
+                DisarmSplitCompareForSessionChange();
+                heldSince = 0;
+                holdReason = null;
+                engine = OpenEngine(synthetic ? "synthetic" : "replace");
+                engine.FrameReady += QueueFrameUpdate;
+                if (output != null) engine.AttachCleanOutput(output);
+                engine.SetOutputPolicy(outputPolicy, continuityHoldMs);
+                RefreshCleanOutputSuppression();
+                engine.Apply(geometry);
+                Clear("The transformation engine stopped — restarting automatically (" +
+                    warmRestartAttempts + " of " + WarmRestartMax + "). Output returns on the next verified frame.");
+                return true;
+            }
+            catch (Exception)
+            {
+                var failed = engine;
+                engine = null;
+                if (failed != null)
+                {
+                    failed.FrameReady -= QueueFrameUpdate;
+                    try { failed.Dispose(); } catch (Exception) { }
+                }
+                return false;
+            }
+        }
+
+        private void ResetPrivacyCutForVisualSessionStop()
+        {
+            if (!privacyCut) return;
+            privacyCut = false;
+            // Ending the visual session is the documented end of the
+            // session-scoped cut, but the voice host holds its own chain state.
+            // Push the cleared effective mute back to that host so the
+            // operator-visible state and the audio path cannot diverge, and
+            // record that this was a session reset rather than a Ctrl+M release.
+            VoiceApplyLive();
+            VoiceAudit.Log("privacy_cut_reset", "cause", "visual_session_stop");
+        }
+
         private void Stop()
         {
             applyClock.Stop();
             applying = false;
             manualCameraBypass = false;
+            ResetPrivacyCutForVisualSessionStop();
+            warmRestartAttempts = 0;
             DisarmSplitCompareForSessionChange();
             identityApplyPending = false;
             identityAvatarChangePending = false;
@@ -236,11 +307,24 @@ namespace Fluxform
             UpdateIdentityMeasurement();
             if (identityWasPending != identityApplyPending) RefreshContextChips();
             if (engine == null) return;
+            engine.IdentityKey = activeIdentity != null ? activeIdentity.Id : null;
             Engine.Snapshot packet = engine.Poll();
             if (packet.Error != null || packet.Exited)
             {
                 if (packet.NewFrame != null) packet.NewFrame.ReleasePooled();
                 string fault = packet.Error ?? "The engine exited. Output is black.";
+                // Warm restart: a proven-dead visual worker is relaunched in
+                // place instead of ending the show.  Death still fails closed —
+                // the engine reader already cleared the clean output, no held
+                // frame survives across the process boundary, and the next
+                // verified frame is the first thing allowed back on the wire.
+                // Retries are capped; exhausting them is the operator-visible
+                // fault the session used to hit immediately.
+                if (warmRestartAttempts < WarmRestartMax && TryWarmRestart())
+                {
+                    inSessionPoll = false;
+                    return;
+                }
                 Stop();
                 OnSessionFault(fault);
                 inSessionPoll = false;
@@ -249,10 +333,13 @@ namespace Fluxform
                 return;
             }
             long now = Stopwatch.GetTimestamp();
-            bool holdable = !synthetic && (packet.State == "Tracking lost" ||
-                packet.State == "No verified face replacement");
-            if (!holdable) heldSince = 0;
-            else if (heldSince == 0) heldSince = now;
+            bool holdable = !synthetic && HoldableState.Is(packet.State);
+            if (!holdable) { heldSince = 0; holdReason = null; }
+            else
+            {
+                if (heldSince == 0) heldSince = now;
+                holdReason = packet.State;
+            }
             // Strict never holds.  Balanced may retain the already verified
             // frame only until its original capture-derived 300 ms deadline;
             // it must never extend that deadline.  Continuity is bounded from
@@ -260,21 +347,24 @@ namespace Fluxform
             long originalFrameDeadline = lastCaptureDeadline;
             long holdUntil = outputPolicy == OutputPolicy.Continuity && heldSince != 0
                 ? heldSince + continuityHoldMs * Stopwatch.Frequency / 1000
-                : outputPolicy == OutputPolicy.Persistent && heldSince != 0 ? long.MaxValue
+                : (outputPolicy == OutputPolicy.Persistent || outputPolicy == OutputPolicy.Adaptive) && heldSince != 0 ? long.MaxValue
                 : outputPolicy == OutputPolicy.Balanced ? originalFrameDeadline : 0;
             bool hold = !identityPreviewTransitionActive && !applying && packet.Black && holdable &&
                 preview.Frame != null && now < holdUntil;
             if (hold)
             {
-                if (outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent)
+                if (outputPolicy == OutputPolicy.Continuity || outputPolicy == OutputPolicy.Persistent ||
+                    outputPolicy == OutputPolicy.Adaptive)
                     frameUntil = preview.FrameUntil = holdUntil;
                 // Balanced deliberately leaves frameUntil/preview.FrameUntil
                 // unchanged: the original capture+300 ms deadline is invariant.
                 preview.IsHeldFrame = true;
                 if (output != null) output.HoldUntil(holdUntil);
+                string holdCause = HoldCauseText(packet.State);
                 SetStatus(outputPolicy == OutputPolicy.Continuity
-                    ? "Tracking lost - continuity hold" : outputPolicy == OutputPolicy.Persistent
-                    ? "Tracking lost - persistent verified-frame hold" : "Tracking lost - holding last verified frame", false);
+                    ? holdCause + " - continuity hold" : outputPolicy == OutputPolicy.Persistent
+                    ? holdCause + " - persistent verified-frame hold" : outputPolicy == OutputPolicy.Adaptive
+                    ? holdCause + " - adaptive hold" : holdCause + " - holding last verified frame", false);
             }
             else if (identityVisualTransitionActive && packet.Black)
             {
@@ -408,6 +498,14 @@ namespace Fluxform
         private string Metric(string key)
         {
             return metrics == null || !metrics.ContainsKey(key) || metrics[key] == null ? "—" : Convert.ToDouble(metrics[key], CultureInfo.InvariantCulture).ToString("F1");
+        }
+
+        // FLUX//WITNESS instrumentation values are ratios/similarities where
+        // one decimal is meaningless; three decimals are honest about the
+        // resolution actually available.
+        private string MetricFine(string key)
+        {
+            return metrics == null || !metrics.ContainsKey(key) || metrics[key] == null ? "—" : Convert.ToDouble(metrics[key], CultureInfo.InvariantCulture).ToString("F3");
         }
 
         private string TransformFpsMetric()
@@ -560,7 +658,7 @@ namespace Fluxform
                 transferMs = packet.TransferAge;
                 studioAgeMs = packet.Age + (acceptedAt - packet.Received) * 1000.0 / Stopwatch.Frequency;
                 displayAges.Add(studioAgeMs);
-                long presentationDeadline = outputPolicy == OutputPolicy.Persistent ? long.MaxValue : deadline;
+                long presentationDeadline = outputPolicy == OutputPolicy.Persistent || outputPolicy == OutputPolicy.Adaptive ? long.MaxValue : deadline;
                 lastCaptureDeadline = deadline;
                 frameUntil = presentationDeadline;
                 long sequence = packet.Sequence;
@@ -594,9 +692,11 @@ namespace Fluxform
                 }
                 guiFrames++;
                 sessionHadFrame = true;
+                warmRestartAttempts = 0;
                 packet.ReleasePooled();
                 SetStatus(manualCamera ? "Camera comparison — transformation off" :
-                    passthrough ? "Live camera passthrough — tracking lost" :
+                    passthrough ? (outputPolicy == OutputPolicy.Adaptive
+                        ? "Live camera — no face in frame" : "Live camera passthrough — tracking lost") :
                     synthetic || replayWorker != null ? "Generated input • no camera access" : "Transformed output", false);
             }
             finally
@@ -638,16 +738,14 @@ namespace Fluxform
                 {
                     if (captured == null)
                     {
-                        MessageBox.Show(this, "A fresh live output frame is not available yet. Start the camera or demo and try again when the output is visible.",
-                            "FLUXFORM Screenshot", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        FluxDialog.Inform(this, "FLUXFORM Screenshot", "A fresh live output frame is not available yet. Start the camera or demo and try again when the output is visible.", FluxIcon.Info);
                         return;
                     }
                     string kind = preview.IsManualCameraFrame ? "camera-comparison" : preview.IsPassthroughFrame ? "passthrough" : "transformed";
-                    using (var dialog = new SaveFileDialog {
+                    using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) {
                         Title = "Save native-resolution screenshot",
                         Filter = "PNG image (*.png)|*.png", DefaultExt = "png", AddExtension = true,
-                        OverwritePrompt = true, RestoreDirectory = true,
-                        FileName = "FLUXFORM-" + kind + "-" + captured.Width + "x" + captured.Height + "-" +
+                        OverwritePrompt = true, FileName = "FLUXFORM-" + kind + "-" + captured.Width + "x" + captured.Height + "-" +
                             DateTime.Now.ToString("yyyyMMdd-HHmmss-fff", CultureInfo.InvariantCulture) + ".png"
                     })
                     {
@@ -672,8 +770,7 @@ namespace Fluxform
             }
             catch (Exception error)
             {
-                MessageBox.Show(this, "Could not save the screenshot: " + error.Message,
-                    "FLUXFORM Screenshot", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FluxDialog.Inform(this, "FLUXFORM Screenshot", "Could not save the screenshot: " + error.Message, FluxIcon.Error);
             }
             finally { savingLiveScreenshot = false; }
         }
@@ -682,6 +779,7 @@ namespace Fluxform
         {
             identityPreviewTransitionActive = false;
             heldSince = 0;
+            holdReason = null;
             preview.IsPassthroughFrame = false;
             preview.IsManualCameraFrame = false;
             bool changed = preview.Caption != reason;
@@ -696,13 +794,14 @@ namespace Fluxform
             identityVisualTransitionActive = false;
             identityPreviewTransitionActive = false;
             heldSince = 0;
+            holdReason = null;
             preview.IsPassthroughFrame = false;
             preview.IsManualCameraFrame = false;
             bool changed = preview.Caption != reason;
             preview.Caption = reason;
             if (preview.Frame != null) preview.ClearSurface();
             else if (changed) preview.Invalidate();
-            if (output != null && (output.HasFrame || changed)) output.ClearImmediate();
+            if (output != null && (output.HasProgramFrame || changed)) output.ClearImmediate(ProgramOutputBlackReason.OutputInvalidated);
             SetStatus(reason, error);
         }
 
@@ -718,7 +817,7 @@ namespace Fluxform
             }
             bool liveCameraActive = preview.IsPassthroughFrame ||
                 output != null && output.IsPassthroughFrame;
-            if (policy != OutputPolicy.Passthrough && liveCameraActive)
+            if (policy != OutputPolicy.Passthrough && policy != OutputPolicy.Adaptive && liveCameraActive)
             {
                 Clear("Tracking lost", false);
                 return;
@@ -731,7 +830,7 @@ namespace Fluxform
             long now = Stopwatch.GetTimestamp();
             long holdUntil = policy == OutputPolicy.Continuity
                 ? heldSince + continuityHoldMs * Stopwatch.Frequency / 1000
-                : policy == OutputPolicy.Persistent ? long.MaxValue
+                : policy == OutputPolicy.Persistent || policy == OutputPolicy.Adaptive ? long.MaxValue
                 : policy == OutputPolicy.Balanced ? lastCaptureDeadline : 0;
             if (policy == OutputPolicy.Strict || now >= holdUntil)
             {
@@ -740,9 +839,11 @@ namespace Fluxform
             }
             frameUntil = preview.FrameUntil = policy == OutputPolicy.Balanced ? lastCaptureDeadline : holdUntil;
             preview.IsHeldFrame = true;
+            string policyHoldCause = HoldCauseText(holdReason);
             SetStatus(policy == OutputPolicy.Continuity
-                ? "Tracking lost - continuity hold" : policy == OutputPolicy.Persistent
-                ? "Tracking lost - persistent verified-frame hold" : "Tracking lost - holding last verified frame", false);
+                ? policyHoldCause + " - continuity hold" : policy == OutputPolicy.Persistent
+                ? policyHoldCause + " - persistent verified-frame hold" : policy == OutputPolicy.Adaptive
+                ? policyHoldCause + " - adaptive hold" : policyHoldCause + " - holding last verified frame", false);
         }
 
         private void HoldSoftRevisionOutput()
@@ -752,15 +853,16 @@ namespace Fluxform
             // neither may extend their original capture+300 ms deadline.  Only
             // the explicit Continuity and Persistent policies may relax that
             // deadline, always visibly marked as held.
-            if (outputPolicy != OutputPolicy.Continuity && outputPolicy != OutputPolicy.Persistent) return;
-            long holdUntil = outputPolicy == OutputPolicy.Persistent ? long.MaxValue :
+            if (outputPolicy != OutputPolicy.Continuity && outputPolicy != OutputPolicy.Persistent &&
+                outputPolicy != OutputPolicy.Adaptive) return;
+            long holdUntil = outputPolicy == OutputPolicy.Persistent || outputPolicy == OutputPolicy.Adaptive ? long.MaxValue :
                 Stopwatch.GetTimestamp() + continuityHoldMs * Stopwatch.Frequency / 1000;
             if (preview.Frame != null)
             {
                 frameUntil = preview.FrameUntil = holdUntil;
                 preview.IsHeldFrame = true;
             }
-            if (output != null && output.HasFrame) output.HoldUntil(holdUntil);
+            if (output != null && output.HasProgramFrame) output.HoldUntil(holdUntil);
         }
 
         private void Changed()
@@ -774,7 +876,7 @@ namespace Fluxform
             if (applyBarrier)
             {
                 applying = true;
-                engine.SetCleanOutputSuppressed(true);
+                RefreshCleanOutputSuppression();
                 Clear("Applying appearance");
             }
             else
@@ -803,7 +905,7 @@ namespace Fluxform
             applyClock.Stop();
             identityAvatarTransitionRevision = engine.RequestedRevision + 1;
             identityAvatarTransitionAvatarGeneration = engine.ExpectedAvatarGeneration + 1;
-            bool outputHeld = output != null && output.IsOpen &&
+            bool outputHeld = output != null && (output.IsOpen || output.HasProgramOutputSinks) &&
                 output.BeginIdentityBlurHold(identityAvatarTransitionRevision,
                     (uint)identityAvatarTransitionAvatarGeneration);
             bool previewHeld = preview.BeginIdentityBlurHold();
@@ -818,7 +920,7 @@ namespace Fluxform
             // treats this as an identity transition regardless of which surfaces
             // could contribute a veil, so a rejection/stall state cannot later
             // black out a veil installed when the clean output is reopened.
-            if (!outputHeld && output != null && output.IsOpen) output.ClearImmediate();
+            if (!outputHeld && output != null && (output.IsOpen || output.HasProgramOutputSinks)) output.ClearImmediate();
             engine.Apply(geometry, true, null, path, identityVisualTransitionActive);
             if (identityVisualTransitionActive)
                 SetStatus("Switching identity — holding blurred previous transformation", false);
@@ -826,22 +928,42 @@ namespace Fluxform
 
         private void OpenOutput()
         {
+            OpenOutput(true);
+        }
+
+        private void OpenOutput(bool show)
+        {
             if (output != null && !output.IsAlive) { output.Dispose(); output = null; }
             if (output == null)
             {
                 var host = new CleanOutputHost();
                 host.WindowClosed += () => {
-                    if (output == host) output = null;
-                    host.Dispose();
+                    if (!host.HasProgramOutputSinks)
+                    {
+                        if (output == host) output = null;
+                        host.Dispose();
+                    }
                     if (!closing && !IsDisposed) BeginInvoke(new Action(RefreshContextChips));
                 };
+                host.BoundsChanged += () => {
+                    // The host STA thread owns program-video paint; marshal the
+                    // preference write onto the Portal UI thread.
+                    if (!closing && !IsDisposed) BeginInvoke(new Action(Remember));
+                };
+                if (VirtualCameraProbe.Enabled)
+                {
+                    if (virtualCameraSink == null) virtualCameraSink = new VirtualCameraOutputSink();
+                    host.AddProgramOutputSink(virtualCameraSink);
+                    VcamDiag.Log("vcam sink registered on output host");
+                }
+                else VcamDiag.Log("vcam probe disabled at host creation");
                 output = host;
             }
             if (engine != null) engine.AttachCleanOutput(output);
-            output.Show();
+            if (show) output.Show();
             output.SetSplitPosition(splitComparePosition);
-            ShowFirstTip("clean_output", "In OBS add a Window Capture source and choose FLUXFORM Clean Output. It shows verified transformed frames or black, with no controls or watermark.", outputButton);
-            if (Stopwatch.GetTimestamp() < frameUntil && preview.Frame != null)
+            if (show) ShowFirstTip("clean_output", "In OBS add a Window Capture source and choose FLUXFORM Clean Output. It shows verified transformed frames or black, with no controls or watermark.", outputButton);
+            if (!privacyCut && Stopwatch.GetTimestamp() < frameUntil && preview.Frame != null)
             {
                 var presented = new OutputFrame {
                     Width = width, Height = height, Stride = width * 3,
@@ -873,7 +995,7 @@ namespace Fluxform
                 e.Cancel = true;
                 return;
             }
-            if (!testRun && !exitFadeComplete && !ConfirmDraft("Close FLUXFORM with unsaved appearance changes?",
+            if (!testRun && !exitFadeComplete && !updateCloseApproved && !ConfirmDraft("Close FLUXFORM with unsaved appearance changes?",
                 "Save & exit", "Exit without saving"))
             {
                 e.Cancel = true;
@@ -893,12 +1015,13 @@ namespace Fluxform
             VoiceShutdown();
             clock.Stop();
             queryDotsClock.Stop();
-            WriteRecovery(this, EventArgs.Empty);
             if (probe != null) { probe.Dispose(); probe = null; }
             Stop();
             foreach (var cached in identityPreviewCache.Values) cached.Dispose();
             identityPreviewCache.Clear();
             ReleasePortraitCache();
+            if (virtualCameraSink != null) { virtualCameraSink.Dispose(); virtualCameraSink = null; }
+            ShutdownSymmetrix();
             if (output != null) { output.Dispose(); output = null; }
         }
 
@@ -1126,7 +1249,7 @@ namespace Fluxform
                         throw new InvalidOperationException("Profile round trip failed.");
                     foreach (string invalid in new[] { "{\"schema_version\":1,\"eye_width\":100.5}",
                         "{\"schema_version\":1,\"schema_version\":1}", "{\"eye_width\":1}",
-                        "{\"schema_version\":1,\"eye_width\":101}", "{\"schema_version\":1,}" })
+                        "{\"schema_version\":1,\"eye_width\":201}", "{\"schema_version\":1,}" })
                     {
                         try { Profiles.Parse(invalid); }
                         catch (FormatException) { continue; }

@@ -56,6 +56,12 @@ pub struct ChainParams {
     /// acoustic `bypass` (dry post-conversion chain) and from `program_bypass`
     /// (raw microphone blend, which the host contract refuses to set).
     pub output_mute: bool,
+    /// Linear output level 0..1 applied at the engine fan-out alongside
+    /// `output_mute`, after processing and mastering. A route/session control
+    /// like `output_mute`: it is preserved across presets and applies in every
+    /// resonant mode, including the conversion bypass where the acoustic
+    /// chain's own `output_gain_db` is not evaluated.
+    pub output_volume: f32,
     pub micprint: MicprintParams,
     pub humanize: HumanizeParams,
     pub proximity: ProximityParams,
@@ -78,6 +84,7 @@ impl Default for ChainParams {
             echo_cancel: false,
             output_delay_ms: 0.0,
             output_mute: false,
+            output_volume: 1.0,
             micprint: MicprintParams::default(),
             humanize: HumanizeParams::default(),
             proximity: ProximityParams::default(),

@@ -370,7 +370,7 @@ namespace Fluxform
 
         public static Dictionary<string, object> Parse(string text)
         {
-            var members = StrictJsonObject(text, "the PORTAL appearance profile");
+            var members = StrictJsonObject(text, "the FLUXFORM appearance profile");
             object version;
             if (!members.TryGetValue("schema_version", out version) || !(version is int) ||
                 ((int)version != 1 && (int)version != 2))
@@ -458,7 +458,7 @@ namespace Fluxform
                 if (Unsupported.Count != 0)
                 {
                     lines.Add("");
-                    lines.Add("Unsupported in PORTAL (recorded, not applied):");
+                    lines.Add("Unsupported in FLUXFORM (recorded, not applied):");
                     foreach (var item in Unsupported) lines.Add("  " + item);
                 }
                 return string.Join("\r\n", lines);

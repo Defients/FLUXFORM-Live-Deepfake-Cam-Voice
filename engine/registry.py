@@ -83,9 +83,10 @@ def all_ids():
 def _validate_number(pid, p, value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("{}: expected a number, got {!r}".format(pid, value))
-    lo, hi = p.get("min"), p.get("max")
+    lo = p.get("entry_min", p.get("min"))
+    hi = p.get("entry_max", p.get("max"))
     if lo is not None and value < lo or hi is not None and value > hi:
-        raise ValueError("{}: {} out of range [{}, {}]".format(pid, value, lo, hi))
+        raise ValueError("{}: {} out of entry range [{}, {}]".format(pid, value, lo, hi))
     if p["type"] == "int":
         if float(value) != int(value):
             raise ValueError("{}: expected an integer, got {!r}".format(pid, value))

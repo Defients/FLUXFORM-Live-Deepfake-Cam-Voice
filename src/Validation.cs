@@ -268,6 +268,11 @@ namespace Fluxform
                 SpectrixResolve();
                 if (spectrixSurface.State != SpectrixPresentationState.ParameterInfluence)
                     throw new InvalidOperationException("SPECTRIX validation precondition was not active.");
+                // This session validates the fail-closed blackout mechanics
+                // (bounded hold expiry, disconnect blackout).  Those are
+                // Balanced-semantics behaviors; pin the policy explicitly so
+                // the harness is independent of the product default.
+                ApplyOutputPolicy(OutputPolicy.Balanced, continuityHoldMs);
                 Start(false);
                 if (!spectrixSurface.Suspended)
                     throw new InvalidOperationException("SPECTRIX did not suspend before live processing began.");
@@ -333,6 +338,28 @@ namespace Fluxform
                 await Until(() => preview.Frame != null && output.HasFrame, 7000, "reconnect output");
                 int count = metricsUpdates;
                 await Until(() => metricsUpdates >= count + 2, 5000, "post-recovery telemetry");
+
+                // Privacy cut in-process state proof: with a video delay deep
+                // enough to hold queued frames, engaging the cut must leave the
+                // clean output frameless almost at once — if the delay queue
+                // were not retired, playback would visibly continue for the
+                // full delay.  The worker is never disposed, and release
+                // returns output on verified frames only.
+                CleanOutputHost.VideoDelayMs = 1200;
+                await Until(() => output.HasFrame, 5000, "frames flowing before privacy cut");
+                var cutEngine = engine;
+                TogglePrivacyCut();
+                await Until(() => !output.HasFrame, 2000, "privacy cut retired the delay queue");
+                if (!privacyCut || !ReferenceEquals(engine, cutEngine))
+                    throw new InvalidOperationException("Privacy cut disturbed the visual worker.");
+                if (!previewChip.Text.StartsWith("Privacy cut", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Privacy cut was not named in the session chip: " + previewChip.Text);
+                AssertBlackOutput();
+                TogglePrivacyCut();
+                await Until(() => preview.Frame != null && output.HasFrame, 7000, "verified frame after privacy cut release");
+                if (privacyCut) throw new InvalidOperationException("Privacy cut did not release.");
+                CleanOutputHost.VideoDelayMs = 0;
+
                 var measured = new Dictionary<string, object>(metrics);
                 if (measured["gpen_mean"] == null || measured["ocular_mean"] == null ||
                     !Convert.ToBoolean(measured["ocular_active"]))
@@ -341,9 +368,17 @@ namespace Fluxform
                     preview.DrawToBitmap(rendered, preview.ClientRectangle);
                 double accepted = guiFps, delivery = cleanFps, decoded = decodeMs, transfer = transferMs;
                 double age = studioAgeMs, paint = preview.LastPaintMs;
+                var terminating = engine;
                 engine.TerminateForValidation();
-                await Until(() => engine == null, 5000, "worker termination");
+                // Warm restart: proven death is answered with a bounded relaunch
+                // in place.  The wire proof is unchanged — output is black with
+                // no held frame from the moment of death, and the first frame
+                // allowed back is the relaunched worker's first verified frame.
+                await Until(() => !ReferenceEquals(engine, terminating), 8000, "worker termination");
                 AssertBlackOutput();
+                await Until(() => engine != null, 8000, "warm restart relaunch after proven death");
+                AssertBlackOutput();
+                await Until(() => preview.Frame != null && output.HasFrame, 45000, "verified frame after warm restart");
                 File.WriteAllText(result, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
                     result = "passed", input = "procedural avatar and generated replay",
                     cases = new[] { "start via FLUXFORM.exe", "preference backup recovery", "startup black",
@@ -351,7 +386,9 @@ namespace Fluxform
                         "SimSwap clean window", "soft appearance edit zero-blackout",
                         "strict appearance blackout", "identity preview capture", "makeup-only identity switch",
                         "configuration identity switch", "baseline identity restoration", "face occlusion blackout",
-                        "simulated disconnect and recovery", "worker termination black" },
+                        "simulated disconnect and recovery", "privacy cut retired delay queue and kept the worker alive",
+                        "privacy cut release returned verified frames", "worker termination black",
+                        "warm restart relaunch", "black until first verified frame after relaunch" },
                     physical_endpoints = physical, virtual_endpoints = virtualEndpoints, metrics = measured, metric_history = metricHistory,
                     studio_fps = accepted, clean_window_fps = delivery,
                     last_decode_ms = decoded, last_transfer_ms = transfer, last_end_to_end_ms = age, last_paint_ms = paint }));
@@ -445,8 +482,9 @@ namespace Fluxform
         {
             bool fadeObserved = false;
             await Until(() => {
-                if (preview.IsIdentityTransitionFading ||
-                    (output != null && output.IsIdentityTransitionFading)) fadeObserved = true;
+                if (preview.IsIdentityTransitionFading || preview.IdentityTransitionFadePainted ||
+                    (output != null && output.IsIdentityTransitionFading) ||
+                    (output != null && output.SurfaceIdentityTransitionFadePainted)) fadeObserved = true;
                 return !preview.IsIdentityTransitionActive &&
                     (output == null || !output.IsIdentityTransitionActive);
             }, timeout, label);
@@ -948,6 +986,34 @@ namespace Fluxform
                 await Until(() => preview.Frame != null && output.HasFrame && !preview.IsHeldFrame,
                     10000, "persistent recovery");
 
+                ApplyOutputPolicy(OutputPolicy.Adaptive, continuityHoldMs);
+                await Until(() => engine.AppliedRevision >= engine.RequestedRevision &&
+                    "adaptive".Equals(Convert.ToString(EffectiveValue(metrics, "output_policy"))),
+                    8000, "adaptive worker policy acknowledgement");
+                // The replay occlusion windows are uniform zero-face frames, so a
+                // correctly gated adaptive policy passes live camera frames through
+                // them exactly like the explicit Live Camera policy does.  The
+                // face-present, detection-unknown and unproven-startup gates are
+                // pinned by the worker-side negative tests in verify_shm_protocol.py.
+                await Until(() => preview.Frame != null && output.HasFrame &&
+                    preview.IsPassthroughFrame && output.IsPassthroughFrame,
+                    45000, "adaptive live output during zero-face occlusion");
+                if (preview.IsHeldFrame || output.IsHeldFrame)
+                    throw new InvalidOperationException("Adaptive Live output was incorrectly marked as a held frame.");
+                long adaptiveSequence = preview.FrameSequence;
+                long adaptivePaints = output.TotalUniquePaints;
+                await Task.Delay(450);
+                if (preview.FrameSequence <= adaptiveSequence)
+                    throw new InvalidOperationException("Adaptive Live output did not advance frame sequence: " +
+                        adaptiveSequence + " -> " + preview.FrameSequence);
+                if (output.TotalUniquePaints <= adaptivePaints)
+                    throw new InvalidOperationException("Adaptive Live clean output did not keep painting fresh frames.");
+                if (!status.Text.Contains("no face in frame"))
+                    anomalies.Add("local Studio status did not disclose adaptive live-camera output.");
+                cases.Add("adaptive policy: live zero-face passthrough during occlusion, sequence advancing, no held-frame marking");
+                await Until(() => preview.Frame != null && output.HasFrame && !preview.IsPassthroughFrame,
+                    10000, "adaptive recovery to transformation");
+
                 ApplyOutputPolicy(OutputPolicy.Passthrough, continuityHoldMs);
                 await Until(() => engine.AppliedRevision >= engine.RequestedRevision &&
                     "passthrough".Equals(Convert.ToString(EffectiveValue(metrics, "output_policy"))),
@@ -979,8 +1045,12 @@ namespace Fluxform
                 ApplyOutputPolicy(OutputPolicy.Persistent, continuityHoldMs);
                 await Until(() => preview.Frame != null && output.HasFrame, 10000, "persistent restart for invalidation");
                 await Until(() => preview.IsHeldFrame, 45000, "persistent re-hold for invalidation");
+                var terminatingEngine = engine;
                 engine.TerminateForValidation();
-                await Until(() => engine == null, 8000, "worker termination");
+                // Warm restart relaunches in place, so death is observed as the
+                // engine reference changing (or null when the budget is spent);
+                // output is black either way — the hold never survives death.
+                await Until(() => !ReferenceEquals(engine, terminatingEngine), 8000, "worker termination");
                 AssertBlackOutput();
                 cases.Add("hard invalidation (worker termination) broke the persistent hold");
 
@@ -1036,6 +1106,18 @@ namespace Fluxform
                     Convert.ToString(actual) + ", expected " + expected);
         }
 
+        private static double StageWindowMean(Dictionary<string, object> metrics, string stage)
+        {
+            object windowed, rowValue, mean;
+            if (metrics == null || !metrics.TryGetValue("stage_window_ms", out windowed) || windowed == null)
+                return double.NaN;
+            var rows = windowed as Dictionary<string, object>;
+            if (rows == null || !rows.TryGetValue(stage, out rowValue)) return double.NaN;
+            var row = rowValue as Dictionary<string, object>;
+            return row != null && row.TryGetValue("mean", out mean) && mean != null
+                ? Convert.ToDouble(mean) : double.NaN;
+        }
+
         // Focused end-to-end regression for the identity-switch visual veil.
         // Unlike the broad alpha2 suite it reaches the hot-swap path without
         // first depending on marginal soft-sculpting freshness jitter, while
@@ -1056,7 +1138,7 @@ namespace Fluxform
                 lastCameraId = "cam-" + new string('0', 24);
                 lastCameraBackend = "msmf";
                 Environment.SetEnvironmentVariable("FLUXFORM_REPLAY_PLAN",
-                    "{\"windows\":[],\"duration\":35}");
+                    "{\"windows\":[],\"duration\":120}");
                 var anomalies = new List<string>();
                 var cases = new List<string>();
                 camera = new CameraChoice { Id = lastCameraId, Backend = lastCameraBackend, Name = "Generated replay" };
@@ -1124,6 +1206,19 @@ namespace Fluxform
                 var recoveryIdentity = IdentityStore.Create("Identity transition recovery", Profiles.Clone(geometry),
                     IdentityStore.PortableReference(root, recoveryAvatar), selectedCosmetrixLook, null);
                 string recoveryIdentityPath = IdentityStore.Save(root, recoveryIdentity);
+                // The direct rejected switches above intentionally leave the
+                // attempted invalid source in the editor draft (that draft
+                // protection is product behavior).  The cue-routing proof must
+                // not deadlock behind its unrelated three-way draft prompt, so
+                // after the rejection-hold proof restore the source that the
+                // engine is actually still transforming with — the active valid
+                // identity source.  This is test-state bookkeeping only; the
+                // worker and output are untouched.
+                if (!string.Equals(avatar ?? "", activeIdentityAvatar ?? "", StringComparison.OrdinalIgnoreCase))
+                {
+                    avatar = activeIdentityAvatar;
+                    Title();
+                }
                 AssignIdentityToCue(recoveryIdentity, 0);
                 ActivateDirectorCue(0);
                 AssertIdentityBlurHoldStarted("director cue recovery switch did not preserve the blurred hold");
@@ -1178,6 +1273,279 @@ namespace Fluxform
             }
         }
 
+        private static double RelativeLuminance(Color color)
+        {
+            Func<double, double> channel = value => {
+                value /= 255.0;
+                return value <= .04045 ? value / 12.92 : Math.Pow((value + .055) / 1.055, 2.4);
+            };
+            return .2126 * channel(color.R) + .7152 * channel(color.G) + .0722 * channel(color.B);
+        }
+
+        private static double ContrastRatio(Color foreground, Color background)
+        {
+            double first = RelativeLuminance(foreground), second = RelativeLuminance(background);
+            if (first < second) { double swap = first; first = second; second = swap; }
+            return (first + .05) / (second + .05);
+        }
+
+        private void ValidateAccessibilityContrast(List<string> cases)
+        {
+            var checks = new List<Tuple<string, Color, Color>>();
+            foreach (Color surface in new[] { Ui.Obsidian, Ui.Carbon, Ui.CarbonRaised, Ui.ScarGlass, Prism.Panel, Prism.PanelRaised })
+            {
+                checks.Add(Tuple.Create("primary text", Ui.Spectral, surface));
+                checks.Add(Tuple.Create("secondary text", Ui.Muted, surface));
+                checks.Add(Tuple.Create("gold control text", Ui.GoldDim, surface));
+            }
+            foreach (Color surface in new[] { Prism.Panel, Prism.PanelRaised })
+            {
+                checks.Add(Tuple.Create("cyan status text", Ui.Cyan, surface));
+                checks.Add(Tuple.Create("warning status text", Ui.Warning, surface));
+                checks.Add(Tuple.Create("error status text", Ui.Error, surface));
+            }
+            foreach (Color surface in new[] { Ui.Blend(Ui.CarbonRaised, Ui.Spectral, .055),
+                Ui.Blend(Ui.ScarDeep, Ui.Spectral, .08), Ui.Blend(Ui.CarbonRaised, Ui.Gold, .055), Ui.CarbonRaised })
+                foreach (Color text in new[] { Ui.GoldDim, Ui.Muted, Ui.Spectral, Ui.Faint })
+                    checks.Add(Tuple.Create("picker, menu, section, palette and queue foreground", text, surface));
+            foreach (var state in new[] { "running", "queued", "failed", "paused", "completed", "canceled" })
+            {
+                var tone = RenderTone(state);
+                checks.Add(Tuple.Create(state + " status", tone, Ui.Blend(Ui.ScarDeep, tone, .09)));
+            }
+            checks.Add(Tuple.Create("wizard instruction", Ui.GoldDim, Ui.Blend(Ui.Carbon, Ui.Gold, .05)));
+            checks.Add(Tuple.Create("wizard badge", Ui.GoldDim, Ui.Blend(Ui.ScarDeep, Ui.Gold, .16)));
+            checks.Add(Tuple.Create("dialog input", Ui.Spectral, Ui.Carbon));
+            checks.Add(Tuple.Create("empty input hint", Ui.Muted, Ui.Carbon));
+            checks.Add(Tuple.Create("inline error", Ui.Error, Ui.Obsidian));
+            checks.Add(Tuple.Create("caption close", Color.White, Ui.Blend(Ui.Void, Ui.Error, .70)));
+            foreach (var check in checks)
+            {
+                double ratio = ContrastRatio(check.Item2, check.Item3);
+                if (ratio < 4.5)
+                    throw new InvalidOperationException(check.Item1 + " contrast is only " + ratio.ToString("0.00", CultureInfo.InvariantCulture) +
+                        ":1 on #" + check.Item3.R.ToString("X2", CultureInfo.InvariantCulture) + check.Item3.G.ToString("X2", CultureInfo.InvariantCulture) +
+                        check.Item3.B.ToString("X2", CultureInfo.InvariantCulture) + ".");
+            }
+            // Primary actions paint white on the metallic ramp's brightest stop;
+            // include the strongest hover lift so the proof covers interaction,
+            // not only the resting gradient.
+            Color brightestHover = Ui.Blend(Materials.GoldSpecularBrightest, Color.White, 16.0 / 255.0);
+            double primary = ContrastRatio(Color.White, brightestHover);
+            if (primary < 4.5)
+                throw new InvalidOperationException("White primary-action text contrast is only " +
+                    primary.ToString("0.00", CultureInfo.InvariantCulture) + ":1 on the brightest hover stop.");
+            cases.Add("accessibility contrast: primary/secondary/status text and white primary-action text retain at least 4.5:1 contrast on their dark surfaces");
+        }
+
+        private static void PolishProof(bool pass, string name, List<string> cases)
+        {
+            if (!pass) throw new InvalidOperationException(name);
+            cases.Add(name);
+        }
+
+        private void ValidatePolishMotion(List<string> cases)
+        {
+            MotionMode prior = Motion.Mode;
+            try
+            {
+                Motion.ApplyMode(MotionMode.Living);
+                using (var host = new Form { ShowInTaskbar = false, ClientSize = new Size(480, 390), BackColor = Ui.Void })
+                {
+                    var section = new FluxSection("Disclosure");
+                    section.Body.Controls.Add(new Panel { Size = new Size(260, 100) });
+                    var content = new Panel { Bounds = new Rectangle(0, 170, 240, 110), BackColor = Ui.Void };
+                    var rail = new StepRail { Bounds = new Rectangle(0, 290, 240, 15) };
+                    var scroll = new FluxScrollView { Bounds = new Rectangle(340, 0, 120, 90) };
+                    scroll.Content.Controls.Add(new Panel { Size = new Size(70, 2500) });
+                    var toast = new NoticeToast { Bounds = new Rectangle(0, 310, 310, 76), Visible = false };
+                    var picker = new FluxDropdown { Left = 250, Top = 180, MaxPopupRows = 3 };
+                    picker.Items.AddRange(new object[] { "First", "Second", "Third", "Fourth" });
+                    host.Controls.AddRange(new Control[] { section, content, rail, scroll, toast, picker });
+                    host.Show(this);
+                    host.PerformLayout();
+                    int full = section.Height;
+                    section.Expanded = false;
+                    section.Disclosure.Advance(80);
+                    int middle = section.Height;
+                    PolishProof(section.Body.Visible && middle < full && middle > section.Disclosure.Target,
+                        "FluxSection clips its visible body at an intermediate closing height", cases);
+                    section.Expanded = true;
+                    bool continuous = section.Height == middle;
+                    section.Disclosure.Complete();
+                    PolishProof(continuous && section.Height == full && section.Body.Visible,
+                        "FluxSection reverses without a jump and returns to measured height", cases);
+                    section.Expanded = false;
+                    section.Disclosure.Complete();
+                    PolishProof(!section.Body.Visible && section.Height == section.Disclosure.Target,
+                        "FluxSection retires its body only after collapse", cases);
+                    Motion.ApplyMode(MotionMode.Reduced);
+                    section.Expanded = true;
+                    section.Disclosure.Advance(Motion.ExpandMs * .55 - 1);
+                    bool shortened = section.Disclosure.Active;
+                    section.Disclosure.Advance(2);
+                    PolishProof(shortened && !section.Disclosure.Active && section.Height == full,
+                        "Reduced disclosure duration is 55 percent of Living", cases);
+                    Motion.ApplyMode(MotionMode.Living);
+                    Action<Color> fill = color => {
+                        while (content.Controls.Count > 0) content.Controls[0].Dispose();
+                        content.Controls.Add(new Panel { BackColor = color, Dock = DockStyle.Fill });
+                    };
+                    fill(Color.Red);
+                    var forward = WizardStepTransition.Change(content, 0, 1, () => { fill(Color.Blue); rail.Current = 1; });
+                    if (forward == null) throw new InvalidOperationException("No outgoing wizard composite.");
+                    forward.Phase.Advance(105);
+                    rail.Position.Advance(105);
+                    using (var image = new Bitmap(content.Width, content.Height))
+                    {
+                        forward.DrawToBitmap(image, content.ClientRectangle);
+                        Color mix = image.GetPixel(100, 50);
+                        PolishProof(mix.R > 0 && mix.B > 0 && rail.Position.Value > 0 && rail.Position.Value < 1,
+                            "Wizard crossfade and segmented rail both reach intermediate states", cases);
+                        var reverse = WizardStepTransition.Change(content, 1, 0, () => { fill(Color.Red); rail.Current = 0; });
+                        reverse.DrawToBitmap(image, content.ClientRectangle);
+                        PolishProof(image.GetPixel(100, 50) == mix && forward.Retired,
+                            "Wizard reversal restarts at the current composite and releases prior bitmaps", cases);
+                        reverse.Phase.Complete();
+                        rail.Position.Complete();
+                        rail.Settle.Complete();
+                        PolishProof(reverse.Retired && content.Controls.Count == 1 && content.Controls[0].Bounds == content.ClientRectangle &&
+                            rail.Position.Value == 0 && rail.Settle.Value == 1, "Wizard settles to the exact layout and rail endpoint", cases);
+                    }
+                    scroll.FitContent();
+                    scroll.ScrollTo(3);
+                    for (int i = 0; i < 4; i++) scroll.WheelScroll(-30);
+                    scroll.ScrollMotion.Advance(42);
+                    int lines = SystemInformation.MouseWheelScrollLines;
+                    int final = Math.Min(scroll.Content.Height - scroll.Height + 8, 3 + (int)Math.Round(lines < 0 ? scroll.Height * .85 : Math.Max(1, lines) * 15));
+                    bool moved = scroll.Content.Top < -3 && scroll.Content.Top > -final;
+                    scroll.ScrollMotion.Complete();
+                    PolishProof(moved && scroll.Content.Top == -final, "Fractional wheel deltas accumulate against the exact scroll target", cases);
+                    scroll.WheelScroll(-120);
+                    scroll.ScrollTo(17);
+                    scroll.ScrollMotion.Complete();
+                    PolishProof(scroll.Content.Top == -17, "ScrollTo cancels in-flight wheel motion synchronously", cases);
+                    toast.Show("Saved", false);
+                    toast.Entrance.Advance(45);
+                    bool entered = toast.Entrance.Value > 0 && toast.Entrance.Value < 1;
+                    toast.Show("Retry", true);
+                    toast.Entrance.Complete();
+                    toast.Dismiss();
+                    PolishProof(entered && toast.IsError && !toast.Visible && !toast.Entrance.Active,
+                        "Notice enters, accepts error preemption and supports immediate dismissal", cases);
+                    var popup = picker.OpenPopupAt(picker, false);
+                    if (popup == null || !popup.Visible) throw new InvalidOperationException("Overflow picker failed to open.");
+                    bool active = picker.PopupEntrance.Active;
+                    picker.PopupEntrance.Complete();
+                    popup.Close();
+                    PolishProof(active && picker.PopupEntrance.Value == 1 && popup.IsDisposed,
+                        "Overflow dropdown entrance settles and dismissal is synchronous", cases);
+                    using (var palette = (PaletteSurface)BuildCommandPaletteForm())
+                    {
+                        palette.Show(this);
+                        bool opened = palette.Entrance.Active;
+                        palette.Entrance.Complete();
+                        bool arrived = palette.Opacity == 1;
+                        SendMessage(palette.SearchBox.Handle, 0x0100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+                        PolishProof(opened && arrived && !palette.Visible, "Palette settles and Escape dismisses immediately", cases);
+                    }
+                    Motion.ApplyMode(MotionMode.Static);
+                    section.Expanded = false;
+                    var snap = WizardStepTransition.Change(content, 0, 1, () => { fill(Color.Blue); rail.Current = 1; });
+                    scroll.ScrollTo(0);
+                    scroll.WheelScroll(-120);
+                    toast.Show("Saved", false);
+                    var staticPopup = picker.OpenPopupAt(picker, false);
+                    if (staticPopup == null || !staticPopup.Visible) throw new InvalidOperationException("Overflow picker failed to open.");
+                    PolishProof(!section.Body.Visible && !section.Disclosure.Active && snap == null && rail.Position.Value == 1 &&
+                        !rail.Position.Active && !scroll.ScrollMotion.Active && scroll.Content.Top < 0 && toast.Entrance.Value == 1 &&
+                        picker.PopupEntrance.Value == 1 && !picker.PopupEntrance.Active,
+                        "Static snaps disclosure, wizard, progress rail, wheel, toast and picker", cases);
+                    staticPopup.Close();
+                    using (var palette = (PaletteSurface)BuildCommandPaletteForm())
+                    {
+                        palette.Show(this);
+                        PolishProof(!palette.Entrance.Active && palette.Opacity == 1, "Static palette appears without a fade", cases);
+                    }
+                }
+            }
+            finally { Motion.ApplyMode(prior); }
+        }
+
+        private async Task ValidatePolishInputs(List<string> cases)
+        {
+            using (var frame = new FluxNumberBox { Minimum = 1, Maximum = 60000 })
+                PolishProof(frame.Value == 1 && frame.Input.Text == "1", "Raising the minimum initializes source frame one", cases);
+            using (var box = new FluxNumberBox { Minimum = 0, Maximum = 99.9m, DecimalPlaces = 1, Increment = .5m, Value = 50m })
+            {
+                int notifications = 0;
+                box.ValueChanged += delegate { notifications++; };
+                box.StepBy(1);
+                box.StepBy(-1);
+                box.Wheel(new MouseEventArgs(MouseButtons.None, 0, 0, 0, 60));
+                box.Wheel(new MouseEventArgs(MouseButtons.None, 0, 0, 0, 60));
+                PolishProof(box.Value == 50.5m && notifications == 3, "Number box preserves decimal increments and high resolution wheel input", cases);
+                box.Input.Text = "bad";
+                box.Commit();
+                bool reverted = box.Value == 50.5m;
+                box.Input.Text = "120";
+                box.Commit();
+                PolishProof(reverted && box.Value == 99.9m && notifications == 4, "Number box rejects invalid text and clamps typed commits", cases);
+            }
+            using (var slider = new FluxSlider { WholeFrames = true, Maximum = 30001 })
+            {
+                slider.Value = 23456.78;
+                bool rounded = slider.Value == 23457;
+                slider.Value = 40000;
+                PolishProof(rounded && slider.Value == 30001, "Comparison slider uses integral frames and reaches its last frame", cases);
+            }
+            var toggle = new FluxToggleRow { Text = "Optional", Checked = true };
+            using (var prompt = new FluxInputDialog("Save", "Identity name", "Test", "", "Save", IdentityStore.NormalizeName, toggle))
+            {
+                prompt.Show(this);
+                bool invalid = !prompt.TryCommit() && prompt.Error.Text.Length > 0 && prompt.Visible;
+                SendMessage(toggle.Switch.Handle, 0x0100, (IntPtr)(int)Keys.Space, IntPtr.Zero);
+                prompt.Input.Text = "Name";
+                PolishProof(invalid && prompt.TryCommit() && prompt.Error.Text.Length == 0 && prompt.Result == "Name" && !toggle.Checked,
+                    "Prompt retains invalid drafts, handles keyboard toggles and accepts a corrected name", cases);
+            }
+            using (var color = new FluxColorDialog(Color.FromArgb(40, 55, 225)))
+                PolishProof(color.SelectedColor.ToArgb() == Color.FromArgb(40, 55, 225).ToArgb(), "RGB picker preserves input bytes", cases);
+            string folder = Path.Combine(Path.GetTempPath(), "fluxform-selection-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            string existing = Path.Combine(folder, "example.json");
+            try
+            {
+                File.WriteAllText(existing, "{}");
+                foreach (var mode in new[] { FluxPathDialog.Purpose.Open, FluxPathDialog.Purpose.Save, FluxPathDialog.Purpose.Folder })
+                using (var dialog = new FluxPathDialog(mode) { InitialDirectory = folder, FileName = mode == FluxPathDialog.Purpose.Open ? "example.json" : "fresh", Filter = "JSON|*.json" })
+                {
+                    dialog.Show(this);
+                    for (int i = 0; !dialog.Ready && i < 100; i++) await Task.Delay(20);
+                    if (!dialog.Ready) throw new IOException("Path browser did not open the fixture folder.");
+                    ((FluxButton)dialog.AcceptButton).PerformClick();
+                    string actual = mode == FluxPathDialog.Purpose.Folder ? dialog.SelectedPath : dialog.FileName;
+                    string expected = mode == FluxPathDialog.Purpose.Folder ? folder : mode == FluxPathDialog.Purpose.Open ? existing : Path.Combine(folder, "fresh.json");
+                    PolishProof(dialog.DialogResult == DialogResult.OK && actual == expected && !File.Exists(Path.Combine(folder, "fresh.json")),
+                        "Path picker validates " + mode + " without writing the selected path", cases);
+                }
+                using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) { InitialDirectory = folder, FileName = existing })
+                {
+                    dialog.Show(this);
+                    for (int i = 0; !dialog.Ready && i < 100; i++) await Task.Delay(20);
+                    bool confirmed = false;
+                    dialog.BeginInvoke(new Action(() => {
+                        var question = Application.OpenForms.OfType<FluxDialog>().FirstOrDefault();
+                        if (question != null) { confirmed = true; question.Close(); }
+                    }));
+                    ((FluxButton)dialog.AcceptButton).PerformClick();
+                    PolishProof(confirmed && dialog.DialogResult != DialogResult.OK && File.ReadAllText(existing) == "{}",
+                        "Canceling overwrite keeps the picker open and preserves the original file", cases);
+                }
+            }
+            finally { File.Delete(existing); Directory.Delete(folder); }
+        }
+
         private void ValidateMotionModeCompletion(List<string> cases)
         {
             MotionMode backup = Motion.Mode;
@@ -1198,7 +1566,21 @@ namespace Fluxform
                     channel.To(.35, 1000);
                     if (Math.Abs(channel.Value - .35) > .001)
                         throw new InvalidOperationException("Static motion mode did not snap a new transition immediately.");
-                    cases.Add("interface motion: mode transitions complete in-flight channels and Static mode snaps without a decorative clock");
+                    Motion.ApplyMode(MotionMode.Reduced);
+                    var reduced = new MotionChannel(owner);
+                    reduced.Snap(0);
+                    reduced.To(1.0, 1000);
+                    reduced.Advance(600);
+                    if (Math.Abs(reduced.Value - 1.0) > .001)
+                        throw new InvalidOperationException("Reduced motion did not materially shorten a transition.");
+                    Motion.ApplyMode(MotionMode.Living);
+                    var living = new MotionChannel(owner);
+                    living.Snap(0);
+                    living.To(1.0, 1000);
+                    living.Advance(600);
+                    if (living.Value >= .999)
+                        throw new InvalidOperationException("Living motion comparison unexpectedly completed inside the reduced-motion probe window.");
+                    cases.Add("interface motion: mode transitions complete in-flight channels, Reduced materially shortens transitions and Static mode snaps without a decorative clock");
                 }
                 finally
                 {
@@ -1277,8 +1659,8 @@ namespace Fluxform
 
         private void ValidateChromaticBrand(List<string> cases)
         {
-            if (Ui.FluxViolet != Color.FromArgb(168, 85, 247) || Ui.FluxHighlight != Color.FromArgb(226, 181, 255) ||
-                Ui.FluxDepth != Color.FromArgb(121, 40, 216) || Ui.FluxBloom != Color.FromArgb(147, 51, 234))
+            if (Ui.FluxViolet != Color.FromArgb(148, 86, 232) || Ui.FluxHighlight != Color.FromArgb(198, 160, 255) ||
+                Ui.FluxDepth != Color.FromArgb(91, 42, 174) || Ui.FluxBloom != Color.FromArgb(148, 86, 232))
                 throw new InvalidOperationException("FLUX chromatic brand tokens do not match their canonical hex values.");
             using (var mark = new BrandMark { Width = Ui.S(360), Height = Ui.S(60), BackColor = Ui.Void })
             {
@@ -1443,7 +1825,9 @@ namespace Fluxform
             bool advancedBackup = voiceAdvancedOpen;
             bool simpleBackup = voiceTuningSimple;
             bool presenceBackup = voicePresenceExpanded;
+            string tuningModel = voiceModelPath;
             string indexBackup = voiceIndexPath;
+            bool devicesQueriedBackup = voiceDevicesQueried;
             string voiceRootBackup = Environment.GetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT");
             string voiceFixture = Path.Combine(Path.GetTempPath(), "fluxform-authoring-voxtrix");
             try
@@ -1466,7 +1850,7 @@ namespace Fluxform
                 string rmvpeNext, rmvpeAction;
                 Action rmvpeHandler;
                 VoiceNextRequirement(out rmvpeNext, out rmvpeAction, out rmvpeHandler);
-                if (rmvpeNext != VoiceRmvpeMissingProblem || rmvpeAction != "Get VOXTRIX models" || rmvpeHandler == null)
+                if (rmvpeNext != VoiceRmvpeMissingProblem || rmvpeAction != "Get voice models" || rmvpeHandler == null)
                     throw new InvalidOperationException("Missing RMVPE did not offer the elevated VOXTRIX model helper. message=" +
                         (rmvpeNext ?? "<null>") + " action=" + (rmvpeAction ?? "<null>"));
                 if (rmvpeNext.Length > 40)
@@ -1474,9 +1858,14 @@ namespace Fluxform
                 File.WriteAllText(rmvpeFixture, "fixture");
                 cases.Add("voice RMVPE warning: concise missing-model message exposes the verified model helper action");
                 ClientSize = new Size(Ui.S(1200), Ui.S(650));
+                // The intentionally corrupt add-on fixture proves missing-model
+                // copy only; it is not executable.  Layout coverage below must
+                // not turn that fixture into a real endpoint probe.
+                voiceDevicesQueried = true;
                 Navigate("Voice");
                 voiceTuningSimple = false;
                 voiceAdvancedOpen = true;
+                SelectVoicePair(Path.Combine(voiceFixture, "authoring-probe.pth"));
                 voiceIndexPath = Path.Combine(root, "authoring-probe.index");
                 RebuildVoiceTuning(false);
                 LayoutShell();
@@ -1580,6 +1969,62 @@ namespace Fluxform
                 if (switchRow == null || !switchRow.Controls.OfType<FluxButton>().Any(button => button.Text == "Simple"))
                     throw new InvalidOperationException("Voice tuning detail switch is not the first row.");
                 if (!sawRouting) throw new InvalidOperationException("Simple voice tuning lost the routing section.");
+                // The output level control sits above the Routing heading —
+                // regression pin for the requested simple-page layout.
+                int volumeAt = -1, routingAt = -1, monitorAt = -1, muteAt = -1, codecAt = -1;
+                for (int i = 0; i < voiceTuningContent.Controls.Count; i++)
+                {
+                    var probeParam = voiceTuningContent.Controls[i] as PrecisionControl;
+                    if (probeParam != null && probeParam.ParameterKey == "voice_output_volume" && volumeAt < 0) volumeAt = i;
+                    var probeLabel = voiceTuningContent.Controls[i] as Label;
+                    if (probeLabel != null && probeLabel.Text == "Routing" && routingAt < 0) routingAt = i;
+                    foreach (Control inner in voiceTuningContent.Controls[i].Controls)
+                    {
+                        var innerLabel = inner as Label;
+                        if (innerLabel == null) continue;
+                        if (innerLabel.Text == "Hear myself (monitoring)" && monitorAt < 0) monitorAt = i;
+                        else if (innerLabel.Text == "Mute monitoring" && muteAt < 0) muteAt = i;
+                        else if (innerLabel.Text == "Codec preview on monitor" && codecAt < 0) codecAt = i;
+                    }
+                }
+                if (volumeAt < 0) throw new InvalidOperationException("Simple voice tuning lost the output volume control.");
+                if (routingAt < 0 || volumeAt > routingAt)
+                    throw new InvalidOperationException("Simple voice tuning output volume must sit above the Routing heading.");
+                cases.Add("voice tuning: simple output volume sits above the routing section");
+                // Monitoring lives directly under the output level; codec
+                // preview anchors the bottom of the sheet.
+                if (monitorAt < 0 || muteAt < 0 || monitorAt <= volumeAt || muteAt != monitorAt + 1 || routingAt <= muteAt)
+                    throw new InvalidOperationException("Simple voice tuning monitoring pair must sit between output volume and the Routing heading. " +
+                        "volume=" + volumeAt + " monitor=" + monitorAt + " mute=" + muteAt + " routing=" + routingAt);
+                if (codecAt != voiceTuningContent.Controls.Count - 1)
+                    throw new InvalidOperationException("Simple voice tuning codec preview must be the last row. codec=" + codecAt +
+                        " rows=" + voiceTuningContent.Controls.Count);
+                cases.Add("voice tuning: monitoring pair sits under output volume, codec preview anchors the bottom");
+                bool previousSource = voiceSynthetic, previousMonitor = voiceMonitorEnabled, previousMute = voiceMonitorMuted;
+                try
+                {
+                    voiceSynthetic = true;
+                    voiceMonitorEnabled = voiceMonitorMuted = false;
+                    RebuildVoiceTuning(false);
+                    var switches = voiceTuningContent.Controls.Cast<Control>()
+                        .SelectMany(row => row.Controls.OfType<FluxToggle>()).ToList();
+                    var monitorSwitch = switches.Single(item => Equals(item.Tag, "voice_monitor_enabled"));
+                    var muteSwitch = switches.Single(item => Equals(item.Tag, "voice_monitor_muted"));
+                    var sourceSwitch = switches.Single(item => Equals(item.Tag, "voice_synthetic"));
+                    if (!monitorSwitch.Enabled || !muteSwitch.Enabled || !sourceSwitch.Enabled || !sourceSwitch.Checked)
+                        throw new InvalidOperationException("Simple tuning cannot configure monitoring during synthetic setup.");
+                    muteSwitch.Checked = true;
+                    monitorSwitch.Checked = true;
+                    if (!voiceMonitorMuted || !voiceMonitorEnabled || !voiceSynthetic)
+                        throw new InvalidOperationException("Monitoring edits failed to preserve synthetic input.");
+                    cases.Add("Simple tuning exposes synthetic input and accepts mute and monitoring edits independently");
+                }
+                finally
+                {
+                    voiceSynthetic = previousSource;
+                    voiceMonitorEnabled = previousMonitor;
+                    voiceMonitorMuted = previousMute;
+                }
                 voiceTuningSimple = false;
                 RebuildVoiceTuning(false);
                 Application.DoEvents();
@@ -1605,17 +2050,19 @@ namespace Fluxform
                     }
                     return null;
                 };
-                int indexAt = -1, profilesAt = -1, expertAt = -1, presenceAt = -1, testSourceAt = -1;
+                int calibAt = -1, diagAt = -1, indexAt = -1, profilesAt = -1, expertAt = -1, presenceAt = -1, testSourceAt = -1;
                 for (int i = 0; i < voiceTuningContent.Controls.Count; i++)
                 {
                     string mark = signature(voiceTuningContent.Controls[i]);
                     if (mark == "Retrieval index (optional)" && indexAt < 0) indexAt = i;
+                    if (mark == "Calibration") calibAt = i;
+                    if (mark == "Diagnostics") diagAt = i;
                     if (mark == "Speech profiles" && profilesAt < 0) profilesAt = i;
                     if (mark == "Expert settings" && expertAt < 0) expertAt = i;
                     if (mark == "Presence" && presenceAt < 0) presenceAt = i;
                     if (mark == "Test source" && testSourceAt < 0) testSourceAt = i;
                 }
-                if (indexAt <= 0 || profilesAt < indexAt || expertAt < profilesAt || presenceAt < expertAt || testSourceAt < presenceAt)
+                if (indexAt <= 0 || calibAt <= indexAt || profilesAt <= calibAt || diagAt <= profilesAt || expertAt <= diagAt || presenceAt < expertAt || testSourceAt < presenceAt)
                     throw new InvalidOperationException("Advanced voice tuning order is wrong: expected retrieval index, always-visible core, speech profiles, expert expander, authoring, test source. " +
                         "index=" + indexAt + " profiles=" + profilesAt + " expert=" + expertAt + " presence=" + presenceAt + " test=" + testSourceAt);
                 cases.Add("voice tuning: simple detail keeps conversion essentials, advanced replaces them with the acoustic surface");
@@ -1647,9 +2094,171 @@ namespace Fluxform
                     throw new InvalidOperationException("Expanded voice presence does not seat the master tag, toggle and mute left of the switch.");
                 if (voiceModeResonance.Right + Ui.S(4) > voicePresence.Right)
                     throw new InvalidOperationException("Expanded voice mode switch overflows the presence bar.");
+                string warningBackup = voiceRouteWarning.Text;
+                Size presenceSizeBackup = voicePresence.Size;
+                try
+                {
+                    voiceRouteWarning.Text = "";
+                    LayoutVoiceStudio();
+                    if (voiceRouteWarning.Visible || voicePresence.Width - voiceModeResonance.Right != Ui.S(14))
+                        throw new InvalidOperationException("Voice mode group does not reclaim the unused warning seat.");
+                    var modes = new[] { voiceModeLegacy, voiceModeAcoustic, voiceModeConversion, voiceModeResonance };
+                    if (modes.Max(b => b.Width) - modes.Min(b => b.Width) > 1)
+                        throw new InvalidOperationException("Voice mode buttons are not evenly distributed.");
+                    voiceRouteWarning.Text = "Input and output match. Use a virtual cable for output and headphones to monitor.";
+                    int compactWidth = Ui.S(480);
+                    voicePresence.Size = new Size(compactWidth, VoicePresenceGeometry(compactWidth, 0, false));
+                    LayoutVoicePresence();
+                    if (!voiceRouteWarning.Visible || voiceRouteWarning.Top <= voiceModeResonance.Bottom ||
+                        voiceModeLegacy.Top <= voiceMuteButton.Bottom || !voicePresence.ClientRectangle.Contains(voiceRouteWarning.Bounds) ||
+                        modes.Any(b => !voicePresence.ClientRectangle.Contains(b.Bounds)))
+                        throw new InvalidOperationException("Compact voice mode band clips the stacked controls or routing warning.");
+                }
+                finally { voiceRouteWarning.Text = warningBackup; voicePresence.Size = presenceSizeBackup; LayoutVoiceStudio(); }
+                cases.Add("voice mode strip: equal-width modes reclaim empty warning space and compact layout preserves the complete routing warning");
                 voicePresenceExpanded = false;
                 RefreshVoiceStudio();
                 cases.Add("voice presence: collapsed shows only the meter-line expand button; expanded seats master tag, toggle and mute left of the switch");
+
+                // Speech-profile selection is an in-place visual state change.
+                // It must neither rebuild the tuning sheet nor lose the active
+                // gold treatment when another profile becomes current.
+                Func<string, FluxButton> profileButton = caption =>
+                {
+                    FluxButton found = null;
+                    Action<Control> find = null;
+                    find = parent => {
+                        foreach (Control child in parent.Controls)
+                        {
+                            var probeButton = child as FluxButton;
+                            if (probeButton != null && probeButton.Text == caption &&
+                                probeButton.AccessibleName != null && probeButton.AccessibleName.StartsWith("Apply acoustic profile ", StringComparison.Ordinal))
+                                found = probeButton;
+                            find(child);
+                        }
+                    };
+                    find(voiceTuningContent);
+                    return found;
+                };
+                var conversationButton = profileButton("Conversation");
+                var broadcastButton = profileButton("Broadcast");
+                if (conversationButton == null || broadcastButton == null)
+                    throw new InvalidOperationException("Speech profile buttons were not available for selection-state validation.");
+                Control firstRow = voiceTuningContent.Controls[0];
+                int rowCount = voiceTuningContent.Controls.Count;
+                string presetBackup = voiceAcousticPreset;
+                voiceAcousticPreset = "flux-conversation";
+                SyncVoiceProfileSelection();
+                if (conversationButton.Kind != FluxButtonKind.Primary || broadcastButton.Kind == FluxButtonKind.Primary ||
+                    !ReferenceEquals(firstRow, voiceTuningContent.Controls[0]) || voiceTuningContent.Controls.Count != rowCount)
+                    throw new InvalidOperationException("Speech profile selection either missed the active state or rebuilt the tuning sheet.");
+                voiceAcousticPreset = "flux-broadcast";
+                SyncVoiceProfileSelection();
+                if (broadcastButton.Kind != FluxButtonKind.Primary || conversationButton.Kind == FluxButtonKind.Primary)
+                    throw new InvalidOperationException("Speech profile selection did not move exclusively to the newly selected profile.");
+                voiceAcousticPreset = presetBackup;
+                SyncVoiceProfileSelection();
+                cases.Add("speech profiles: active selection stays highlighted and updates in place without rebuilding the tuning sheet");
+                var speechCard = conversationButton.Parent as SpeechProfileCard;
+                if (speechCard == null || !speechCard.BufferedPaint || !ReferenceEquals(speechCard, broadcastButton.Parent))
+                    throw new InvalidOperationException("Speech profiles does not use one buffered, owner-painted outer container.");
+                int cardInvalidations = 0;
+                InvalidateEventHandler countCardInvalidations = delegate { cardInvalidations++; };
+                speechCard.Invalidated += countCardInvalidations;
+                try
+                {
+                    Rectangle cardBounds = speechCard.Bounds;
+                    for (int refresh = 0; refresh < 30; refresh++)
+                    {
+                        SyncVoiceProfileSelection();
+                        if (speechCard.Bounds != cardBounds || !ReferenceEquals(conversationButton.Parent, speechCard))
+                            throw new InvalidOperationException("Idle speech-profile selection refresh moved or replaced the card.");
+                    }
+                    if (cardInvalidations != 0) throw new InvalidOperationException("Unchanged speech-profile refresh invalidated its outer card.");
+                    using (var renderedCard = new Bitmap(speechCard.Width, speechCard.Height))
+                    {
+                        speechCard.DrawToBitmap(renderedCard, speechCard.ClientRectangle);
+                        if (renderedCard.GetPixel(0, 0).ToArgb() != Prism.Panel.ToArgb() ||
+                            renderedCard.GetPixel(Ui.S(4), speechCard.Height / 2).ToArgb() != speechCard.BackColor.ToArgb())
+                            throw new InvalidOperationException("Speech-profile rounded card did not paint its corner and inner surface as a single composition.");
+                    }
+                }
+                finally { speechCard.Invalidated -= countCardInvalidations; }
+                cases.Add("speech profiles: rounded outer card uses buffered painting and stays stable across 30 unchanged selection refreshes");
+
+                // Save-preset validation and enumeration use the real atomic
+                // writer, with a randomized name so repeated validation runs cannot collide.
+                string probePreset = "Probe " + Guid.NewGuid().ToString("N").Substring(0, 8);
+                string probePath = Path.Combine(AcousticPresetFolder(), probePreset + ".json");
+                var chainBackup = voiceAcousticChain;
+                bool authoredBackup = voiceAcousticAuthored;
+                presetBackup = voiceAcousticPreset;
+                voiceAcousticChain = new Dictionary<string, object> { { "master_amount", 0.8 }, { "bypass", false }, { "program_bypass", false } };
+                voiceAcousticAuthored = true;
+                try
+                {
+                    if (!VoiceSaveUserPresetNamed(probePreset) || !File.Exists(probePath))
+                        throw new InvalidOperationException("Saving a valid acoustic preset did not write its JSON file.");
+                    var savedButton = profileButton(probePreset);
+                    if (savedButton == null || savedButton.Kind != FluxButtonKind.Primary || voiceAcousticPreset != probePreset)
+                        throw new InvalidOperationException("A newly saved acoustic preset did not appear selected in the speech-profile list.");
+                    Func<string, bool> rejected = candidate => {
+                        try { NormalizeVoicePresetNameForSave(candidate); return false; }
+                        catch (FormatException) { return true; }
+                    };
+                    if (!rejected("") || !rejected("!!!") || !rejected("Conversation") || !rejected(probePreset))
+                        throw new InvalidOperationException("Preset-name validation missed empty, invalid, reserved or duplicate names.");
+                    cases.Add("speech profiles: named user preset saves atomically, appears selected, and rejects empty/reserved/duplicate names");
+                    var menu = savedButton.ContextMenuStrip;
+                    if (menu == null || profileButton("Conversation").ContextMenuStrip != null)
+                        throw new InvalidOperationException("Preset removal must be available only on saved profiles.");
+                    var activeChain = voiceAcousticChain;
+                    menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "Remove preset").PerformClick();
+                    if (File.Exists(probePath) || !File.Exists(Path.Combine(AcousticPresetFolder(), "removed", probePreset + ".json")) ||
+                        profileButton(probePreset) != null || voiceAcousticPreset != "" || !ReferenceEquals(activeChain, voiceAcousticChain))
+                        throw new InvalidOperationException("Removing the selected preset failed to retire its chip or preserve the active chain.");
+                    cases.Add("Custom preset context menu archives the saved file and preserves active voice settings");
+                }
+                finally
+                {
+                    try { if (File.Exists(probePath)) File.Delete(probePath); } catch (Exception) { }
+                    File.Delete(Path.Combine(AcousticPresetFolder(), "removed", probePreset + ".json"));
+                    voiceAcousticChain = chainBackup;
+                    voiceAcousticAuthored = authoredBackup;
+                    voiceAcousticPreset = presetBackup;
+                }
+
+                // The stop affordance pulses only while the local armed state is
+                // active; disarming must terminate the continuous clock immediately.
+                if (voiceStopClicksButton == null || voiceSyncClicksButton == null)
+                    throw new InvalidOperationException("Sync-click controls were not captured for pulse validation.");
+                SetVoiceSyncClicksActive(true);
+                if (!voiceStopClicksButton.AttentionPulse || voiceSyncClicksButton.Kind != FluxButtonKind.Accent ||
+                    FluxButton.AttentionPulsePeriodMilliseconds != 2500)
+                    throw new InvalidOperationException("Sync-click armed state did not start the subtle 2.5 second stop pulse.");
+                SetVoiceSyncClicksActive(false);
+                if (voiceStopClicksButton.AttentionPulse || voiceSyncClicksButton.Kind == FluxButtonKind.Accent)
+                    throw new InvalidOperationException("Sync-click pulse did not stop immediately when disarmed.");
+                cases.Add("sync clicks: stop affordance pulses on a subtle 2.5 second loop only while clicks are armed");
+
+                // Acoustic is the presence-treatment mode that can be switched
+                // back off by pressing its active button; other modes remain explicit choices.
+                string modeBackup = voiceResonantMode;
+                voiceResonantMode = "resonance";
+                VoiceRememberAcoustic(new Dictionary<string, object> { { "mode", "acoustic" } }, null);
+                if (voiceResonantMode != "resonance")
+                    throw new InvalidOperationException("A chain-only acoustic response unexpectedly overrode the selected voice mode.");
+                VoiceRememberAcoustic(new Dictionary<string, object> { { "mode", "acoustic" } }, null, true);
+                if (voiceResonantMode != "acoustic")
+                    throw new InvalidOperationException("A session acoustic response did not confirm its authoritative mode.");
+                voiceResonantMode = "acoustic";
+                VoiceChooseMode("acoustic");
+                if (voiceResonantMode != "legacy")
+                    throw new InvalidOperationException("Choosing the active Acoustic mode did not turn it back off.");
+                voiceResonantMode = modeBackup;
+                RefreshVoicePresenceState();
+                cases.Add("voice modes: active Acoustic can be switched back off and visual state follows the authoritative mode");
+
                 voiceTuningScroll.ScrollTo(0);
             }
             finally
@@ -1657,7 +2266,9 @@ namespace Fluxform
                 voiceTuningSimple = simpleBackup;
                 voiceAdvancedOpen = advancedBackup;
                 voicePresenceExpanded = presenceBackup;
+                voiceModelPath = tuningModel;
                 voiceIndexPath = indexBackup;
+                voiceDevicesQueried = devicesQueriedBackup;
                 Environment.SetEnvironmentVariable("FLUXFORM_VOXTRIX_ROOT", voiceRootBackup);
                 ClientSize = sizeBackup;
                 Navigate("Voice");
@@ -1764,6 +2375,218 @@ namespace Fluxform
                     throw new InvalidOperationException("Studio split position did not update before drag release.");
                 preview.SplitPosition = studioPositionBefore;
                 cases.Add("split comparison: same-capture pairing, raw/transformed compositing, live drag propagation, drag bounds, mirror behavior and stale-reference rejection verified");
+            }
+        }
+
+        private void ValidateSymmetrixSectionTransitions(List<string> cases)
+        {
+            MotionMode motionBackup = Motion.Mode;
+            bool quickBackup = symmetrixQuickExpanded;
+            bool customizeBackup = symmetrixQuickCustomizeOpen;
+            bool compareBackup = symmetrixCompareExpanded;
+            try
+            {
+                if (symmetrixQuickSection == null || symmetrixQuickSection.IsDisposed ||
+                    symmetrixCompareSection == null || symmetrixCompareSection.IsDisposed ||
+                    symmetrixQuickToggle == null || symmetrixCompareToggle == null)
+                    throw new InvalidOperationException("Studio SYMMETRIX sections are missing their transition controls.");
+
+                Motion.ApplyMode(MotionMode.Living);
+                symmetrixQuickExpanded = true;
+                using (var viewport = new FluxScrollView { Size = new Size(180, 120) })
+                using (var frame = new Bitmap(120, 60))
+                {
+                    var fade = new LookScrollFade(viewport) { Bounds = new Rectangle(0, 60, 120, 60) };
+                    viewport.Controls.Add(fade);
+                    fade.BringToFront();
+                    viewport.Content.Controls.Add(new Panel { Size = new Size(140, 90), Margin = Padding.Empty, BackColor = Color.Red });
+                    viewport.Content.Controls.Add(new Panel { Size = new Size(140, 180), Margin = Padding.Empty, BackColor = Color.Lime });
+                    viewport.CreateControl();
+                    viewport.FitContent();
+                    for (int pass = 0; pass < 4; pass++)
+                    {
+                        viewport.ScrollTo(pass % 2 == 0 ? 0 : 50);
+                        fade.DrawToBitmap(frame, fade.ClientRectangle);
+                        Color top = frame.GetPixel(40, 5), bottom = frame.GetPixel(40, 55);
+                        if ((pass % 2 == 0 ? top.R : top.G) < 210 || bottom.G > 50)
+                            throw new InvalidOperationException("Unexpected scroll fade pixels " + top + " / " + bottom);
+                    }
+                    cases.Add("Inspector fade follows alternating rows and darkens the lower edge on repeated repaints");
+                }
+                symmetrixQuickCustomizeOpen = false;
+                symmetrixCompareExpanded = false;
+                symmetrixQuickHeightAnimating = false;
+                symmetrixCompareHeightAnimating = false;
+                symmetrixQuickBodyHeight = -1;
+                symmetrixCompareBodyHeight = -1;
+                if (symmetrixQuickCustomizeButton != null) symmetrixQuickCustomizeButton.Text = "Pins";
+                RebuildSymmetrixQuickPins(false);
+                ApplySymmetrixSectionVisibility();
+                LayoutLookPanelContent();
+
+                int headerHeight = Ui.S(26);
+                int quickBaseHeight = symmetrixQuickSection.Height;
+                int quickBodyTarget = SymmetrixQuickTargetBodyHeight();
+                if (quickBodyTarget <= 0 || quickBaseHeight != headerHeight + quickBodyTarget)
+                    throw new InvalidOperationException("Quick adjustments did not establish its expanded body height before the transition probe.");
+                if (symmetrixQuickBodyHost.Top != headerHeight)
+                    throw new InvalidOperationException("Quick adjustments body is not docked below its header.");
+
+                int headerInvalidations = 0;
+                InvalidateEventHandler countRepaints = delegate { headerInvalidations++; };
+                symmetrixQuickHeader.CreateControl();
+                symmetrixQuickHeader.Invalidated += countRepaints;
+                try
+                {
+                    symmetrixQuickHeader.Invalidate();
+                    if (headerInvalidations == 0) throw new InvalidOperationException("Header repaint probe is inactive.");
+                    headerInvalidations = 0;
+                    int lowerEdge = symmetrixQuickSection.Bottom, nextRow = refineRow.Top;
+                    for (int refresh = 0; refresh < 30; refresh++)
+                    {
+                        RefreshSymmetrixQuickControls();
+                        if (symmetrixQuickSection.Bottom != lowerEdge || refineRow.Top != nextRow ||
+                            refineRow.Top != symmetrixQuickSection.Bottom + symmetrixQuickSection.Margin.Bottom + refineRow.Margin.Top)
+                            throw new InvalidOperationException("Quick adjustments lower spacing changed during idle refresh.");
+                    }
+                    cases.Add("Quick adjustments lower edge and refinement spacing stay stable during idle refresh");
+                    if (headerInvalidations != 0) throw new InvalidOperationException("Idle Quick adjustments refresh invalidated the header.");
+                    cases.Add("Quick adjustments header stays stable across 30 unchanged refreshes");
+                }
+                finally { symmetrixQuickHeader.Invalidated -= countRepaints; }
+
+                symmetrixQuickCustomizeButton.PerformClick();
+                if (!symmetrixQuickHeightAnimating || symmetrixQuickHeightChannel == null)
+                    throw new InvalidOperationException("Opening quick-adjustment customization did not start a height transition.");
+                int doneCaptionWidth = TextRenderer.MeasureText("Done", symmetrixQuickCustomizeButton.Font,
+                    new Size(int.MaxValue, symmetrixQuickCustomizeButton.Height), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
+                if (symmetrixQuickCustomizeButton.Text != "Done" || symmetrixQuickCustomizeButton.MarqueeEnabled ||
+                    doneCaptionWidth > symmetrixQuickCustomizeButton.Width - 9 ||
+                    !symmetrixQuickHeader.ClientRectangle.Contains(symmetrixQuickCustomizeButton.Bounds))
+                    throw new InvalidOperationException("Quick-adjustment Done caption is not fully contained with marquee disabled.");
+                cases.Add("Quick adjustments Done button fits its static caption without marquee");
+                symmetrixQuickHeightChannel.Advance(60);
+                int customizeMidHeight = symmetrixQuickSection.Height;
+                if (customizeMidHeight <= quickBaseHeight)
+                    throw new InvalidOperationException("Quick-adjustment customization did not reveal any intermediate height.");
+                symmetrixQuickHeightChannel.Advance(500);
+                int customizeHeight = symmetrixQuickSection.Height;
+                if (symmetrixQuickHeightAnimating || customizeHeight <= quickBaseHeight)
+                    throw new InvalidOperationException("Quick-adjustment customization did not finish at a taller height.");
+                if (symmetrixQuickPinsHost.Bottom > symmetrixQuickPickerHost.Top)
+                    throw new InvalidOperationException("Quick-adjustment customization is not ordered below its pinned controls.");
+                symmetrixQuickCustomizeButton.PerformClick();
+                symmetrixQuickHeightChannel.Advance(60);
+                if (symmetrixQuickSection.Height >= customizeHeight || symmetrixQuickSection.Height <= quickBaseHeight)
+                    throw new InvalidOperationException("Closing quick-adjustment customization did not shrink through an intermediate height.");
+                if (!symmetrixQuickPickerHost.Visible || symmetrixQuickPickerHost.Controls.Count == 0 || symmetrixQuickPickerHost.Height == 0)
+                    throw new InvalidOperationException("Closing quick-adjustment customization hid its content before the shrink completed.");
+                symmetrixQuickHeightChannel.Advance(500);
+                if (symmetrixQuickSection.Height != quickBaseHeight)
+                    throw new InvalidOperationException("Closing quick-adjustment customization did not restore the pin-only height.");
+                if (symmetrixQuickPickerHost.Visible || symmetrixQuickPickerHost.Controls.Count != 0 || symmetrixQuickPickerHost.Height != 0)
+                    throw new InvalidOperationException("Quick-adjustment customization remained alive after its close transition completed.");
+
+                int compareTopBeforeQuickCollapse = symmetrixCompareSection.Top;
+                symmetrixQuickToggle.PerformClick();
+                if (!symmetrixQuickHeightAnimating || symmetrixQuickHeightChannel == null)
+                    throw new InvalidOperationException("Collapsing quick adjustments did not start a height transition.");
+                symmetrixQuickHeightChannel.Advance(60);
+                int quickCollapseMidHeight = symmetrixQuickSection.Height;
+                if (quickCollapseMidHeight >= quickBaseHeight || quickCollapseMidHeight <= headerHeight)
+                    throw new InvalidOperationException("Quick adjustments did not collapse through a strictly intermediate height.");
+                if (symmetrixCompareSection.Top >= compareTopBeforeQuickCollapse)
+                    throw new InvalidOperationException("The rows below quick adjustments did not travel upward during its collapse.");
+                symmetrixQuickHeightChannel.Advance(500);
+                if (symmetrixQuickHeightAnimating || symmetrixQuickSection.Height != headerHeight ||
+                    symmetrixQuickBodyHost.Visible)
+                    throw new InvalidOperationException("Quick adjustments did not finish collapsing to its header with the body hidden.");
+
+                symmetrixQuickToggle.PerformClick();
+                symmetrixQuickHeightChannel.Advance(60);
+                int quickExpandMidHeight = symmetrixQuickSection.Height;
+                if (!symmetrixQuickBodyHost.Visible || quickExpandMidHeight <= headerHeight || quickExpandMidHeight >= quickBaseHeight)
+                    throw new InvalidOperationException("Quick adjustments did not expand through a visible intermediate body.");
+                symmetrixQuickHeightChannel.Advance(500);
+                if (symmetrixQuickSection.Height != quickBaseHeight)
+                    throw new InvalidOperationException("Quick adjustments did not return to its exact expanded height.");
+
+                symmetrixQuickToggle.PerformClick();
+                symmetrixQuickHeightChannel.Advance(60);
+                int reverseStartHeight = symmetrixQuickSection.Height;
+                symmetrixQuickToggle.PerformClick();
+                if (symmetrixQuickSection.Height != reverseStartHeight)
+                    throw new InvalidOperationException("Reversing the quick-adjustments transition snapped the section height.");
+                symmetrixQuickHeightChannel.Advance(500);
+                if (symmetrixQuickSection.Height != quickBaseHeight)
+                    throw new InvalidOperationException("A reversed quick-adjustments transition did not settle expanded.");
+
+                Motion.ApplyMode(MotionMode.Static);
+                symmetrixQuickToggle.PerformClick();
+                if (symmetrixQuickHeightAnimating || symmetrixQuickSection.Height != headerHeight || symmetrixQuickBodyHost.Visible)
+                    throw new InvalidOperationException("Static motion mode did not snap quick adjustments closed.");
+                Motion.ApplyMode(MotionMode.Living);
+                symmetrixQuickCustomizeButton.PerformClick();
+                if (!symmetrixQuickHeightAnimating)
+                    throw new InvalidOperationException("Opening customization from the collapsed section did not start expansion.");
+                symmetrixQuickHeightChannel.Advance(500);
+                int collapsedCustomizeHeight = symmetrixQuickSection.Height;
+                if (!symmetrixQuickExpanded || !symmetrixQuickCustomizeOpen || collapsedCustomizeHeight <= quickBaseHeight)
+                    throw new InvalidOperationException("Opening customization while collapsed did not expand both the pins and picker bodies.");
+                symmetrixQuickCustomizeButton.PerformClick();
+                symmetrixQuickHeightChannel.Advance(500);
+                if (symmetrixQuickSection.Height != quickBaseHeight)
+                    throw new InvalidOperationException("Closing customization after a collapsed start did not restore the base expanded height.");
+
+                symmetrixQuickCustomizeButton.PerformClick();
+                symmetrixQuickHeightChannel.Advance(500);
+                Motion.ApplyMode(MotionMode.Static);
+                symmetrixQuickCustomizeButton.PerformClick();
+                if (symmetrixQuickSection.Height != quickBaseHeight || symmetrixQuickPickerHost.Controls.Count != 0 ||
+                    symmetrixQuickPickerHost.Height != 0)
+                    throw new InvalidOperationException("Static motion mode did not close quick-adjustment customization and retire its picker immediately.");
+                Motion.ApplyMode(MotionMode.Living);
+
+                int compareCollapsedHeight = symmetrixCompareSection.Height;
+                if (compareCollapsedHeight != headerHeight)
+                    throw new InvalidOperationException("Before / After did not start at its collapsed header height.");
+                symmetrixCompareToggle.PerformClick();
+                if (!symmetrixCompareHeightAnimating || symmetrixCompareHeightChannel == null || symmetrixComparePanel == null)
+                    throw new InvalidOperationException("Expanding Before / After did not build its panel and start a height transition.");
+                symmetrixCompareHeightChannel.Advance(60);
+                int compareExpandedTarget = headerHeight + Ui.S(224) + Ui.S(4);
+                int compareMidHeight = symmetrixCompareSection.Height;
+                if (!symmetrixCompareBodyHost.Visible || compareMidHeight <= compareCollapsedHeight || compareMidHeight >= compareExpandedTarget)
+                    throw new InvalidOperationException("Before / After did not expand through a visible intermediate height.");
+                symmetrixCompareHeightChannel.Advance(500);
+                if (symmetrixCompareHeightAnimating || symmetrixCompareSection.Height != compareExpandedTarget)
+                    throw new InvalidOperationException("Before / After did not settle at its exact expanded height.");
+                symmetrixCompareToggle.PerformClick();
+                symmetrixCompareHeightChannel.Advance(60);
+                if (symmetrixCompareSection.Height >= compareExpandedTarget || symmetrixCompareSection.Height <= compareCollapsedHeight)
+                    throw new InvalidOperationException("Before / After did not collapse through an intermediate height.");
+                symmetrixCompareHeightChannel.Advance(500);
+                if (symmetrixCompareHeightAnimating || symmetrixCompareSection.Height != compareCollapsedHeight ||
+                    symmetrixCompareBodyHost.Visible)
+                    throw new InvalidOperationException("Before / After did not finish collapsing to its header with the body hidden.");
+
+                cases.Add("SYMMETRIX inspector disclosure: Quick adjustments and Before / After expand, collapse, retarget and customize through eased intermediate heights; Static mode snaps and rows below travel smoothly");
+            }
+            finally
+            {
+                Motion.ApplyMode(motionBackup);
+                symmetrixQuickExpanded = quickBackup;
+                symmetrixQuickCustomizeOpen = customizeBackup;
+                symmetrixCompareExpanded = compareBackup;
+                symmetrixQuickHeightAnimating = false;
+                symmetrixCompareHeightAnimating = false;
+                symmetrixQuickBodyHeight = -1;
+                symmetrixCompareBodyHeight = -1;
+                if (symmetrixQuickCustomizeButton != null)
+                    symmetrixQuickCustomizeButton.Text = symmetrixQuickCustomizeOpen ? "Done" : "Pins";
+                ApplySymmetrixSectionVisibility();
+                RebuildSymmetrixQuickPins(false);
+                LayoutLookPanelContent();
             }
         }
 
@@ -1876,6 +2699,24 @@ namespace Fluxform
                 if (Profiles.GetInt(geometry, "jaw_width") != 0 || Profiles.GetInt(geometry, "eye_width") != 0)
                     throw new InvalidOperationException("One undo did not revert the whole preset batch to neutral.");
                 cases.Add("subsystem presets: apply/detect/Custom degradation/single-step undo verified");
+
+                ClearAppearanceHistory();
+                if (!ApplySubsystemPreset("neotrix_face", "extreme_sculpted") ||
+                    Profiles.GetInt(geometry, "jaw_width") != -85 || Profiles.GetInt(geometry, "cheek_contour") != 65 ||
+                    !string.Equals(DetectSubsystemPreset("neotrix_face"), "extreme_sculpted", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Extended face-shape preset apply/detect failed.");
+                if (!ApplySubsystemPreset("neotrix_nose", "extreme_narrow") ||
+                    Profiles.GetInt(geometry, "nose_width") != -120 || Profiles.GetInt(geometry, "midface_compression") != 36 ||
+                    !string.Equals(DetectSubsystemPreset("neotrix_nose"), "extreme_narrow", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Extended nose preset apply/detect failed.");
+                object noseBefore = Profiles.Get(geometry, "nose_width");
+                ParamChanged("nose_width", 150);
+                if (Profiles.GetInt(geometry, "nose_width") != 150)
+                    throw new InvalidOperationException("Manual extended-entry coercion did not retain 150 for nose_width, got " + Profiles.Get(geometry, "nose_width") + ".");
+                UndoAppearance();
+                if (!Equals(Profiles.Get(geometry, "nose_width"), noseBefore))
+                    throw new InvalidOperationException("Undo after extended manual entry did not restore the prior nose width.");
+                cases.Add("extended sculpting: extreme face/nose presets and 200%-ceiling manual entry apply, detect and undo");
 
                 ClearAppearanceHistory();
                 if (!ApplySubsystemPreset("fluxshadow", "Soft") || Profiles.GetInt(geometry, "fluxshadow_strength") != 60 ||
@@ -2140,7 +2981,6 @@ namespace Fluxform
         {
             var historyBackup = new List<Dictionary<string, object>>(metricHistory);
             string metaTextBackup = studioMeta == null ? null : studioMeta.Text;
-            Rectangle metaBoundsBackup = studioMetaBounds;
             TransformPaceAssessment paceBackup = transformPace;
             try
             {
@@ -2150,7 +2990,7 @@ namespace Fluxform
                 var steady = TransformPaceAnalyzer.Analyze(steadyRows, 30);
                 AssertTransformPace(steady, TransformPaceState.Steady, "stable 30 fps window");
                 if (TransformPaceColor(steady) != Ui.Success)
-                    throw new InvalidOperationException("Steady Transform pace does not use the success color.");
+                    throw new InvalidOperationException("Steady Transform pace does not use the healthy operational teal color.");
 
                 var uneven = TransformPaceAnalyzer.Analyze(TransformPaceRows(29.8, 21.5, 29.6, 22.0), 30);
                 AssertTransformPace(uneven, TransformPaceState.Uneven, "intermittent dip window");
@@ -2216,102 +3056,124 @@ namespace Fluxform
                         key + " fresh-window boundary");
                 }
 
-                if (studioMeta == null || studioBar == null)
-                    throw new InvalidOperationException("Studio metadata paint surface is unavailable.");
-                studioMeta.Text = "720p   |   Capture 30.0 fps   |   Transform 30.0 fps   |   Output closed";
-                studioMetaBounds = new Rectangle(0, 0, 680, studioBar.Height);
-                transformPace = steady;
-                using (var bitmap = new Bitmap(680, Math.Max(32, studioBar.Height)))
-                using (var graphics = Graphics.FromImage(bitmap))
-                {
-                    graphics.Clear(Prism.Panel);
-                    PaintStudioMeta(graphics);
-                    var probeParts = studioMeta.Text.Split('|');
-                    int outputWidth = TextRenderer.MeasureText(probeParts[probeParts.Length - 1].Trim(), Ui.Small).Width;
-                    int transformWidth = TextRenderer.MeasureText(probeParts[probeParts.Length - 2].Trim(), Ui.Small).Width;
-                    int transformRight = studioMetaBounds.Right - outputWidth - Ui.S(14) * 2;
-                    int transformLeft = transformRight - transformWidth;
-                    if (CountGreenishTextPixels(bitmap, transformLeft, transformRight) < 8)
-                        throw new InvalidOperationException("Studio footer paint did not render green Transform text pixels.");
-                    int greenBefore = CountGreenishTextPixels(bitmap, 0, transformLeft);
-                    int greenAfter = CountGreenishTextPixels(bitmap, transformRight, bitmap.Width);
-                    if (greenBefore != 0 || greenAfter != 0)
-                        throw new InvalidOperationException("Studio footer semantic green escaped beyond the Transform segment: before " +
-                            greenBefore + ", after " + greenAfter + ", bounds " + transformLeft + ".." + transformRight + ".");
-                    int transformHeight = TextRenderer.MeasureText(probeParts[probeParts.Length - 2].Trim(), Ui.Small).Height;
-                    int markTop = Math.Max(0, Math.Min(studioBar.Height - Ui.S(5),
-                        (studioBar.Height + transformHeight) / 2 + Ui.S(2)) - Ui.S(1));
-                    using (var neutralBitmap = new Bitmap(bitmap.Width, bitmap.Height))
-                    using (var neutralGraphics = Graphics.FromImage(neutralBitmap))
-                    {
-                        neutralGraphics.Clear(Prism.Panel);
-                        transformPace = null;
-                        PaintStudioMeta(neutralGraphics);
-                        transformPace = steady;
-                        int steadyMark = CountPixelDifferences(bitmap, neutralBitmap,
-                            transformLeft, markTop, transformRight, bitmap.Height);
-                        if (steadyMark < 4)
-                            throw new InvalidOperationException("Studio footer active Transform pace did not render its non-color underline mark.");
+                if (studioMeta == null || studioBar == null || captureMetric == null || transformMetric == null)
+                    throw new InvalidOperationException("Studio measured footer readouts are unavailable.");
 
-                        transformPace = uneven;
-                        graphics.Clear(Prism.Panel);
-                        PaintStudioMeta(graphics);
-                        int unevenMark = CountPixelDifferences(bitmap, neutralBitmap,
-                            transformLeft, markTop, transformRight, bitmap.Height);
-                        transformPace = under;
-                        graphics.Clear(Prism.Panel);
-                        PaintStudioMeta(graphics);
-                        int underMark = CountPixelDifferences(bitmap, neutralBitmap,
-                            transformLeft, markTop, transformRight, bitmap.Height);
-                        transformPace = steady;
-                        if (unevenMark >= steadyMark || underMark <= steadyMark)
-                            throw new InvalidOperationException("Transform pace underline shapes did not distinguish states: steady " +
-                                steadyMark + ", uneven " + unevenMark + ", underperforming " + underMark + ".");
+                RefreshStudioBar();
+                if (captureMetric.AccessibleName == null || captureMetric.AccessibleName.IndexOf("requested", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("The pre-start capture readout does not label its requested mode honestly.");
+                if (transformMetric.TabStop || transformMetric.AccessibleRole != AccessibleRole.StaticText)
+                    throw new InvalidOperationException("The Transform readout is interactive or lacks static-text accessibility semantics.");
+
+                Func<string, Color, int, Bitmap> renderReadout = (text, color, emphasis) => {
+                    using (var probe = new StudioMetricReadout {
+                        Width = StudioMetricReadout.PreferredWidth(true), Height = Ui.S(44), BackColor = Prism.Panel })
+                    {
+                        probe.SetValue(text, color, emphasis);
+                        var rendered = new Bitmap(probe.Width, probe.Height);
+                        probe.DrawToBitmap(rendered, new Rectangle(0, 0, probe.Width, probe.Height));
+                        return rendered;
                     }
-                }
-                studioMeta.Text = "720p   |   Capture stalled   |   Transform stalled   |   Output closed";
-                transformPace = steady;
-                using (var stalledBitmap = new Bitmap(680, Math.Max(32, studioBar.Height)))
-                using (var stalledGraphics = Graphics.FromImage(stalledBitmap))
+                };
+
+                using (var steadyBitmap = renderReadout("Transform 30.0 fps", TransformPaceColor(steady), 0))
                 {
-                    stalledGraphics.Clear(Prism.Panel);
-                    PaintStudioMeta(stalledGraphics);
-                    if (CountGreenishTextPixels(stalledBitmap, 0, stalledBitmap.Width) != 0)
-                        throw new InvalidOperationException("A stalled Transform readout kept stale green pace evidence.");
-                    if (CountReddishTextPixels(stalledBitmap) < 8)
-                        throw new InvalidOperationException("A stalled Transform readout did not render with severe-performance color.");
+                    if (CountGreenishTextPixels(steadyBitmap, 0, steadyBitmap.Width) < 8)
+                        throw new InvalidOperationException("Studio metric readout did not render healthy Transform pace in operational teal.");
+                }
+                using (var warningPlain = renderReadout("Transform 24.0 fps", Ui.Warning, 0))
+                using (var warningDashed = renderReadout("Transform 24.0 fps", Ui.Warning, 1))
+                using (var warningSevere = renderReadout("Transform 24.0 fps", Ui.Error, 2))
+                {
+                    int unevenMark = CountPixelDifferences(warningPlain, warningDashed, 0, 0, warningPlain.Width, warningPlain.Height);
+                    int underMark = CountPixelDifferences(warningPlain, warningSevere, 0, 0, warningPlain.Width, warningPlain.Height);
+                    int shapeDifference = CountPixelDifferences(warningDashed, warningSevere, 0, 0, warningPlain.Width, warningPlain.Height);
+                    if (unevenMark < 4 || underMark < 4 || shapeDifference < 2)
+                        throw new InvalidOperationException("Transform readout non-color warning shapes are missing or indistinguishable: uneven " +
+                            unevenMark + ", severe " + underMark + ", difference " + shapeDifference + ".");
+                }
+
+                bool stalledBackup = transformReadoutStalled, unknownBackup = transformReadoutUnknown;
+                try
+                {
+                    using (var stalledBitmap = renderReadout("Transform stalled", Ui.Error, 2))
+                    {
+                        if (CountGreenishTextPixels(stalledBitmap, 0, stalledBitmap.Width) != 0)
+                            throw new InvalidOperationException("A stalled Transform readout kept stale healthy pace evidence.");
+                        if (CountReddishTextPixels(stalledBitmap) < 8)
+                            throw new InvalidOperationException("A stalled Transform readout did not render with severe-performance color.");
+                    }
+                    transformReadoutStalled = true;
+                    transformReadoutUnknown = false;
+                    transformPace = steady;
                     if (TransformPaceAccessibility().IndexOf("stalled", StringComparison.Ordinal) < 0)
                         throw new InvalidOperationException("A stalled Transform readout is missing stalled accessibility text.");
 
-                    studioMeta.Text = "720p   |   Capture 30.0 fps   |   Transform —   |   Output closed";
-                    stalledGraphics.Clear(Prism.Panel);
-                    PaintStudioMeta(stalledGraphics);
-                    using (var unavailableNeutralBitmap = new Bitmap(stalledBitmap.Width, stalledBitmap.Height))
-                    using (var unavailableNeutralGraphics = Graphics.FromImage(unavailableNeutralBitmap))
+                    using (var unavailableBitmap = renderReadout("Transform —", Ui.Muted, 0))
                     {
-                        unavailableNeutralGraphics.Clear(Prism.Panel);
-                        transformPace = null;
-                        PaintStudioMeta(unavailableNeutralGraphics);
-                        transformPace = steady;
-                        int inventedPacePixels = CountPixelDifferences(stalledBitmap, unavailableNeutralBitmap,
-                            0, 0, stalledBitmap.Width, stalledBitmap.Height);
-                        if (inventedPacePixels != 0)
-                            throw new InvalidOperationException("An unavailable Transform readout kept semantic pace color or marks; differing pixels=" +
-                                inventedPacePixels + ".");
+                        if (CountGreenishTextPixels(unavailableBitmap, 0, unavailableBitmap.Width) != 0 ||
+                            CountReddishTextPixels(unavailableBitmap) != 0)
+                            throw new InvalidOperationException("An unavailable Transform readout carried invented semantic pace color.");
                     }
+                    transformReadoutStalled = false;
+                    transformReadoutUnknown = true;
                     if (TransformPaceAccessibility().Length != 0)
                         throw new InvalidOperationException("An unavailable Transform readout reported invented pace accessibility state.");
                 }
-                cases.Add("Transform footer pace: measured steady/uneven/underperforming windows, negotiated cap, startup and transition neutrality, stalled/unavailable honesty, state-specific marks and semantic footer paint verified");
+                finally
+                {
+                    transformReadoutStalled = stalledBackup;
+                    transformReadoutUnknown = unknownBackup;
+                }
+                cases.Add("Transform footer pace: measured steady-teal/uneven/underperforming windows, negotiated cap, startup and transition neutrality, requested/stalled/unavailable honesty, non-color warning shapes and explicit readout accessibility verified");
             }
             finally
             {
                 metricHistory.Clear();
                 foreach (var row in historyBackup) metricHistory.Add(row);
                 if (studioMeta != null) studioMeta.Text = metaTextBackup;
-                studioMetaBounds = metaBoundsBackup;
                 transformPace = paceBackup;
+                RefreshStudioBar();
             }
+        }
+
+        private static VoxtrixHost.Telemetry VoiceTelemetryProbe(bool running = true, bool neuralReady = false)
+        {
+            return new VoxtrixHost.Telemetry {
+                Running = running,
+                Mode = running ? "convert" : "idle",
+                EngineState = running ? "Running" : "Stopped",
+                NeuralActive = neuralReady,
+                NeuralState = neuralReady ? "ready" : "loading",
+                NeuralLoadStep = neuralReady ? 0 : 2,
+                NeuralLoadSteps = 6,
+                InputRmsDb = -18.0,
+                InputPeakDb = -7.0,
+                OutputRmsDb = -21.0,
+                OutputPeakDb = -9.0,
+                VoiceLatencyMs = neuralReady ? 84.0 : -1.0,
+                ReceivedUtc = DateTime.UtcNow
+            };
+        }
+
+        private static VoiceStudioStrip.Presentation VoiceStripPresentationProbe(VoxtrixHost.Telemetry telemetry,
+            bool hostRunning = true, bool outputMute = false, bool privacy = false, string resonantMode = "legacy",
+            bool audioStarted = true, bool synthetic = false, bool prepBusy = false)
+        {
+            var facts = new VoiceStripFacts {
+                AudioStarted = audioStarted,
+                Synthetic = synthetic,
+                PrepBusy = prepBusy,
+                HostRunning = hostRunning,
+                OutputMute = outputMute,
+                PrivacyCut = privacy,
+                ResonantMode = resonantMode,
+                Model = "Deffy",
+                Telemetry = telemetry,
+                UtcNow = DateTime.UtcNow
+            };
+            VoiceStudioStrip.Presentation presentation;
+            return BuildVoiceStripPresentation(facts, out presentation) ? presentation : null;
         }
 
         // FLUX//DIRECTOR deterministic authoring validation.  This exercises the
@@ -2371,12 +3233,18 @@ namespace Fluxform
                 activeIdentity = null;
                 activeIdentityFile = activeIdentityAvatar = avatar = activeFile = null;
                 ClearAppearanceHistory();
-                AssignIdentityToCue(recordA, 0);
-                AssignIdentityToCue(recordB, 3);
+                for (int assignSlot = 0; assignSlot < DirectorCueCount; assignSlot++)
+                    AssignIdentityToCue(assignSlot % 2 == 0 ? recordA : recordB, assignSlot);
                 if (!string.Equals(directorCueIds[0], recordA.Id, StringComparison.OrdinalIgnoreCase) ||
                     !string.Equals(directorCueIds[3], recordB.Id, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("Director cue assignment did not retain stable identity GUIDs.");
-                cases.Add("director cues: two saved visual/vocal identities assigned to stable slots");
+                for (int assignedSlot = 0; assignedSlot < DirectorCueCount; assignedSlot++)
+                {
+                    string expectedAssigned = assignedSlot % 2 == 0 ? recordA.Id : recordB.Id;
+                    if (!string.Equals(directorCueIds[assignedSlot], expectedAssigned, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("Director cue " + (assignedSlot + 1) + " did not retain its assigned identity GUID.");
+                }
+                cases.Add("director cues: all eight slots retain stable assigned identity GUIDs, including complete and visual-only identities");
 
                 probePrefs = Path.Combine(Path.GetTempPath(), "fluxform-director-" + Guid.NewGuid().ToString("N") + ".xml");
                 testPrefsFile = probePrefs;
@@ -2399,6 +3267,21 @@ namespace Fluxform
                     throw new InvalidOperationException("Collapsed director cue rail preference did not round trip.");
                 cases.Add("director cue persistence: portable preferences round trip strict GUIDs and the cue-rail expansion state in both directions");
 
+                virtualCameraEnabled = true;
+                Remember();
+                virtualCameraEnabled = false;
+                VirtualCameraProbe.PreferenceEnabled = false;
+                RestorePreferences();
+                if (!virtualCameraEnabled || !VirtualCameraProbe.PreferenceEnabled)
+                    throw new InvalidOperationException("Virtual camera preference did not round trip enabled or failed to arm the probe.");
+                virtualCameraEnabled = false;
+                Remember();
+                virtualCameraEnabled = true;
+                RestorePreferences();
+                if (virtualCameraEnabled || VirtualCameraProbe.PreferenceEnabled)
+                    throw new InvalidOperationException("Virtual camera preference did not round trip disabled.");
+                cases.Add("virtual camera activation: strict portable preference round trip in both directions arming the product probe");
+
                 ValidateDirectorCueRailLayout(cases);
                 ValidateFinalFacet(cases);
                 if (directorCuesExpanded || cueDeck.Visible)
@@ -2414,6 +3297,22 @@ namespace Fluxform
                 if (activeIdentity == null || activeIdentity.Id != recordB.Id || Profiles.GetInt(geometry, "jaw_width") != 20)
                     throw new InvalidOperationException("Firing director cue 4 did not switch the visual identity.");
                 cases.Add("director cue activation with rail collapsed: instant visual-only switch uses the same wardrobe path");
+
+                // Cover every numbered operator path, not only the two slots used
+                // by the focused complete/visual-only probes above.  The active
+                // identity is B here and even slots hold A while odd slots hold B,
+                // so slots 1→8 in order each perform a real alternating wardrobe
+                // application rather than an already-active no-op.
+                for (int slot = 0; slot < DirectorCueCount; slot++)
+                {
+                    var expectedRecord = slot % 2 == 0 ? recordA : recordB;
+                    int expectedJaw = slot % 2 == 0 ? -18 : 20;
+                    ActivateDirectorCue(slot);
+                    if (activeIdentity == null || activeIdentity.Id != expectedRecord.Id ||
+                        Profiles.GetInt(geometry, "jaw_width") != expectedJaw)
+                        throw new InvalidOperationException("Director cue " + (slot + 1) + " did not apply its assigned identity through the production cue path.");
+                }
+                cases.Add("director cue activation: all eight numbered cue paths apply their assigned identities through the production activation guard");
 
                 File.Delete(probeVoice);
                 ActivateDirectorCue(0);
@@ -2431,7 +3330,13 @@ namespace Fluxform
                 ClearDirectorCue(1);
                 if (!string.IsNullOrEmpty(directorCueIds[1]))
                     throw new InvalidOperationException("Clearing a director cue did not empty the slot.");
-                cases.Add("director cue management: clear slot leaves a deliberately empty cue");
+                string emptyActiveId = activeIdentity == null ? null : activeIdentity.Id;
+                int emptyJaw = Profiles.GetInt(geometry, "jaw_width");
+                ActivateDirectorCue(1);
+                if ((activeIdentity == null ? null : activeIdentity.Id) != emptyActiveId ||
+                    Profiles.GetInt(geometry, "jaw_width") != emptyJaw)
+                    throw new InvalidOperationException("An empty director cue mutated the active identity.");
+                cases.Add("director cue management: clear slot leaves a deliberately empty cue and empty activation refuses without mutation");
             }
             finally
             {
@@ -2463,7 +3368,7 @@ namespace Fluxform
             if (!cueDeckToggle.Visible) throw new InvalidOperationException("Director cue rail toggle is not visible in the Studio action bar.");
             if (cueDeck.Visible) throw new InvalidOperationException("Director cue rail is visible in its default collapsed state.");
             if (!studioBar.ClientRectangle.Contains(cueDeckToggle.Bounds) ||
-                cueDeckToggle.Bounds.IntersectsWith(identitySelect.Bounds) || cueDeckToggle.Bounds.IntersectsWith(outputButton.Bounds))
+                cueDeckToggle.Bounds.IntersectsWith(cameraSelect.Bounds) || cueDeckToggle.Bounds.IntersectsWith(outputButton.Bounds))
                 throw new InvalidOperationException("Director cue rail toggle is clipped by or overlaps neighboring Studio controls.");
             int collapsedPreviewHeight = previewCard.Height;
             int collapsedBarTop = studioBar.Top;
@@ -2472,7 +3377,7 @@ namespace Fluxform
             LayoutShell();
             if (!directorCuesExpanded) throw new InvalidOperationException("Production cue-rail toggle did not expand the rail.");
             if (!cueDeck.Visible) throw new InvalidOperationException("Expanded director cue rail did not become visible.");
-            int railHeight = compactLayout ? Ui.S(64) : Ui.S(78);
+            int railHeight = compactLayout ? Ui.S(72) : Ui.S(110);
             int railGap = Ui.S(12);
             if (cueDeck.Height != railHeight)
                 throw new InvalidOperationException("Expanded director cue rail height is " + cueDeck.Height + ", expected " + railHeight + ".");
@@ -2492,7 +3397,434 @@ namespace Fluxform
             if (cueDeck.ContainsFocus) throw new InvalidOperationException("Collapsing the director cue rail stranded focus inside a hidden control.");
             if (previewCard.Height != collapsedPreviewHeight)
                 throw new InvalidOperationException("Collapsing the director cue rail did not restore the preview height.");
-            cases.Add("director cue rail: collapsed default hides the deck, expansion seats it above the action bar, collapse reclaims rail height plus gap and moves focus");
+            if (cueDeck.Left != previewCard.Left || cueDeck.Width != previewCard.Width)
+                throw new InvalidOperationException("Director cue rail does not share the live-result column geometry.");
+            cases.Add("director cue rail: collapsed default hides the deck, expansion seats it in the result column above the footer, collapse reclaims rail height plus gap and moves focus");
+
+            bool voiceBackup = voiceStripShown;
+            bool inspectorBackup = lookInspectorCollapsed;
+            Size referenceClientBackup = ClientSize;
+            try
+            {
+                ClientSize = new Size(Ui.S(1584), Ui.S(990));
+                PerformLayout();
+                Navigate("Studio");
+                directorCuesExpanded = true;
+                voiceStripShown = true;
+                lookInspectorCollapsed = false;
+                UpdateDirectorCueToggle();
+                LayoutShell();
+                Func<int, double> logical = px => px / Ui.Scale;
+                if (logical(header.Height) < 68 || logical(header.Height) > 74)
+                    throw new InvalidOperationException("Reference composition header height is outside 68–74 logical px: " + logical(header.Height) + ".");
+                if (Math.Abs(logical(lookPanel.Width) - 372) > 8)
+                    throw new InvalidOperationException("Reference composition Your look width is not the intended approximately 372 logical px: " + logical(lookPanel.Width) + " client " + ClientSize + " body " + body.Size + " scale " + Ui.Scale);
+                if (Math.Abs(logical(previewCard.Width) - 1170) > 10)
+                    throw new InvalidOperationException("Reference composition preview width is not the intended approximately 1170 logical px: " + logical(previewCard.Width) + ".");
+                if (lookPanel.Top != previewCard.Top || lookPanel.Bottom != previewCard.Bottom + Ui.S(110) + Ui.S(12) + Ui.S(64) + Ui.S(12))
+                    throw new InvalidOperationException("Reference composition inspector and right-column extent are not aligned through the adaptive rows.");
+                if (logical(studioBar.Height) < 72 || logical(studioBar.Height) > 80)
+                    throw new InvalidOperationException("Reference composition footer height is outside 72–80 logical px: " + logical(studioBar.Height) + ".");
+                if (logical(cueDeck.Height) < 104 || logical(cueDeck.Height) > 116 || logical(voiceStrip.Height) < 58 || logical(voiceStrip.Height) > 68)
+                    throw new InvalidOperationException("Reference composition DIRECTOR/VOXTRIX row heights escape their target bands.");
+                cases.Add("reference composition: 1584×990 header, inspector, preview, DIRECTOR, VOXTRIX and footer land inside their measured target relationships");
+                int headerCollapsePreview = previewCard.Height;
+                if (!cueDeckTitle.Visible) throw new InvalidOperationException("Expanded director rail has no visible collapse header.");
+                cueDeckTitle.Focus();
+                cueDeckTitle.PerformClick();
+                if (directorCuesExpanded || cueDeck.Visible || cueDeck.ContainsFocus ||
+                    previewCard.Height != headerCollapsePreview + Ui.S(110) + Ui.S(12) ||
+                    !voiceStrip.Visible || cueDeckToggle.Icon != FluxIcon.ChevronRight)
+                    throw new InvalidOperationException("Director header collapse did not restore preview space, focus and footer state while preserving VOXTRIX.");
+                cueDeckToggle.PerformClick();
+                if (!directorCuesExpanded || !cueDeck.Visible)
+                    throw new InvalidOperationException("Footer could not reopen the director rail after header collapse.");
+                cases.Add("director header: chevron and title collapse the rail using the shared action, preserve the voice row, and allow footer reopening");
+            }
+            finally
+            {
+                ClientSize = referenceClientBackup;
+                Navigate("Studio");
+                LayoutShell();
+            }
+            try
+            {
+                foreach (bool cues in new[] { false, true })
+                    foreach (bool voice in new[] { false, true })
+                    {
+                        directorCuesExpanded = cues;
+                        voiceStripShown = voice;
+                        lookInspectorCollapsed = false;
+                        UpdateDirectorCueToggle();
+                        LayoutShell();
+                        if (cueDeck.Visible != cues || voiceStrip.Visible != voice)
+                            throw new InvalidOperationException("Independent Studio rows do not match requested visibility: cues=" + cues + ", voice=" + voice + ".");
+                        int bottom = studioBar.Top - Ui.S(12);
+                        if (voice)
+                        {
+                            if (voiceStrip.Bottom != bottom || voiceStrip.Left != previewCard.Left || voiceStrip.Width != previewCard.Width)
+                                throw new InvalidOperationException("VOXTRIX row is not seated at the foot of the result column.");
+                            bottom = voiceStrip.Top - Ui.S(12);
+                        }
+                        if (cues)
+                        {
+                            if (cueDeck.Bottom != bottom || cueDeck.Left != previewCard.Left || cueDeck.Width != previewCard.Width)
+                                throw new InvalidOperationException("DIRECTOR row is not seated above the next Studio row.");
+                            bottom = cueDeck.Top - Ui.S(12);
+                        }
+                        if (previewCard.Bottom != bottom)
+                            throw new InvalidOperationException("Preview does not reclaim or yield exact vertical space for row combination cues=" + cues + ", voice=" + voice + ".");
+                    }
+
+                voiceStripShown = false;
+                directorCuesExpanded = false;
+                lookInspectorCollapsed = false;
+                LayoutShell();
+                int openPreviewWidth = previewCard.Width;
+                SetLookInspectorCollapsed(true);
+                if (!lookInspectorCollapsed || lookPanel.Visible || !lookButton.Visible)
+                    throw new InvalidOperationException("Your look collapse did not hide the desktop inspector and expose its footer restore control.");
+                if (previewCard.Width <= openPreviewWidth || previewCard.Left != lookPanel.Left)
+                    throw new InvalidOperationException("Your look collapse did not return the inspector width to the live result.");
+                if (privacyCutControl.Bounds.IntersectsWith(outputMenuButton.Bounds) ||
+                    privacyCutControl.Bounds.IntersectsWith(sessionButton.Bounds) ||
+                    !studioBar.ClientRectangle.Contains(privacyCutControl.Bounds))
+                    throw new InvalidOperationException("Privacy-cut control is clipped by or overlaps neighboring footer controls.");
+                var footerControls = new Control[] { lookButton, cameraSelect, cueDeckToggle, captureMetric, transformMetric,
+                    outputButton, outputMenuButton, privacyCutControl, sessionButton };
+                foreach (Control control in footerControls)
+                {
+                    if (control == null || !control.Visible) continue;
+                    if (!studioBar.ClientRectangle.Contains(control.Bounds))
+                        throw new InvalidOperationException("Studio footer control escapes its measured region: " + control.Name + " " + control.Bounds + ".");
+                    foreach (Control other in footerControls)
+                    {
+                        if (other == null || ReferenceEquals(control, other) || !other.Visible) continue;
+                        if (control.Bounds.IntersectsWith(other.Bounds))
+                            throw new InvalidOperationException("Studio footer controls overlap: " + control.Bounds + " vs " + other.Bounds + ".");
+                    }
+                }
+                if (captureMetric.Width != StudioMetricReadout.PreferredWidth(false) ||
+                    transformMetric.Width != StudioMetricReadout.PreferredWidth(true))
+                    throw new InvalidOperationException("Studio measured-rate regions are not reserved at their stable explicit widths.");
+
+                int[] expectedTabOrder = { 19, 20, 21, 22, 23, 24, 25 };
+                Control[] keyboardOrder = { lookButton, cameraSelect, cueDeckToggle, outputButton,
+                    outputMenuButton, privacyCutControl, sessionButton };
+                for (int tabIndex = 0; tabIndex < keyboardOrder.Length; tabIndex++)
+                {
+                    if (!keyboardOrder[tabIndex].TabStop || keyboardOrder[tabIndex].TabIndex != expectedTabOrder[tabIndex])
+                        throw new InvalidOperationException("Studio footer keyboard focus does not follow its visible order at " + keyboardOrder[tabIndex].GetType().Name + ".");
+                    if (string.IsNullOrWhiteSpace(keyboardOrder[tabIndex].AccessibleName))
+                        throw new InvalidOperationException("Studio footer keyboard control lacks an accessible name: " + keyboardOrder[tabIndex].GetType().Name + ".");
+                }
+                foreach (Control control in new Control[] { cameraSelect, cueDeckToggle, outputButton, outputMenuButton, privacyCutControl })
+                    if (string.IsNullOrWhiteSpace(hints.GetToolTip(control)))
+                        throw new InvalidOperationException("Studio footer control lacks operator tooltip text: " + control.GetType().Name + ".");
+
+                string captionBackup = cameraSelect.Caption;
+                try
+                {
+                    cameraSelect.Caption = "Camera · Extremely long laboratory capture device — Ünïcødé optical chain 88-channel reference";
+                    using (var bitmap = new Bitmap(Math.Max(1, cameraSelect.Width), Math.Max(1, cameraSelect.Height)))
+                        cameraSelect.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                    if (cameraSelect.AccessibleName != "Camera: " + cameraSelect.Caption)
+                        throw new InvalidOperationException("A long camera name is not preserved in the selector accessibility name.");
+                    if (!studioBar.ClientRectangle.Contains(cameraSelect.Bounds))
+                        throw new InvalidOperationException("A long camera name changed the measured camera selector region.");
+                }
+                finally
+                {
+                    cameraSelect.Caption = captionBackup;
+                    cameraSelect.Invalidate();
+                }
+
+                int privacyKeyActivations = 0;
+                EventHandler privacyHandler = (sender, args) => privacyKeyActivations++;
+                privacyCutControl.Activated += privacyHandler;
+                bool privacyEnabledBackup = privacyCutControl.Enabled;
+                privacyCutControl.Enabled = true;
+                try
+                {
+                    var keyDown = typeof(PrivacyCutControl).GetMethod("OnKeyDown",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                    if (keyDown == null) throw new InvalidOperationException("Privacy-cut keyboard handler is missing.");
+                    keyDown.Invoke(privacyCutControl, new object[] { new KeyEventArgs(Keys.Space) });
+                    keyDown.Invoke(privacyCutControl, new object[] { new KeyEventArgs(Keys.Enter) });
+                    if (privacyKeyActivations != 2)
+                        throw new InvalidOperationException("Privacy cut does not activate from both Space and Enter.");
+                    if (string.IsNullOrWhiteSpace(privacyCutControl.AccessibleName) ||
+                        string.IsNullOrWhiteSpace(privacyCutControl.AccessibleDescription))
+                        throw new InvalidOperationException("Privacy cut does not expose state-specific accessible text.");
+                }
+                finally
+                {
+                    privacyCutControl.Enabled = privacyEnabledBackup;
+                    privacyCutControl.Activated -= privacyHandler;
+                }
+                cases.Add("studio footer accessibility: visual-order tab stops, full long-device accessibility, control tooltips and Space/Enter privacy-cut activation");
+
+                Message keyboardMessage = new Message();
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.D2) || destination != DestIdentities)
+                    throw new InvalidOperationException("Ctrl+2 keyboard routing does not reach Identities.");
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.D3) || destination != DestVoice)
+                    throw new InvalidOperationException("Ctrl+3 keyboard routing does not reach Voice.");
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.D1) || destination != DestStudio)
+                    throw new InvalidOperationException("Ctrl+1 keyboard routing does not return to Studio.");
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.Shift | Keys.L) || lookInspectorCollapsed)
+                    throw new InvalidOperationException("Ctrl+Shift+L does not restore the collapsed inspector.");
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.Shift | Keys.L) || !lookInspectorCollapsed)
+                    throw new InvalidOperationException("Ctrl+Shift+L does not collapse the inspector again.");
+                bool privacyBeforeKeys = privacyCut;
+                if (!ProcessCmdKey(ref keyboardMessage, Keys.Control | Keys.M) || privacyCut != privacyBeforeKeys)
+                    throw new InvalidOperationException("Ctrl+M keyboard routing changed state while no protected output was live.");
+                cases.Add("studio keyboard pass: destination routing, inspector collapse/restore and idle privacy-cut refusal work without pointer input");
+                SetLookInspectorCollapsed(false);
+                if (lookInspectorCollapsed || !lookPanel.Visible)
+                    throw new InvalidOperationException("Your look footer restore did not reopen the inspector.");
+
+                var voiceView = new VoiceStudioStrip.Presentation {
+                    Status = "Voice converting", Model = "Deffy", InputAvailable = true, OutputAvailable = true,
+                    InputDb = -18, OutputDb = -21, InputPeakDb = -7, OutputPeakDb = -9, LatencyMs = -1 };
+                voiceStrip.SetPresentation(voiceView);
+                if (voiceStrip.MuteButton.Text != "Mute" || voiceStrip.AccessibleName.IndexOf("Deffy", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("VOXTRIX strip presenter does not expose the active model and mutable state.");
+                voiceStrip.SetPresentation(new VoiceStudioStrip.Presentation {
+                    Status = "Privacy cut — voice silent", Model = "Deffy", PrivacyCut = true, Muted = false, LatencyMs = 84 });
+                if (voiceStrip.MuteButton.Enabled || voiceStrip.MuteButton.Text != "Muted" ||
+                    voiceStrip.AccessibleName.IndexOf("84", StringComparison.Ordinal) < 0)
+                    throw new InvalidOperationException("VOXTRIX strip privacy-cut presentation does not disable UI-only release or expose measured latency.");
+
+                bool audioBackup = voiceAudioStarted, prepBackup = voicePrepBusy, syntheticBackup = voiceSynthetic;
+                try
+                {
+                    VoiceStudioStrip.Presentation derived;
+                    voiceAudioStarted = true;
+                    voicePrepBusy = true;
+                    voiceSynthetic = false;
+                    if (BuildVoiceStripPresentation(out derived))
+                        throw new InvalidOperationException("Runtime preparation incorrectly reserves the operator VOXTRIX strip.");
+                    voicePrepBusy = false;
+                    voiceSynthetic = true;
+                    if (BuildVoiceStripPresentation(out derived))
+                        throw new InvalidOperationException("A synthetic validation session incorrectly reserves the operator VOXTRIX strip.");
+                    voiceSynthetic = false;
+                    // Host aliveness is ambient state: a version-compatible
+                    // install leaves a real persistent host running from the
+                    // earlier device query.  Model the lost host explicitly —
+                    // a VoxtrixHost that never started — under the host lock so
+                    // a concurrent VoiceEnsureHost cannot revive it mid-assert.
+                    lock (voiceHostLock)
+                    {
+                        var hostBackup = voxtrix;
+                        voxtrix = new VoxtrixHost();
+                        try
+                        {
+                            if (!BuildVoiceStripPresentation(out derived) || derived == null || !derived.Failure)
+                                throw new InvalidOperationException("A requested real session that loses its host does not remain visible as a failure.");
+                        }
+                        finally { voxtrix = hostBackup; }
+                    }
+                }
+                finally
+                {
+                    voiceAudioStarted = audioBackup;
+                    voicePrepBusy = prepBackup;
+                    voiceSynthetic = syntheticBackup;
+                }
+
+                var loading = VoiceStripPresentationProbe(VoiceTelemetryProbe());
+                if (loading == null || !loading.Status.StartsWith("Loading voice 2/6", StringComparison.Ordinal) ||
+                    !loading.InputAvailable || loading.OutputAvailable || loading.Failure || loading.Stale)
+                    throw new InvalidOperationException("VOXTRIX loading derivation does not keep the strip visible with input metering while output remains silent.");
+                var convertingTelemetry = VoiceTelemetryProbe(true, true);
+                var converting = VoiceStripPresentationProbe(convertingTelemetry);
+                if (converting == null || converting.Status != "Voice converting" || !converting.InputAvailable ||
+                    !converting.OutputAvailable || Math.Abs(converting.LatencyMs - 84.0) > .01 || converting.Model != "Deffy")
+                    throw new InvalidOperationException("VOXTRIX ready derivation does not expose converting state, meters, model and measured latency.");
+                var acoustic = VoiceStripPresentationProbe(convertingTelemetry, resonantMode: "acoustic");
+                if (acoustic == null || acoustic.Status != "Acoustic processing" || !acoustic.OutputAvailable)
+                    throw new InvalidOperationException("VOXTRIX acoustic derivation incorrectly hides a ready acoustic output meter.");
+                var muted = VoiceStripPresentationProbe(convertingTelemetry, outputMute: true);
+                if (muted == null || muted.Status != "Muted — output silent" || !muted.Muted ||
+                    !muted.InputAvailable || muted.OutputAvailable)
+                    throw new InvalidOperationException("VOXTRIX mute derivation does not preserve input metering while honestly suppressing output.");
+                var privacy = VoiceStripPresentationProbe(convertingTelemetry, privacy: true);
+                if (privacy == null || privacy.Status != "Privacy cut — voice silent" || !privacy.PrivacyCut ||
+                    !privacy.InputAvailable || privacy.OutputAvailable)
+                    throw new InvalidOperationException("VOXTRIX privacy-cut derivation does not preserve truthful input state while suppressing output.");
+                convertingTelemetry.AmbientEnabled = true;
+                convertingTelemetry.AmbientOpen = true;
+                var ambient = VoiceStripPresentationProbe(convertingTelemetry);
+                if (ambient == null || ambient.Status != "Real room audio passing" || !ambient.AmbientOpen || !ambient.AmbientArmed)
+                    throw new InvalidOperationException("VOXTRIX ambient derivation does not expose open raw-room-audio passage explicitly.");
+                var ambientMuted = VoiceStripPresentationProbe(convertingTelemetry, outputMute: true);
+                if (ambientMuted == null || ambientMuted.AmbientOpen || ambientMuted.Status != "Muted — room audio suppressed")
+                    throw new InvalidOperationException("VOXTRIX mute derivation does not close and relabel ambient passthrough.");
+                var staleTelemetry = VoiceTelemetryProbe(true, true);
+                staleTelemetry.ReceivedUtc = DateTime.UtcNow.AddSeconds(-5);
+                var stale = VoiceStripPresentationProbe(staleTelemetry);
+                if (stale == null || !stale.Stale || stale.InputAvailable || stale.OutputAvailable ||
+                    stale.LatencyMs >= 0 || stale.Status != "Voice telemetry stale")
+                    throw new InvalidOperationException("VOXTRIX stale telemetry derivation still presents live meters or latency.");
+                var failedTelemetry = VoiceTelemetryProbe(true, true);
+                failedTelemetry.NeuralState = "failed";
+                var failed = VoiceStripPresentationProbe(failedTelemetry);
+                if (failed == null || !failed.Failure || failed.OutputAvailable || failed.Status != "Voice failed — output silent")
+                    throw new InvalidOperationException("VOXTRIX failure derivation does not remain visible as a silent fault.");
+                var disconnected = VoiceStripPresentationProbe(convertingTelemetry, hostRunning: false);
+                if (disconnected == null || !disconnected.Failure || disconnected.Status != "Voice host disconnected — silent")
+                    throw new InvalidOperationException("VOXTRIX host-loss derivation does not remain visible as a disconnect fault.");
+                var starting = VoiceStripPresentationProbe(null);
+                if (starting == null || starting.Failure || starting.Stale || starting.OutputAvailable || starting.Status != "Starting — output silent")
+                    throw new InvalidOperationException("VOXTRIX startup without telemetry is not represented as a silent start rather than a fault.");
+                if (VoiceStripPresentationProbe(convertingTelemetry, audioStarted: false) != null ||
+                    VoiceStripPresentationProbe(convertingTelemetry, synthetic: true) != null ||
+                    VoiceStripPresentationProbe(convertingTelemetry, prepBusy: true) != null)
+                    throw new InvalidOperationException("VOXTRIX visibility boundary does not hide intentional-stop, synthetic and preparation sessions.");
+
+                bool prewarmBackup = voicePrewarmRequested;
+                var hostIdsBefore = Process.GetProcessesByName("voxtrix-host").Select(process => process.Id).OrderBy(id => id).ToArray();
+                try
+                {
+                    voicePrewarmRequested = true;
+                    voiceAudioStarted = false;
+                    voiceSynthetic = false;
+                    voicePrepBusy = false;
+                    RefreshVoiceStrip();
+                    LayoutShell();
+                    if (voiceStripShown || voiceStrip.Visible)
+                        throw new InvalidOperationException("Prewarm without an operator audio session reserves the VOXTRIX strip.");
+                    int hiddenPreviewHeight = previewCard.Height;
+
+                    voiceAudioStarted = true;
+                    voicePrepBusy = true;
+                    RefreshVoiceStrip();
+                    LayoutShell();
+                    if (voiceStripShown || voiceStrip.Visible)
+                        throw new InvalidOperationException("Runtime preparation reserves Studio space through RefreshVoiceStrip.");
+                    voicePrepBusy = false;
+                    voiceSynthetic = true;
+                    RefreshVoiceStrip();
+                    LayoutShell();
+                    if (voiceStripShown || voiceStrip.Visible)
+                        throw new InvalidOperationException("A synthetic voice session reserves Studio space through RefreshVoiceStrip.");
+
+                    voiceSynthetic = false;
+                    RefreshVoiceStrip();
+                    LayoutShell();
+                    if (!voiceStripShown || !voiceStrip.Visible || previewCard.Height >= hiddenPreviewHeight)
+                        throw new InvalidOperationException("An operator voice session does not reveal the strip and yield exact preview space.");
+                    int shownPreviewHeight = previewCard.Height;
+                    RefreshVoiceStrip();
+                    RefreshVoiceStrip();
+                    if (previewCard.Height != shownPreviewHeight)
+                        throw new InvalidOperationException("Ordinary voice presentation refreshes restructured the Studio instead of invalidating in place.");
+
+                    voiceAudioStarted = false;
+                    RefreshVoiceStrip();
+                    LayoutShell();
+                    if (voiceStripShown || voiceStrip.Visible || previewCard.Height < hiddenPreviewHeight)
+                        throw new InvalidOperationException("Voice session end does not clear the strip and return preview space.");
+                    var hostIdsAfter = Process.GetProcessesByName("voxtrix-host").Select(process => process.Id).OrderBy(id => id).ToArray();
+                    if (hostIdsAfter.Any(id => !hostIdsBefore.Contains(id)))
+                        throw new InvalidOperationException("Voice-strip lifecycle validation started a voxtrix-host process.");
+                    cases.Add("voice strip lifecycle: prewarm, preparation and synthetic sessions never reserve Studio space; operator start/end reflow once; refresh never starts a host");
+                }
+                finally
+                {
+                    voicePrewarmRequested = prewarmBackup;
+                    voiceAudioStarted = audioBackup;
+                    voicePrepBusy = prepBackup;
+                    voiceSynthetic = syntheticBackup;
+                    RefreshVoiceStrip();
+                }
+                cases.Add("studio row composition: all four cue/voice visibility combinations reflow exactly, inspector collapse returns width, footer privacy hit area is independent, voice presenter states remain truthful and preparation/synthetic sessions stay hidden");
+            }
+            finally
+            {
+                voiceStripShown = voiceBackup;
+                lookInspectorCollapsed = inspectorBackup;
+                directorCuesExpanded = false;
+                UpdateDirectorCueToggle();
+                LayoutShell();
+            }
+
+            Size wideClientBackup = ClientSize;
+            try
+            {
+                ClientSize = new Size(Ui.S(1280), Ui.S(720));
+                PerformLayout();
+                Navigate("Studio");
+                lookInspectorCollapsed = false;
+                LayoutShell();
+                RefreshStudioBar();
+                if (!cueDeckToggle.IconOnly || cueDeckToggle.Text.Length != 0)
+                    throw new InvalidOperationException("The 1280 px footer reserves icon-only cue geometry but the toggle still paints a caption.");
+                Func<FluxButton, bool> centeredCaptionFits = button => {
+                    if (string.IsNullOrEmpty(button.Text) || button.IconOnly) return true;
+                    int textWidth = TextRenderer.MeasureText(button.Text, button.Font).Width;
+                    int iconWidth = button.Icon == FluxIcon.None ? 0 : Ui.S(17) + Ui.S(6);
+                    int group = iconWidth + textWidth;
+                    int start = Math.Max(Ui.S(8), (button.Width - group) / 2);
+                    int textLeft = button.Icon == FluxIcon.None ? Ui.S(4) : start + iconWidth;
+                    int textRight = button.Width - Ui.S(5);
+                    return textWidth + Ui.S(2) <= textRight - textLeft;
+                };
+                foreach (FluxButton button in new[] { outputButton, sessionButton })
+                    if (!centeredCaptionFits(button))
+                        throw new InvalidOperationException("Footer action caption does not fit its reserved 1280 px region: \"" + button.Text + "\" in " + button.Width + " px.");
+                string privacyCaption = PrivacyCutControl.Caption(false, privacyCutControl.Width);
+                int privacyText = TextRenderer.MeasureText(privacyCaption, Ui.SmallStrong).Width;
+                if (privacyText + Ui.S(2) > privacyCutControl.Width - PrivacyCutControl.TextChromeWidth())
+                    throw new InvalidOperationException("Privacy-cut caption does not fit its reserved 1280 px region: \"" + privacyCaption + "\" in " + privacyCutControl.Width + " px.");
+                if (cameraSelect.Width < Ui.S(260))
+                    throw new InvalidOperationException("The 1280 px footer does not preserve a useful flexible camera selector: " + cameraSelect.Width + " px.");
+                cases.Add("studio footer adaptive geometry: 1280 px icon-only cue threshold, action captions, privacy state and flexible camera selector fit measured regions without overlap");
+
+                ClientSize = new Size(Ui.S(1024), Ui.S(768));
+                Navigate("Studio");
+                LayoutShell();
+                RefreshStudioBar();
+                if (compactLayout) throw new InvalidOperationException("1024×768 footer validation unexpectedly entered the compact shell.");
+                if (Math.Abs(captureMetric.Top - cameraSelect.Top) > Ui.S(2) ||
+                    Math.Abs(transformMetric.Top - cameraSelect.Top) > Ui.S(2))
+                    throw new InvalidOperationException("1024×768 does not keep the footer rates in the single reference operator strip.");
+                if (captureMetric.Width != StudioMetricReadout.PreferredWidth(false) ||
+                    transformMetric.Width != StudioMetricReadout.PreferredWidth(true))
+                    throw new InvalidOperationException("1024×768 rate regions lost their stable measured widths.");
+                if (cameraSelect.Width < Ui.S(140))
+                    throw new InvalidOperationException("1024×768 does not preserve a useful flexible camera selector: " + cameraSelect.Width + " px.");
+                foreach (FluxButton button in new[] { outputButton, sessionButton })
+                    if (!centeredCaptionFits(button))
+                    {
+                        int measuredText = TextRenderer.MeasureText(button.Text, button.Font).Width;
+                        int measuredIcon = button.Icon == FluxIcon.None ? 0 : Ui.S(17) + Ui.S(6);
+                        throw new InvalidOperationException("1024×768 footer action caption does not fit: \"" + button.Text + "\" in " + button.Width +
+                            " px (text " + measuredText + " px, icon group " + measuredIcon + " px, font " + button.Font.Size.ToString("0.##", CultureInfo.InvariantCulture) + " pt).");
+                    }
+                string compactPrivacyCaption = PrivacyCutControl.Caption(false, privacyCutControl.Width);
+                int compactPrivacyText = TextRenderer.MeasureText(compactPrivacyCaption, Ui.SmallStrong).Width;
+                if (compactPrivacyText + Ui.S(2) > privacyCutControl.Width - PrivacyCutControl.TextChromeWidth())
+                    throw new InvalidOperationException("1024×768 privacy-cut caption does not fit: \"" + compactPrivacyCaption + "\" in " + privacyCutControl.Width + " px.");
+                foreach (Control control in new Control[] { cameraSelect, cueDeckToggle, captureMetric, transformMetric,
+                        outputButton, outputMenuButton, privacyCutControl, sessionButton })
+                {
+                    if (!studioBar.ClientRectangle.Contains(control.Bounds))
+                        throw new InvalidOperationException("1024×768 footer control escapes its measured region: " + control.Bounds + ".");
+                    foreach (Control other in new Control[] { cameraSelect, cueDeckToggle, captureMetric, transformMetric,
+                            outputButton, outputMenuButton, privacyCutControl, sessionButton })
+                        if (!ReferenceEquals(control, other) && control.Bounds.IntersectsWith(other.Bounds))
+                            throw new InvalidOperationException("1024×768 footer controls overlap: " + control.Bounds + " vs " + other.Bounds + ".");
+                }
+                cases.Add("studio footer reference-width geometry: 1024×768 keeps one operator strip with stable measured rates, useful camera width and readable action/privacy captions");
+            }
+            finally
+            {
+                ClientSize = wideClientBackup;
+                Navigate("Studio");
+                LayoutShell();
+            }
 
             Size clientBackup = ClientSize;
             try
@@ -2507,10 +3839,33 @@ namespace Fluxform
                     cueDeckToggle.Right > studioBar.Width - Ui.S(16))
                     throw new InvalidOperationException("Compact Studio action bar clips the cue-rail toggle or look control.");
                 if (cueDeck.Visible) throw new InvalidOperationException("Compact director cue rail is visible while collapsed.");
+                foreach (Control control in new Control[] { lookButton, cameraSelect, cueDeckToggle, captureMetric, transformMetric,
+                        outputButton, outputMenuButton, privacyCutControl, sessionButton })
+                {
+                    if (control == null || !control.Visible) continue;
+                    if (!studioBar.ClientRectangle.Contains(control.Bounds))
+                        throw new InvalidOperationException("Compact Studio footer control escapes the measured footer: " + control.Bounds + ".");
+                    foreach (Control other in new Control[] { lookButton, cameraSelect, cueDeckToggle, captureMetric, transformMetric,
+                            outputButton, outputMenuButton, privacyCutControl, sessionButton })
+                    {
+                        if (other == null || ReferenceEquals(control, other) || !other.Visible) continue;
+                        if (control.Bounds.IntersectsWith(other.Bounds))
+                            throw new InvalidOperationException("Compact Studio footer controls overlap: " + control.Bounds + " vs " + other.Bounds + ".");
+                    }
+                }
+                if (captureMetric.Top < cameraSelect.Bottom)
+                    throw new InvalidOperationException("Compact two-line footer rate row overlaps the action row.");
                 cueDeckToggle.PerformClick();
                 LayoutShell();
-                if (!cueDeck.Visible || cueDeck.Height != Ui.S(64))
+                if (!cueDeck.Visible || cueDeck.Height != Ui.S(72))
                     throw new InvalidOperationException("Compact expanded director cue rail is missing or has the wrong height.");
+                for (int tileIndex = 0; tileIndex < cueTiles.Length; tileIndex++)
+                {
+                    if (!cueTiles[tileIndex].Visible || !cueDeck.ClientRectangle.Contains(cueTiles[tileIndex].Bounds))
+                        throw new InvalidOperationException("Compact director cue tile " + (tileIndex + 1) + " is clipped by the rail.");
+                    if (tileIndex > 0 && cueTiles[tileIndex].Bounds.IntersectsWith(cueTiles[tileIndex - 1].Bounds))
+                        throw new InvalidOperationException("Compact director cue tiles overlap.");
+                }
                 cueDeckToggle.PerformClick();
                 LayoutShell();
                 if (directorCuesExpanded || cueDeck.Visible)
@@ -2525,6 +3880,72 @@ namespace Fluxform
                 Navigate("Studio");
                 LayoutShell();
             }
+
+            try
+            {
+                ClientSize = new Size(Ui.S(1024), Ui.S(640));
+                Navigate("Studio");
+                LayoutShell();
+                if (brandMark.Compact || destinationTabs.DenseIcons)
+                    throw new InvalidOperationException("Reference-width header hides the wordmark or densifies destination captions unnecessarily (brandCompact=" + brandMark.Compact +
+                        ", dense=" + destinationTabs.DenseIcons + ", brand=" + brandMark.Bounds + "/" + brandMark.PreferredWidth() +
+                        ", tabs=" + destinationTabs.Bounds + "/" + destinationTabs.PreferredWidth() + ", search=" + searchButton.Bounds + ").");
+                if (brandMark.Right + Ui.S(8) > destinationTabs.Left || destinationTabs.Right + Ui.S(8) > searchButton.Left)
+                    throw new InvalidOperationException("Reference-width header brand, destinations and utilities overlap: brand " + brandMark.Bounds +
+                        ", tabs " + destinationTabs.Bounds + ", search " + searchButton.Bounds + ".");
+                cases.Add("reference header: 1024 px keeps the FLUXFORM wordmark, full destination captions and separated utility controls");
+                ValidateDestinationHoverColors(cases);
+
+                ClientSize = new Size(Ui.S(760), Ui.S(420));
+                Navigate("Studio");
+                LayoutShell();
+                if (!compactLayout || !destinationTabs.DenseIcons || destinationTabs.TextAt(0) != "Studio")
+                    throw new InvalidOperationException("Minimum-width header destinations did not switch to accessible dense icon tabs.");
+                cases.Add("compact header: minimum-width destinations switch to full-hit-area icon tabs while retaining their accessible page-tab names");
+            }
+            finally
+            {
+                ClientSize = clientBackup;
+                Navigate("Studio");
+                LayoutShell();
+            }
+        }
+
+        private void ValidateDestinationHoverColors(List<string> cases)
+        {
+            if (Prism.HighContrast) return;
+            var tabs = destinationTabs;
+            int selected = tabs.SelectedIndex;
+            if (selected < 0 || tabs.Count < 2) throw new InvalidOperationException("Destination hover test has no selected and inactive tab.");
+            int inactive = selected == 0 ? 1 : 0;
+            Rectangle activeBounds = tabs.RectangleToClient(tabs.AccessibilityObject.GetChild(selected).Bounds);
+            Rectangle inactiveBounds = tabs.RectangleToClient(tabs.AccessibilityObject.GetChild(inactive).Bounds);
+            // Probe the plate above its caption/icon, including when the
+            // reference-width header squeezes those toward the outer edges.
+            Point activePixel = new Point(activeBounds.Left + activeBounds.Width / 2, activeBounds.Top + Ui.S(6));
+            Point inactivePixel = new Point(inactiveBounds.Left + inactiveBounds.Width / 2, inactiveBounds.Top + Ui.S(6));
+            Func<Point, Color> sample = point => {
+                using (var bitmap = new Bitmap(tabs.Width, tabs.Height))
+                {
+                    tabs.DrawToBitmap(bitmap, tabs.ClientRectangle);
+                    return bitmap.GetPixel(point.X, point.Y);
+                }
+            };
+            try
+            {
+                SendMessage(tabs.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero); // WM_MOUSELEAVE
+                Color activeRest = sample(activePixel);
+                SendMessage(tabs.Handle, 0x0200, IntPtr.Zero, MouseLParam(activePixel)); // WM_MOUSEMOVE
+                Color activeHot = sample(activePixel);
+                if (activeHot.ToArgb() != activeRest.ToArgb() || activeHot.GetBrightness() >= .65f)
+                    throw new InvalidOperationException("Hover repainted the selected destination pill: " + activeRest + " -> " + activeHot + ".");
+                SendMessage(tabs.Handle, 0x0200, IntPtr.Zero, MouseLParam(inactivePixel));
+                Color inactiveHot = sample(inactivePixel);
+                if (inactiveHot.GetBrightness() >= .35f || tabs.SelectedIndex != selected)
+                    throw new InvalidOperationException("Inactive destination hover is too bright or changes the selected tab: " + inactiveHot + ".");
+                cases.Add("destination tab hover: transparent header produces a dark hover plate and selected amethyst color remains unchanged");
+            }
+            finally { SendMessage(tabs.Handle, 0x02A3, IntPtr.Zero, IntPtr.Zero); }
         }
 
         // PRISMATIX VII quality floor: the transport names the real next step,
@@ -2559,8 +3980,13 @@ namespace Fluxform
                 if (!sheetOpen || lookClose == null || !lookClose.Visible)
                     throw new InvalidOperationException("Compact look sheet has no visible Close control.");
                 RequireSheetDismissClear(lookClose, lookPanel, "Look");
-                if (identityPlate != null && lookClose.Bounds.IntersectsWith(identityPlate.Bounds))
-                    throw new InvalidOperationException("Close overlaps the identity plate.");
+                if (identityPlate != null)
+                {
+                    Point plateOrigin = lookPanel.PointToClient(identityPlate.Parent.PointToScreen(identityPlate.Location));
+                    var plateInSheet = new Rectangle(plateOrigin, identityPlate.Size);
+                    if (lookClose.Bounds.IntersectsWith(plateInSheet))
+                        throw new InvalidOperationException("Close overlaps the identity plate.");
+                }
                 foreach (Control child in lookPanel.Controls)
                 {
                     var label = child as Label;
@@ -2679,6 +4105,102 @@ namespace Fluxform
                     close.Width.ToString(CultureInfo.InvariantCulture) + "px).");
         }
 
+
+        private void RequireStudioFooterChrome(string label)
+        {
+            foreach (Control control in new Control[] { lookButton, cameraSelect, cueDeckToggle, captureMetric,
+                    transformMetric, outputButton, outputMenuButton, privacyCutControl, sessionButton })
+            {
+                if (control == null || !control.Visible) continue;
+                if (!studioBar.ClientRectangle.Contains(control.Bounds))
+                    throw new InvalidOperationException(label + ": footer control escapes its measured region: " + control.Bounds + ".");
+                foreach (Control other in new Control[] { lookButton, cameraSelect, cueDeckToggle, captureMetric,
+                        transformMetric, outputButton, outputMenuButton, privacyCutControl, sessionButton })
+                {
+                    if (other == null || ReferenceEquals(control, other) || !other.Visible) continue;
+                    if (control.Bounds.IntersectsWith(other.Bounds))
+                        throw new InvalidOperationException(label + ": footer controls overlap: " + control.Bounds + " vs " + other.Bounds + ".");
+                }
+            }
+        }
+
+        // Compact-threshold, repeated-resize and maximize/restore coverage for
+        // the adaptive shell.  The loop deliberately crosses the production
+        // width threshold in both directions with both optional Studio rows
+        // visible; geometry assertions use the real footer controls rather
+        // than screenshot coordinates.
+        private async Task ValidateShellResizeStability(List<string> cases)
+        {
+            Size backupClient = ClientSize;
+            FormWindowState backupState = WindowState;
+            bool cuesBackup = directorCuesExpanded;
+            bool voiceBackup = voiceStripShown;
+            bool collapsedBackup = lookInspectorCollapsed;
+            try
+            {
+                directorCuesExpanded = true;
+                voiceStrip.SetPresentation(new VoiceStudioStrip.Presentation {
+                    Status = "Voice converting", Model = "Deffy", InputAvailable = true, OutputAvailable = true,
+                    InputDb = -18, OutputDb = -21, InputPeakDb = -7, OutputPeakDb = -9, LatencyMs = 84 });
+                voiceStripShown = true;
+                lookInspectorCollapsed = false;
+                Navigate("Studio");
+
+                int narrowWidth = Ui.S(992);
+                int referenceWidth = Ui.S(1040);
+                var sizes = new[] {
+                    new Size(referenceWidth, Ui.S(700)),
+                    new Size(narrowWidth, Ui.S(700)),
+                    new Size(Ui.S(760), Ui.S(420)),
+                    new Size(Ui.S(1280), Ui.S(720)),
+                    new Size(Ui.S(1024), Ui.S(768)) };
+                for (int cycle = 0; cycle < 3; cycle++)
+                {
+                    foreach (Size size in sizes)
+                    {
+                        if (WindowState != FormWindowState.Normal) WindowState = FormWindowState.Normal;
+                        ClientSize = size;
+                        LayoutShell();
+                        await Task.Delay(20);
+                        RequireStudioFooterChrome("resize cycle " + (cycle + 1) + " at " + size.Width + "×" + size.Height);
+                        if (size.Width == narrowWidth && !compactLayout)
+                            throw new InvalidOperationException("The shell did not enter compact layout below the production width threshold.");
+                        if (size.Width == referenceWidth && compactLayout)
+                            throw new InvalidOperationException("The shell incorrectly stayed compact above the production width threshold.");
+                    }
+                }
+                cases.Add("shell sizing: repeated resize cycles cross the compact threshold in both directions with cues and voice visible without footer overlap or drift");
+
+                WindowState = FormWindowState.Maximized;
+                await Task.Delay(140);
+                LayoutShell();
+                if (WindowState != FormWindowState.Maximized)
+                    throw new InvalidOperationException("The shell did not enter the maximized window state.");
+                RequireStudioFooterChrome("maximized shell");
+                if (!studioBar.Visible || studioBar.Width < Ui.S(900))
+                    throw new InvalidOperationException("Maximized Studio footer did not expand with the shell: " + studioBar.Bounds + ".");
+                WindowState = FormWindowState.Normal;
+                await Task.Delay(140);
+                ClientSize = new Size(Ui.S(1024), Ui.S(768));
+                LayoutShell();
+                RequireStudioFooterChrome("restored shell");
+                if (compactLayout)
+                    throw new InvalidOperationException("Restore after maximize incorrectly left a 1024×768 reference shell compact.");
+                cases.Add("shell sizing: maximize expands the operator footer and restore returns a stable non-compact reference layout");
+            }
+            finally
+            {
+                if (WindowState != backupState) WindowState = FormWindowState.Normal;
+                ClientSize = backupClient;
+                directorCuesExpanded = cuesBackup;
+                voiceStripShown = voiceBackup;
+                lookInspectorCollapsed = collapsedBackup;
+                UpdateDirectorCueToggle();
+                Navigate("Studio");
+                LayoutShell();
+            }
+        }
+
         // Toast notifications must remain evidence overlays, never layout
         // participants: showing one may not move the studio or cover its controls.
         private void ValidateNoticeOverlay(List<string> cases)
@@ -2716,19 +4238,359 @@ namespace Fluxform
             }
         }
 
+
+        private void ValidateMotionSettings(List<string> cases)
+        {
+            MotionMode prior = Motion.Mode;
+            try
+            {
+                Motion.ApplyMode(MotionMode.Static);
+                Navigate("Interface");
+                var mode = right.Controls.OfType<FluxDropdown>().Single(box => box.AccessibleName == "Interface motion");
+                PolishProof((string)mode.SelectedItem == "Static" && !right.Controls.OfType<FluxToggleRow>().Any(row => row.Text == "Reduce motion")
+                    && right.Controls.OfType<FluxButton>().Any(x => x.Text == "Reset layout preferences"),
+                    "Interface uses one motion selector and retains layout reset", cases);
+            }
+            finally
+            {
+                Motion.ApplyMode(prior);
+                Navigate("Studio");
+                LayoutShell();
+            }
+        }
+
+        private void ValidateLookInspector(List<string> cases)
+        {
+            string query = refinementSearch, filter = refinementFilter;
+            bool customize = makeupCustomizeOpen;
+            var before = Profiles.Format(geometry);
+            try
+            {
+                refinementSearch = "iris";
+                refinementFilter = "modified";
+                makeupCustomizeOpen = true;
+                Navigate("Makeup");
+                if (!DescendantControls<PrecisionControl>(right).Any() ||
+                    !DescendantControls<FluxToggle>(right).Any(t => t.AccessibleName == "Identity Swap"))
+                    throw new InvalidOperationException("Refinement filters hid makeup controls.");
+                Navigate("HYBRATRIX");
+                var controls = DescendantControls<PrecisionControl>(right)
+                    .Where(c => HybratrixAxes.Contains(c.ParameterKey)).ToArray();
+                if (controls.Length != HybratrixAxes.Length)
+                    throw new InvalidOperationException("Lighting is missing a control.");
+                foreach (var control in controls)
+                {
+                    var track = control.Controls.OfType<FluxSlider>().Single();
+                    var editorBox = control.Controls.OfType<FluxTextBox>().Single();
+                    foreach (int width in new[] { 320, 620, 380 })
+                    {
+                        control.Width = Ui.S(width);
+                        control.PerformLayout();
+                        if (!control.ClientRectangle.Contains(track.Bounds) || track.Bounds.IntersectsWith(editorBox.Bounds) ||
+                            (width < 450 ? track.Top < editorBox.Bottom : track.Right >= editorBox.Left))
+                            throw new InvalidOperationException("Lighting rail did not reflow at width " + width + ".");
+                    }
+                }
+                if (Profiles.Format(geometry) != before)
+                    throw new InvalidOperationException("Inspector navigation or reflow changed appearance.");
+                cases.Add("Edit look: makeup isolated from refinement filters, five lighting rails reflow without changing values");
+            }
+            finally
+            {
+                refinementSearch = query;
+                refinementFilter = filter;
+                makeupCustomizeOpen = customize;
+                Navigate("Studio");
+            }
+        }
+
+        // Minimum-height editing relies on the production FluxScrollView rather
+        // than clipping the parameter surface.  Drive that same scroll owner:
+        // the first parameter grid must be able to reach the top, and maximum
+        // scroll must expose the end of the content extent.
+        private void ValidateCompactEditorScroll(List<string> cases)
+        {
+            Size backup = ClientSize;
+            try
+            {
+                ClientSize = new Size(Ui.S(760), Ui.S(420));
+                Navigate("Refinement");
+                LayoutShell();
+                if (!compactLayout) throw new InvalidOperationException("760×420 refinement validation did not enter the compact shell.");
+                if (rightScroll == null || rightScroll.Content == null)
+                    throw new InvalidOperationException("Compact refinement does not use the production inspector scroll view.");
+                rightScroll.FitContent();
+                if (rightScroll.Content.Height <= rightScroll.Height)
+                    throw new InvalidOperationException("Compact refinement unexpectedly fits without overflow; scroll reachability was not exercised.");
+                var grid = right.Controls.OfType<Panel>().FirstOrDefault(c => string.Equals(c.Tag as string, "param_grid", StringComparison.Ordinal));
+                if (grid == null) throw new InvalidOperationException("Compact refinement did not build its parameter grid.");
+                int initialViewportTop = rightScroll.Content.Top + grid.Top;
+                rightScroll.ScrollTo(Math.Max(0, grid.Top - Ui.S(8)));
+                int scrolledViewportTop = rightScroll.Content.Top + grid.Top;
+                if (scrolledViewportTop >= initialViewportTop || scrolledViewportTop < -Ui.S(2) || scrolledViewportTop > Ui.S(24))
+                    throw new InvalidOperationException("Compact refinement scroll did not bring the first parameter grid to the viewport top (initial " +
+                        initialViewportTop + ", scrolled " + scrolledViewportTop + ").");
+                rightScroll.ScrollTo(int.MaxValue);
+                int expectedMax = Math.Max(0, rightScroll.Content.Height - rightScroll.Height + 8);
+                if (rightScroll.Content.Top != -expectedMax)
+                    throw new InvalidOperationException("Compact refinement scroll cannot reach the bottom extent (top " + rightScroll.Content.Top +
+                        ", expected " + (-expectedMax) + ").");
+                cases.Add("compact refinement editor: production scrolling reaches the first parameter grid and the bottom content extent at the supported minimum");
+            }
+            finally
+            {
+                rightScroll.ResetScroll();
+                ClientSize = backup;
+                Navigate("Studio");
+                LayoutShell();
+            }
+        }
+
         // Lightweight deterministic harness: no camera, engine, GPU or replay
         // fixtures.  Validates the complete refinement-authoring state machine
         // in seconds on any machine.
+        private void ValidateBrandCaptionHitTest(List<string> cases)
+        {
+            // Check the real child HWND, its header container and the form,
+            // rather than only testing the caption geometry helper.
+            RefreshChromeHooks();
+            Point[] points = {
+                new Point(Ui.S(22), brandMark.Height / 2),
+                new Point(brandMark.Width - Ui.S(10), brandMark.Height / 2)
+            };
+            foreach (Point point in points)
+            {
+                IntPtr packed = MouseLParam(brandMark.PointToScreen(point));
+                if (SendMessage(brandMark.Handle, WmNcHitTest, IntPtr.Zero, packed).ToInt64() != -1 ||
+                    SendMessage(header.Handle, WmNcHitTest, IntPtr.Zero, packed).ToInt64() != -1 ||
+                    SendMessage(Handle, WmNcHitTest, IntPtr.Zero, packed).ToInt64() != HtCaption)
+                    throw new InvalidOperationException("Brand caption hit-test did not reach the native window frame.");
+            }
+            foreach (Control control in new Control[] { destinationTabs, searchButton, helpButton, settingsButton, captionButtons })
+            {
+                if (!control.Visible || !control.IsHandleCreated) continue;
+                IntPtr packed = MouseLParam(control.PointToScreen(new Point(control.Width / 2, control.Height / 2)));
+                if (SendMessage(control.Handle, WmNcHitTest, IntPtr.Zero, packed).ToInt64() != HtClient)
+                    throw new InvalidOperationException("Header interactive control lost client hit-testing: " + control.AccessibleName);
+            }
+            cases.Add("brand caption: logo and wordmark pass native caption hit-tests through the header; navigation and window controls retain client input");
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="GetWindow")]
+        private static extern IntPtr ProbeWindowOwner(IntPtr hwnd, uint relation);
+
+        private async Task ValidatePaletteLifetime(List<string> cases, string result)
+        {
+            var priorMode = Motion.Mode;
+            Motion.ApplyMode(MotionMode.Living);
+            int dispatched = 0;
+            string trace = result + ".modal";
+            for (int cycle = 0; cycle < 100; cycle++)
+            {
+                int kind = cycle % 5, previous = dispatched, dismissed = 0;
+                Exception error = null;
+                using (var menu = new PaletteSurface(new List<PaletteCommand> {
+                    new PaletteCommand { Group="Test", Title="Selection", Detail="Fixture", Enabled=kind!=3, Action=()=>dispatched++ }
+                }, this))
+                {
+                    menu.Shown += delegate {
+                        var tip = FluxTipBubble.ShowBeside(menu, "Test");
+                        menu.InstructionTip = tip;
+                        tip.Dismissed += ()=>dismissed++;
+                        menu.BeginInvoke(new Action(delegate {
+                            try {
+                                File.AppendAllText(trace, cycle + " modal=" + menu.Modal + " managed=" + (menu.Owner == this && tip.Owner == menu)
+                                    + " native=" + (ProbeWindowOwner(tip.Handle,4)==menu.Handle && ProbeWindowOwner(menu.Handle,4)==Handle)
+                                    + " portalOwned=" + (Owner!=null) + " parent=" + (Parent!=null) + " fading=" + tip.FadeOutInProgress + Environment.NewLine);
+                                if (kind==4) menu.SearchBox.Text="unmatched";
+                                menu.TestInput(kind);
+                                if (kind>=3 && !menu.IsDisposed && menu.Visible) menu.TestInput(2);
+                                File.AppendAllText(trace, "closed disposed="+tip.IsDisposed+" fading="+tip.FadeOutInProgress+Environment.NewLine);
+                            } catch(Exception ex) { error=ex; menu.Close(); }
+                        }));
+                    };
+                    menu.ShowDialog(this);
+                }
+                if(error!=null) throw new InvalidOperationException("Modal cycle " + cycle, error);
+                await Task.Delay(10);
+                if (dispatched!=previous+(kind<2 ? 1:0) || dismissed!=1)
+                    throw new InvalidOperationException("Modal callback counts at " + cycle + " = " + dispatched + "/" + dismissed);
+            }
+            await Task.Delay(500);
+            foreach(Form form in Application.OpenForms)
+                if(form is ClosingSurface || form is FluxTipBubble || form is PaletteSurface) throw new InvalidOperationException("Orphan overlay");
+            int completed = 0;
+            using (var timerTip = FluxTipBubble.ShowBeside(this, "Timed completion"))
+            {
+                timerTip.Dismissed += () => completed++;
+                timerTip.AdvanceTo(9900);
+                if (timerTip.FadeOutInProgress || completed != 0) throw new InvalidOperationException("Early tip expiry");
+                timerTip.AdvanceTo(10000);
+                timerTip.AdvanceTo(11000);
+                if (!timerTip.FadeOutInProgress || completed != 0 || Math.Abs(timerTip.Opacity - .5) > .02)
+                    throw new InvalidOperationException("Incorrect fade envelope");
+                timerTip.AdvanceTo(12000);
+                if (completed != 1 || !timerTip.IsDisposed) throw new InvalidOperationException("Incomplete timed dismissal");
+            }
+            using (var retired = FluxTipBubble.ShowBeside(this, "Replaced during expiry"))
+            {
+                retired.Dismissed += () => completed++;
+                retired.AdvanceTo(11000);
+                retired.Close();
+                if (completed != 1) throw new InvalidOperationException("Replacement counted as completion");
+            }
+            using (var unsafeTip = FluxTipBubble.ShowBeside(this, "Invalid transfer"))
+            {
+                unsafeTip.Dismissed += () => completed++;
+                unsafeTip.FadeOutAndCloseDetached(unsafeTip);
+                if (completed != 2 || !unsafeTip.IsDisposed) throw new InvalidOperationException("Self transfer did not retire");
+            }
+            if (Environment.GetEnvironmentVariable("FLUXFORM_VALIDATE_TIP_CLOCK") == "1")
+            {
+                using (var wall = FluxTipBubble.ShowBeside(this, "Reading time"))
+                {
+                    var elapsed = Stopwatch.StartNew();
+                    wall.Dismissed += () => completed++;
+                    while (!wall.IsDisposed && elapsed.ElapsedMilliseconds < 15000) await Task.Delay(40);
+                    if (!wall.IsDisposed || completed != 3 || elapsed.ElapsedMilliseconds < 11950)
+                        throw new InvalidOperationException("Wall clock expiration interrupted or pointer hovering");
+                    cases.Add("Living wall clock expiry in " + elapsed.ElapsedMilliseconds + " ms");
+                }
+            }
+            using (var doc = new FluxTextWindow("Wheel test", string.Join(Environment.NewLine, Enumerable.Range(1,300))))
+            {
+                doc.Size = new Size(440,300);
+                var copy = doc.AddAction("Copy", delegate {});
+                doc.Show(this);
+                copy.Focus();
+                var view = (FluxInputWell)doc.Content.Parent;
+                Func<long> first = () => SendMessage(doc.Content.Handle, 0xCE, IntPtr.Zero, IntPtr.Zero).ToInt64();
+                view.ScrollDocument(-60);
+                if (first()!=0) throw new InvalidOperationException("Partial wheel moved too early");
+                view.ScrollDocument(-60);
+                if (SystemInformation.MouseWheelScrollLines != 0 && first() <= 0) throw new InvalidOperationException("Wheel did not scroll");
+                view.ScrollDocument(120);
+                if (first()!=0) throw new InvalidOperationException("Wheel failed to return");
+                doc.Close();
+            }
+            cases.Add("Wheel accumulates partial deltas with Copy focused. Timed tips complete once, replacement remains unseen and unsafe ownership retires");
+            Motion.ApplyMode(priorMode);
+            cases.Add("100 real modal cycles including mouse, keyboard, disabled and empty rows");
+        }
+
+        private async Task ValidateSearchRendering(string folder, List<string> cases)
+        {
+            Directory.CreateDirectory(folder);
+            foreach (bool ids in new[] { true, false })
+            {
+                Navigate(ids ? "Identities" : "Refinement");
+                await Task.Delay(600);
+                var box = ids ? wardrobeSearch : DescendantControls<FluxTextBox>(right).First(t => t.AccessibleName == "Search parameters");
+                var target = ids ? wardrobeMain.Controls["wardrobeSearchIcon"] : box.Parent;
+                string prefix = Path.Combine(folder, ids ? "identities" : "parameters");
+                int layouts = 0, invalid = 0, paints = 0, created = 0;
+                target.Layout += delegate { layouts++; };
+                target.Invalidated += delegate { invalid++; };
+                target.Paint += delegate { paints++; };
+                box.HandleCreated += delegate { created++; };
+                var initial = box.Handle;
+                CaptureHandle(Handle, prefix + "-context.png");
+                var clock = Stopwatch.StartNew();
+                int frames = 0;
+                while (clock.ElapsedMilliseconds < 30000)
+                {
+                    CaptureHandle(target.Handle, prefix + "-" + frames++ + ".png");
+                    await Task.Delay(100);
+                }
+                cases.Add(prefix + " idle ms=" + clock.ElapsedMilliseconds + " frames=" + frames + " layouts=" + layouts +
+                    " invalidations=" + invalid + " paints including capture=" + paints + " handle recreations=" + created);
+                box.Focus();
+                box.Text = "e"; box.Text = "ey"; box.Text = "eye"; box.Select(1,1);
+                await Task.Delay(650);
+                if (box.IsDisposed || initial != box.Handle || box.SelectionStart != 1 || box.SelectionLength != 1 || created != 0)
+                    throw new InvalidOperationException("Filter lost the native edit or selection: " + prefix);
+                CaptureHandle(Handle, prefix + "-selection.png");
+                box.Clear();
+                await Task.Delay(500);
+            }
+            Navigate("Studio");
+        }
+
+        private void ValidateFavoritePin(List<string> cases, string result)
+        {
+            var oldLayout = symmetrixPinLayout;
+            var oldPref = symmetrixPinsPreference;
+            bool hadPref = symmetrixPinsPreferencePresent, all = refinementAllOpen;
+            string priorFilter = refinementFilter, priorSearch = refinementSearch;
+            string why;
+            var parameters = Registry.Params.Where(p => SymmetrixPinCatalog.EligibleParameter(p, out why)).Take(8).ToArray();
+            var p0 = Registry.Get("jaw_width");
+            string id = SymmetrixPinCatalog.RegistryPin(p0.Id);
+            bool existed = favoriteParams.Contains(p0.Id);
+            try
+            {
+                symmetrixPinLayout = SymmetrixPinCatalog.LoadLayout("", true);
+                string error;
+                if (!CommitSymmetrixPinLayout(new string[0], out error)) throw new InvalidOperationException(error);
+                favoriteParams.Add(p0.Id);
+                refinementFilter = "favorites"; refinementSearch = p0.Id; refinementAllOpen = true;
+                Navigate("Refinement");
+                var add = DescendantControls<FluxButton>(right).FirstOrDefault(x => x.Text == "Add to pins");
+                if (add == null || SymmetrixPins().Pins.Count() != 0) throw new InvalidOperationException("Favorite pin action absent or auto-pinned");
+                add.PerformClick();
+                AddSymmetrixPin(id, add);
+                if (SymmetrixPins().Pins.Count() != 1 || SymmetrixPins().Pins[0] != id || add.Enabled)
+                    throw new InvalidOperationException("Pin did not append exactly once");
+                favoriteParams.Remove(p0.Id);
+                if (!SymmetrixPins().Pins.Contains(id)) throw new InvalidOperationException("Unstar removed pin");
+                foreach (var p in parameters)
+                {
+                    if (SymmetrixPins().Pins.Count() == 6) break;
+                    AddSymmetrixPin(SymmetrixPinCatalog.RegistryPin(p.Id), add);
+                }
+                var six = SymmetrixPins().Pins.ToArray();
+                if (six.Length != 6 || six[0] != id) throw new InvalidOperationException("Pin order changed");
+                CaptureHandle(Handle, result + ".pinned.png");
+                var candidate = parameters.Select(p => SymmetrixPinCatalog.RegistryPin(p.Id)).First(key => !six.Contains(key));
+                AddSymmetrixPin(candidate, right);
+                var chooser = Application.OpenForms.Cast<Form>().FirstOrDefault(f => f is PaletteSurface);
+                if (chooser != null || !six.SequenceEqual(SymmetrixPins().Pins)) throw new InvalidOperationException("Silent pin replacement");
+                if (activeReplacement != null) activeReplacement.Close();
+                AddSymmetrixPin(candidate, right);
+                if (activeReplacement == null) throw new InvalidOperationException("Pin chooser missing");
+                activeReplacement.Items[2].PerformClick();
+                if (activeReplacement != null) activeReplacement.Close();
+                six[2] = candidate;
+                if (!six.SequenceEqual(SymmetrixPins().Pins)) throw new InvalidOperationException("Wrong pin replaced");
+                cases.Add("Favorites plus search, no auto-pin, append, deduplication, independent unstar, six-slot cancellation and chosen replacement");
+            }
+            finally
+            {
+                if (existed) favoriteParams.Add(p0.Id); else favoriteParams.Remove(p0.Id);
+                symmetrixPinLayout = oldLayout; symmetrixPinsPreference = oldPref; symmetrixPinsPreferencePresent = hadPref;
+                refinementFilter = priorFilter; refinementSearch = priorSearch; refinementAllOpen = all;
+                Navigate("Studio"); RebuildSymmetrixQuickPins();
+            }
+        }
+
         private async Task AuthoringTest(string result)
         {
             try
             {
                 var cases = new List<string>();
                 await Task.Delay(50);
+                ValidateBrandCaptionHitTest(cases);
+                await ValidatePaletteLifetime(cases, result);
+                if (Environment.GetEnvironmentVariable("FLUXFORM_SEARCH_EVIDENCE") == "1")
+                    await ValidateSearchRendering(result + ".frames", cases);
+                ValidateFavoritePin(cases, result);
                 foreach (Font font in new[] { Ui.Heading, Ui.Section, Ui.Tab, Ui.TabStrong, Ui.Subhead, Ui.DialogTitle,
-                        Prism.Display, Prism.Title, Prism.Tab, Prism.TabStrong, Prism.Wordmark })
+                        Prism.Display, Prism.Title, Prism.Tab, Prism.TabStrong })
+                    if (string.Equals(font.FontFamily.Name, "Creature Display", StringComparison.Ordinal))
+                        throw new InvalidOperationException("Non-brand display typography incorrectly resolved to Creature Display: " + font.FontFamily.Name + ".");
+                foreach (Font font in new[] { Prism.Wordmark, Prism.WordmarkSub })
                     if (!string.Equals(font.FontFamily.Name, "Creature Display", StringComparison.Ordinal))
-                        throw new InvalidOperationException("Display typography did not resolve to Creature Display: " + font.FontFamily.Name + ".");
+                        throw new InvalidOperationException("Official wordmark typography did not resolve to Creature Display: " + font.FontFamily.Name + ".");
                 if (string.Equals(Ui.Body.FontFamily.Name, "Creature Display", StringComparison.Ordinal) ||
                     string.Equals(Ui.BodyStrong.FontFamily.Name, "Creature Display", StringComparison.Ordinal) ||
                     string.Equals(Ui.Mono.FontFamily.Name, "Creature Display", StringComparison.Ordinal) ||
@@ -2740,22 +4602,74 @@ namespace Fluxform
                 using (var bitmap = new Bitmap(180, 48))
                 using (var graphics = Graphics.FromImage(bitmap))
                 {
-                    Size measured = TextRenderer.MeasureText(graphics, "FLUXFORM", Ui.Tab);
+                    Size measured = TextRenderer.MeasureText(graphics, "FLUXFORM", Prism.Wordmark);
                     if (measured.Width <= 0 || measured.Height <= 0)
                         throw new InvalidOperationException("Creature Display GDI measurement returned an empty extent.");
-                    TextRenderer.DrawText(graphics, "FLUXFORM", Ui.Tab, new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+                    TextRenderer.DrawText(graphics, "FLUXFORM", Prism.Wordmark, new Rectangle(0, 0, bitmap.Width, bitmap.Height),
                         Ui.Spectral, TextFormatFlags.NoPrefix);
                 }
-                cases.Add("creature display typography: private GDI/GDI+ font resolves for display and navigation tokens; body, controls and mono remain exempt");
+                cases.Add("brand typography boundary: Creature Display resolves only in the official wordmark; navigation, titles, body, controls and mono use legible UI fonts");
                 ValidateMotionModeCompletion(cases);
+                ValidatePolishMotion(cases);
+                await ValidatePolishInputs(cases);
+                ValidateAccessibilityContrast(cases);
                 ValidateChromaticBrand(cases);
                 ValidateNoticeOverlay(cases);
+                await ValidateShellResizeStability(cases);
+                Navigate("Capture");
+                var captureCards = workspaceContent.Controls.OfType<SummaryCard>().ToArray();
+                int cardRepaints = 0;
+                foreach (var card in captureCards) card.Invalidated += delegate { cardRepaints++; };
+                for (int refresh = 0; refresh < 20; refresh++) RenderWorkspaceSurface("Capture");
+                if (captureCards.Length != 4 || cardRepaints != 0 ||
+                    !captureCards.SequenceEqual(workspaceContent.Controls.OfType<SummaryCard>()))
+                    throw new InvalidOperationException("Capture refresh replaced or invalidated stable cards.");
+                string originalGpu = gpu;
+                try
+                {
+                    gpu += " probe";
+                    RenderWorkspaceSurface("Capture");
+                    if (!discoverySummary.AccessibleDescription.EndsWith(" probe") || discoverySummary != captureCards[3])
+                        throw new InvalidOperationException("Camera discovery failed to update in place.");
+                }
+                finally { gpu = originalGpu; Navigate("Studio"); }
+                cases.Add("Camera summary keeps all four cards stable through 20 refreshes and updates discovery in place");
+                Navigate("About");
+                var summary = runtimeSummary;
+                for (int refresh = 0; refresh < 20; refresh++) RenderWorkspaceSurface("Settings");
+                if (summary.IsDisposed || summary != runtimeSummary || right.Controls.Cast<Control>().Any(c => c.Text == "Workspace" || c.Text == "deffy.me" || c.Text == "About FLUXFORM"))
+                    throw new InvalidOperationException("About refresh or cleanup failed.");
+                Navigate("Help");
+                if (!summary.IsDisposed || !right.Controls.OfType<FluxButton>().Any(b => b.Text == "Replay first-run guide") ||
+                    right.Controls.OfType<FluxButton>().Count(b => b.Text == "deffy.me" && b.Icon == FluxIcon.External) != 1)
+                    throw new InvalidOperationException("Help actions missing.");
+                cases.Add("About summaries stable over 20 refreshes, guide and creator link on Help");
+                Navigate("Output");
+                var mirrorRow = right.Controls.OfType<FluxPanel>().Single(row =>
+                    row.Controls.OfType<FluxToggle>().Any(toggle => toggle.AccessibleName == "Mirror Studio preview"));
+                using (var frame = new Bitmap(mirrorRow.Width, mirrorRow.Height))
+                {
+                    for (int pass = 0; pass < 12; pass++)
+                    {
+                        mirrorRow.Refresh();
+                        mirrorRow.DrawToBitmap(frame, mirrorRow.ClientRectangle);
+                        for (int x = 0; x < frame.Width; x++)
+                            if (frame.GetPixel(x, frame.Height - 1).ToArgb() != Ui.StructureSoft.ToArgb())
+                                throw new InvalidOperationException("Mirror preview divider lost pixels during repaint.");
+                    }
+                }
+                Navigate("Studio");
+                cases.Add("Mirror Studio preview divider stays solid across 12 buffered row repaints");
                 ValidateSplitCompareAuthoring(cases);
+                ValidateSymmetrixSectionTransitions(cases);
                 ValidateVoiceLoadProgress(cases);
                 ValidateTooltipPresentation(cases);
                 ValidateVoiceTuningScrollPersistence(cases);
                 ValidateFirstRunSetupLaunch(cases);
                 ValidateRefinementAuthoring(cases);
+                ValidateCompactEditorScroll(cases);
+                ValidateLookInspector(cases);
+                ValidateMotionSettings(cases);
                 ValidateDirectorAuthoring(cases);
                 ValidateTempoAuthoring(cases);
                 ValidateTransformPaceAuthoring(cases);
@@ -2764,9 +4678,18 @@ namespace Fluxform
                 ValidateIdentityBasePortrait(cases);
                 ValidateGenesisIdentities(cases);
                 ValidateObsidianComposition(cases);
+                ValidateCleanOutputBounds(cases);
+                ValidateRenderStudioExposure(cases);
+                ValidateProgramOutputSinkAuthoring(cases);
+                ValidateVirtualCameraTransport(cases);
+                ValidateUpdateLogic();
+                cases.Add("update metadata: semantic version ordering and acquisition-manifest component accounting");
+                ValidateVirtualCameraComposition(cases);
+                ValidateHoldReasons(cases);
+                ValidateRigAndSyncAuthoring(cases);
                 // Registry invariants that anchor the authoring surface.
-                if (Registry.Params.Length != 164)
-                    throw new InvalidOperationException("Registry holds " + Registry.Params.Length + " parameters, expected 164.");
+                if (Registry.Params.Length != 166)
+                    throw new InvalidOperationException("Registry holds " + Registry.Params.Length + " parameters, expected 166.");
                 foreach (string id in new[] { "neotrix_enabled", "refinement_enabled", "midline_enabled",
                         "oculatrix_enabled", "philtrix_enabled", "liptrix_enabled", "crease_enabled", "gpen_enabled" })
                 {
@@ -2775,7 +4698,7 @@ namespace Fluxform
                         !object.Equals(switchDef.Neutral, true))
                         throw new InvalidOperationException("Execution switch " + id + " missing or not a true-neutral bool.");
                 }
-                cases.Add("registry: 164 parameters, all 8 execution switches true-neutral bools");
+                cases.Add("registry: 166 parameters, all 8 execution switches true-neutral bools");
                 File.WriteAllText(result, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
                     result = "passed", cases }));
             }
@@ -2786,6 +4709,33 @@ namespace Fluxform
             }
             finally { Close(); }
             await Task.CompletedTask;
+        }
+
+        // In-process proofs for the camera-rig snapshot shape and the sync
+        // starting-point arithmetic.  The rig round trip stays in memory — the
+        // consumer portable tree is never written by harnesses — because the
+        // failure-prone surface is JSON type fidelity, not file IO.
+        private void ValidateRigAndSyncAuthoring(List<string> cases)
+        {
+            var snapshot = new Dictionary<string, object> {
+                { "exposure", new Dictionary<string, object> { { "value", 47 }, { "flags", 2 } } },
+                { "focus", new Dictionary<string, object> { { "value", 120 }, { "flags", 1 } } } };
+            var copy = CloneJson(snapshot);
+            if (Convert.ToInt64(((Dictionary<string, object>)copy["exposure"])["value"], CultureInfo.InvariantCulture) != 47 ||
+                Convert.ToInt64(((Dictionary<string, object>)copy["focus"])["flags"], CultureInfo.InvariantCulture) != 1)
+                throw new InvalidOperationException("Camera rig snapshot did not survive the JSON round trip.");
+            ((Dictionary<string, object>)((Dictionary<string, object>)snapshot["exposure"]))["value"] = 99;
+            if (Convert.ToInt64(((Dictionary<string, object>)copy["exposure"])["value"], CultureInfo.InvariantCulture) != 47)
+                throw new InvalidOperationException("Camera rig snapshot copy is not independent of the captured original.");
+            cases.Add("camera rig snapshot: JSON round trip preserves driver values and flags, copies are independent");
+
+            if (VoiceSuggestedVideoDelayMs(320.0, 0) != 320)
+                throw new InvalidOperationException("Sync suggestion did not map voice latency onto video delay.");
+            if (VoiceSuggestedVideoDelayMs(320.0, 150.0) != 470)
+                throw new InvalidOperationException("Sync suggestion did not include the operator's voice delay.");
+            if (VoiceSuggestedVideoDelayMs(6400.0, 0) != 5000 || VoiceSuggestedVideoDelayMs(-50.0, 0) != 0)
+                throw new InvalidOperationException("Sync suggestion escapes the video-delay range.");
+            cases.Add("sync starting point: video delay = voice latency + voice delay, clamped to the control range");
         }
 
         // Portrait cards must keep a face-shaped window, a short voice studio must
@@ -2843,6 +4793,28 @@ namespace Fluxform
                 ClientSize = new Size(1280, 720);
                 Navigate("Voice");
                 LayoutShell();
+                Action validateVoiceHeader = () => {
+                    if (voiceTitle.Left < Ui.S(18) || voiceTitle.Top < Ui.S(8) ||
+                        voiceTitle.Left != voiceSubtitle.Left || voiceSubtitle.Top - voiceTitle.Bottom < Ui.S(2) ||
+                        voiceSubtitle.Height < WrappedTextHeight(voiceSubtitle.Text, voiceSubtitle.Font, voiceSubtitle.Width, 0) ||
+                        voiceHeader.Height - Math.Max(voiceSubtitle.Bottom, voiceChip.Bottom) < Ui.S(8) ||
+                        !voiceHeader.ClientRectangle.Contains(voiceTitle.Bounds) || !voiceHeader.ClientRectangle.Contains(voiceSubtitle.Bounds) ||
+                        !voiceHeader.ClientRectangle.Contains(voiceChip.Bounds) ||
+                        voiceChip.Bounds.IntersectsWith(voiceTitle.Bounds) || voiceChip.Bounds.IntersectsWith(voiceSubtitle.Bounds))
+                        throw new InvalidOperationException("Voice studio header has clipped or overlapping content or insufficient inset padding.");
+                };
+                validateVoiceHeader();
+                Size voiceStudioSize = voiceStudio.Size;
+                try
+                {
+                    voiceStudio.Size = new Size(Ui.S(520), voiceStudio.Height);
+                    LayoutVoiceStudio();
+                    validateVoiceHeader();
+                    if (voiceChip.Top <= voiceSubtitle.Bottom)
+                        throw new InvalidOperationException("Narrow Voice studio header did not stack status below the subtitle.");
+                }
+                finally { voiceStudio.Size = voiceStudioSize; LayoutShell(); }
+                cases.Add("voice studio header: measured title and subtitle retain consistent padding, with status clear of text at wide and stacked widths");
                 if (voiceHistory != null && voiceHistory.Visible && voiceSetup != null && !voiceSetup.Visible)
                 {
                     if (voiceHistory.Height < 120)
@@ -2850,6 +4822,43 @@ namespace Fluxform
                     cases.Add("voice studio: level history stays usable at 1280×720");
                 }
                 else cases.Add("voice studio: level-history check skipped because the setup path is showing");
+
+                ClientSize = new Size(Ui.S(760), Ui.S(420));
+                Navigate("Voice");
+                LayoutShell();
+                if (voiceSetup != null && voiceSetup.Visible)
+                {
+                    var setupSurface = voiceSetup.Controls.OfType<VoiceSetupSurface>().FirstOrDefault();
+                    var setupButtons = setupSurface == null ? new FluxButton[0] : setupSurface.Controls.OfType<FluxButton>().ToArray();
+                    if (setupSurface == null || setupButtons.Length != 2)
+                        throw new InvalidOperationException("Compact voice setup does not expose exactly its folder and recheck actions.");
+                    foreach (FluxButton button in setupButtons)
+                    {
+                        if (!setupSurface.ClientRectangle.Contains(button.Bounds))
+                            throw new InvalidOperationException("Compact voice setup action escapes the guidance card: " + button.Bounds + ".");
+                        int needed = TextRenderer.MeasureText(button.Text ?? "", button.Font).Width + Ui.S(46);
+                        if (button.Width < needed)
+                            throw new InvalidOperationException("Compact voice setup action clips its caption: \"" + button.Text + "\" in " + button.Width + " px.");
+                    }
+                    if (setupButtons[0].Bounds.IntersectsWith(setupButtons[1].Bounds))
+                        throw new InvalidOperationException("Compact voice setup actions overlap.");
+                    cases.Add("voice setup compact state: concise guidance keeps folder/recheck actions inside the card with readable captions");
+                }
+                else cases.Add("voice setup compact state: setup-path geometry check skipped because the voice runtime is available");
+
+                if (RenderStudioAvailable)
+                {
+                    Navigate(DestRender);
+                    LayoutShell();
+                    if (renderQueue.Items.Count == 0)
+                    {
+                        if (!renderQueueEmpty.Visible || renderQueueEmpty.Height < Ui.S(30) || renderQueueEmpty.Width < Ui.S(240))
+                            throw new InvalidOperationException("Compact Render Studio collapses its empty queue region instead of preserving a readable empty state: " + renderQueueEmpty.Bounds + ".");
+                        cases.Add("render studio compact empty state: minimum-size layout preserves a readable queue explanation below the compact picker rows");
+                    }
+                    else cases.Add("render studio compact empty state: skipped because the isolated queue already contains jobs");
+                }
+                else cases.Add("render studio compact empty state: skipped because Render Studio is unavailable in this dependency inventory");
 
                 int clipped = 0;
                 Action<Control> presets = null;
@@ -2877,6 +4886,549 @@ namespace Fluxform
                 ClientSize = previous;
                 Navigate("Studio");
                 LayoutShell();
+            }
+        }
+
+        // Granular hold-reason naming: the deterministic reason-to-chip table.
+        // Every holdable worker state must exist verbatim in the worker source,
+        // must classify through the single shared holdable list, and must map
+        // to a distinct honest cause and chip — a fold of "No verified face
+        // replacement" or "Multiple faces in frame" into the face-loss wording
+        // is exactly the dishonesty this feature removes.
+        private void ValidateHoldReasons(List<string> cases)
+        {
+            string workerPath = Path.Combine(root, "engine", "heartlink.py");
+            if (!File.Exists(workerPath)) throw new InvalidOperationException("Worker source missing at " + workerPath + ".");
+            string worker = File.ReadAllText(workerPath);
+            foreach (string state in HoldableState.All)
+                if (!worker.Contains("\"" + state + "\""))
+                    throw new InvalidOperationException("Holdable state '" + state + "' has no emitter in the worker source.");
+            cases.Add("hold reasons: every holdable state is emitted verbatim by the worker");
+
+            if (HoldableState.All.Length != 5)
+                throw new InvalidOperationException("Holdable state count drifted — review the reason-to-chip table before adding states.");
+            foreach (string state in HoldableState.All)
+                if (!HoldableState.Is(state)) throw new InvalidOperationException("Shared classification rejects its own state '" + state + "'.");
+            foreach (string lookalike in new[] { "", "tracking lost", "No verified face replacemen", "Multiple faces",
+                    "Multiple faces in frame ", "Waiting for CAMTRIX ", "Live", "Switching avatar", "Applying appearance" })
+                if (HoldableState.Is(lookalike))
+                    throw new InvalidOperationException("Shared classification accepted a non-holdable lookalike '" + lookalike + "'.");
+            cases.Add("hold reasons: one shared classification accepts exactly the five holdable states and rejects lookalikes");
+
+            var causes = new HashSet<string>(StringComparer.Ordinal);
+            var chips = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string state in HoldableState.All)
+            {
+                string cause = HoldCauseText(state);
+                string chip = HoldingChipText(state);
+                if (string.IsNullOrEmpty(cause) || string.IsNullOrEmpty(chip))
+                    throw new InvalidOperationException("Holdable state '" + state + "' maps to an empty cause or chip.");
+                if (!chip.EndsWith("holding last frame", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Hold chip for '" + state + "' does not disclose that a frame is being held.");
+                causes.Add(cause);
+                chips.Add(chip);
+            }
+            // The two camera-stall states share one cause intentionally; every
+            // other state must own a distinct cause — five states, four causes.
+            if (causes.Count != 4)
+                throw new InvalidOperationException("Hold causes do not separate camera stall, tracking loss, unverified replacement and multiple faces.");
+            if (!chips.Contains("Multiple faces · holding last frame") || !chips.Contains("Replacement unverified · holding last frame") ||
+                !chips.Contains("Face lost · holding last frame") || !chips.Contains("Camera stalled · holding last frame"))
+                throw new InvalidOperationException("Hold chips folded distinct refusal reasons together.");
+            cases.Add("hold reasons: camera stall, tracking loss, unverified replacement and multiple faces each map to a distinct cause and chip");
+
+            if (HoldCauseText("Multiple faces in frame") == HoldCauseText("Tracking lost") ||
+                HoldingChipText("No verified face replacement") == HoldingChipText("Tracking lost"))
+                throw new InvalidOperationException("The refusal naming regression returned: distinct states folded into face loss.");
+            if (HoldingDetailText("Multiple faces in frame") == null || HoldingDetailText("No verified face replacement") == null)
+                throw new InvalidOperationException("Actionable detail copy missing for a non-stall refusal reason.");
+            cases.Add("hold reasons: no refusal reason folds into the face-loss wording");
+        }
+
+        // Remembered clean-output placement: the machine-local bounds round
+        // trip, the off-screen clamp, and a real host window created at the
+        // saved client size rather than the centered default.
+        private void ValidateCleanOutputBounds(List<string> cases)
+        {
+            int px, py, pw, ph;
+            if (!ParseOutputBounds("-140,250,960,540", out px, out py, out pw, out ph) ||
+                px != -140 || py != 250 || pw != 960 || ph != 540)
+                throw new InvalidOperationException("Clean-output bounds did not parse a valid serialized rectangle.");
+            foreach (string malformed in new[] { "", "1,2,3", "1,2,3,4,5", "a,b,c,d", "10,10,0,540", "10,10,960,-5" })
+                if (ParseOutputBounds(malformed, out px, out py, out pw, out ph))
+                    throw new InvalidOperationException("Clean-output bounds accepted malformed input '" + malformed + "'.");
+            cases.Add("clean-output placement: preference serialization parses strictly and rejects malformed input");
+
+            var screens = new[] { new Rectangle(0, 0, 1920, 1080), new Rectangle(1920, 0, 1920, 1080) };
+            var kept = CleanOutputHost.ClampOutputBounds(3000, 200, 960, 540, screens);
+            if (kept.X != 3000 || kept.Y != 200 || kept.Width != 960 || kept.Height != 540)
+                throw new InvalidOperationException("On-screen clean-output bounds were needlessly clamped.");
+            var lost = CleanOutputHost.ClampOutputBounds(5000, -3000, 960, 540, screens);
+            if (!lost.IntersectsWith(screens[0]) || lost.X < screens[0].X || lost.Y < screens[0].Y)
+                throw new InvalidOperationException("Off-screen clean-output bounds were not brought back onto a display.");
+            var tiny = CleanOutputHost.ClampOutputBounds(100, 100, 40, 20, screens);
+            if (tiny.Width != 320 || tiny.Height != 180)
+                throw new InvalidOperationException("Undersized clean-output bounds were not clamped to the usable floor.");
+            var none = CleanOutputHost.ClampOutputBounds(-500, -500, 960, 540, new Rectangle[0]);
+            if (none.X != -500 || none.Y != -500)
+                throw new InvalidOperationException("Bounds clamping must pass values through when no display geometry is knowable.");
+            cases.Add("clean-output placement: off-screen rectangles recenter on a display, visible placements survive, sizes clamp to a usable floor");
+
+            int priorX, priorY, priorW, priorH;
+            bool hadPrior = CleanOutputHost.TryGetSavedBounds(out priorX, out priorY, out priorW, out priorH);
+            CleanOutputHost host = null;
+            try
+            {
+                var display = Screen.AllScreens.OrderByDescending(x => x.WorkingArea.Width).First().WorkingArea;
+                int leftPx = display.Left + 70, topPx = display.Top + 60;
+                int clientWidth = Math.Min(1120, display.Width - 110);
+                CleanOutputHost.SetSavedBounds(leftPx, topPx, clientWidth, 630);
+                host = new CleanOutputHost();
+                var actual = host.BoundsForValidation;
+                if (actual.Width != clientWidth || actual.Height != 630)
+                    throw new InvalidOperationException("Remembered clean-output client size did not apply: got " +
+                        actual.Width + "x" + actual.Height + ".");
+                if (actual.X != leftPx || actual.Y != topPx)
+                    throw new InvalidOperationException("Remembered clean-output position did not apply: got " +
+                        actual.X + "," + actual.Y + ".");
+            }
+            finally
+            {
+                if (host != null) host.Dispose();
+                if (hadPrior) CleanOutputHost.SetSavedBounds(priorX, priorY, priorW, priorH);
+            }
+            cases.Add("clean-output placement: a new output window opens at the remembered client size and screen position");
+        }
+
+        private sealed class ThrowingProgramOutputSink : IProgramOutputSink
+        {
+            public void OnProgramOutputEvent(ProgramOutputEvent outputEvent)
+            {
+                throw new InvalidOperationException("Deliberate sink failure probe.");
+            }
+        }
+
+        private static void WaitProgramOutput(Func<bool> condition, int timeoutMs, string label)
+        {
+            long deadline = Stopwatch.GetTimestamp() + (long)timeoutMs * Stopwatch.Frequency / 1000;
+            while (!condition())
+            {
+                if (Stopwatch.GetTimestamp() >= deadline)
+                    throw new InvalidOperationException("Timed out waiting for " + label + ".");
+                System.Threading.Thread.Sleep(10);
+            }
+        }
+
+        private static OutputFrame SyntheticProgramFrame(long sequence, byte fill, long deadlineQpc, bool reference)
+        {
+            const int width = 4, height = 3, stride = width * 3;
+            var bgr = new byte[stride * height];
+            for (int i = 0; i < bgr.Length; i++) bgr[i] = (byte)(fill + i % 7);
+            var frame = new OutputFrame {
+                Bgr = bgr,
+                Width = width,
+                Height = height,
+                Stride = stride,
+                Sequence = sequence,
+                Generation = 7,
+                Revision = (int)sequence,
+                AvatarGeneration = 3,
+                CaptureQpc = Stopwatch.GetTimestamp(),
+                DeadlineQpc = deadlineQpc,
+                Passthrough = sequence == 1,
+                ManualCamera = sequence == 2
+            };
+            if (reference)
+            {
+                frame.ReferenceBgr = new byte[stride * height];
+                for (int i = 0; i < frame.ReferenceBgr.Length; i++) frame.ReferenceBgr[i] = (byte)(fill + 31 + i % 5);
+            }
+            return frame;
+        }
+
+        private void ValidateRenderStudioExposure(List<string> cases)
+        {
+            if (RenderStudioAvailable)
+            {
+                cases.Add("render studio: development worker payload exposes the optional Render Studio destination");
+                return;
+            }
+            Navigate(DestRender);
+            if (destination == DestRender)
+                throw new InvalidOperationException("Consumer build without the CHRONOTRIX worker navigated to Render Studio.");
+            Navigate("Studio");
+            cases.Add("render studio: consumer builds without the CHRONOTRIX worker refuse hidden Render Studio navigation");
+        }
+
+        private void ValidateProgramOutputSinkAuthoring(List<string> cases)
+        {
+            int previousDelay = CleanOutputHost.VideoDelayMs;
+            CleanOutputHost host = null;
+            var sink = new RecordingProgramOutputSink();
+            try
+            {
+                CleanOutputHost.VideoDelayMs = 0;
+                host = new CleanOutputHost();
+                host.AddProgramOutputSink(new ThrowingProgramOutputSink());
+                host.AddProgramOutputSink(sink);
+                host.Show();
+
+                host.SetSplitPosition(.37);
+                var first = SyntheticProgramFrame(1, 17, Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency, true);
+                string firstPayloadHash = ProgramOutputEvent.HashBytes(first.Bgr);
+                string firstReferenceHash = ProgramOutputEvent.HashBytes(first.ReferenceBgr);
+                host.PresentFrame(first);
+                first.Bgr[0] ^= 0xff;
+                first.ReferenceBgr[0] ^= 0xff;
+                WaitProgramOutput(() => sink.Count >= 1 && host.HasFrame, 2000, "the first canonical output frame");
+                if (!host.HasFrame || host.FrameSequence != 1)
+                    throw new InvalidOperationException("The clean host did not accept the first synthetic output frame.");
+
+                long holdDeadline = Stopwatch.GetTimestamp() + 10 * Stopwatch.Frequency;
+                host.HoldUntil(holdDeadline);
+                WaitProgramOutput(() => sink.Count >= 2, 1000, "the canonical hold event");
+
+                CleanOutputHost.VideoDelayMs = 450;
+                var delayed = SyntheticProgramFrame(2, 61, Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency, false);
+                host.PresentFrame(delayed);
+                host.ClearImmediate(ProgramOutputBlackReason.PrivacyCut);
+                WaitProgramOutput(() => sink.Count >= 3, 1000, "the privacy-cut black event");
+                int nonBlack;
+                if (!host.IsEntirelyBlack(out nonBlack))
+                    throw new InvalidOperationException("Privacy cut did not leave the clean host black (" + nonBlack + " non-black pixels).");
+                System.Threading.Thread.Sleep(700);
+                if (sink.Count != 3)
+                    throw new InvalidOperationException("A delayed frame resurrected after the privacy cut.");
+                CleanOutputHost.VideoDelayMs = 0;
+
+                var expiring = SyntheticProgramFrame(3, 93, Stopwatch.GetTimestamp() + 100 * Stopwatch.Frequency / 1000, false);
+                host.PresentFrame(expiring);
+                WaitProgramOutput(() => sink.Count >= 4, 1000, "the expiring output frame");
+                WaitProgramOutput(() => sink.Count >= 5, 1500, "deadline-expiry black");
+                if (sink.Count != 5)
+                    throw new InvalidOperationException("Unexpected canonical output event count: " + sink.Count + ".");
+
+                host.CloseWindow();
+                WaitProgramOutput(() => !host.IsOpen, 1000, "clean-output window close");
+                var hidden = SyntheticProgramFrame(4, 121, Stopwatch.GetTimestamp() + 100 * Stopwatch.Frequency / 1000, false);
+                host.PresentFrame(hidden);
+                WaitProgramOutput(() => sink.Count >= 6, 1000, "the hidden-renderer output frame");
+                WaitProgramOutput(() => sink.Count >= 7, 1500, "hidden-renderer deadline black");
+                if (sink.Count != 7)
+                    throw new InvalidOperationException("Unexpected hidden-renderer canonical output event count: " + sink.Count + ".");
+
+                var events = sink.Snapshot();
+                if (events[0].Kind != ProgramOutputEventKind.Present || events[0].Sequence != 1 ||
+                    events[0].Generation != 7 || events[0].Revision != 1 || events[0].AvatarGeneration != 3 ||
+                    !events[0].Passthrough || events[0].ManualCamera)
+                    throw new InvalidOperationException("The first canonical frame lost its output metadata.");
+                if (events[0].PayloadHash != firstPayloadHash || events[0].ReferenceHash != firstReferenceHash)
+                    throw new InvalidOperationException("The canonical frame or split-reference hash changed with pooled/source storage.");
+                if (events[0].Payload == null || events[0].Reference == null || events[0].PayloadBytes != 36 || events[0].ReferenceBytes != 36 ||
+                    events[0].PayloadFormat != ProgramOutputPayloadFormat.Bgr24 || events[0].ReferenceFormat != ProgramOutputPayloadFormat.Bgr24 ||
+                    Math.Abs(events[0].SplitPosition - .37) > .0001)
+                    throw new InvalidOperationException("The canonical frame did not carry immutable payload and split-reference bytes with their wire formats.");
+                if (events[1].Kind != ProgramOutputEventKind.Hold || events[1].DeadlineQpc != holdDeadline)
+                    throw new InvalidOperationException("The hold event did not carry the exact output deadline.");
+                if (events[2].Kind != ProgramOutputEventKind.Black || events[2].BlackReason != ProgramOutputBlackReason.PrivacyCut)
+                    throw new InvalidOperationException("Privacy cut was not published as a canonical black event.");
+                if (events[3].Kind != ProgramOutputEventKind.Present || events[3].Sequence != 3)
+                    throw new InvalidOperationException("The post-cut verified frame did not reach the canonical transcript.");
+                if (events[4].Kind != ProgramOutputEventKind.Black || events[4].BlackReason != ProgramOutputBlackReason.DeadlineExpired)
+                    throw new InvalidOperationException("Deadline expiry was not published as canonical black.");
+                if (events[5].Kind != ProgramOutputEventKind.Present || events[5].Sequence != 4)
+                    throw new InvalidOperationException("The canonical transcript stopped when the clean-output window closed.");
+                if (events[6].Kind != ProgramOutputEventKind.Black || events[6].BlackReason != ProgramOutputBlackReason.DeadlineExpired)
+                    throw new InvalidOperationException("Hidden-renderer deadline expiry was not published as canonical black.");
+
+                // Canonical identity veil with the window closed: the gate must
+                // install without a window, the veil event must publish, pre-swap
+                // frames must never reach the transcript, the unbounded hold must
+                // suppress deadline black, and the first frame carrying the
+                // barrier revision and target avatar generation ends the hold.
+                var veilBase = SyntheticProgramFrame(5, 140, Stopwatch.GetTimestamp() + 800 * Stopwatch.Frequency / 1000, false);
+                host.PresentFrame(veilBase);
+                WaitProgramOutput(() => sink.Count >= 8, 1000, "the veil base frame");
+                if (!host.BeginIdentityBlurHold(6, 4))
+                {
+                    var trace = new System.Text.StringBuilder();
+                    foreach (var ev in sink.Snapshot()) trace.Append(ev.Kind).Append(':').Append(ev.Sequence).Append(' ');
+                    throw new InvalidOperationException("The canonical identity veil was refused with the window closed. transcript=" + trace);
+                }
+                WaitProgramOutput(() => sink.Count >= 9, 1000, "the canonical identity-veil event");
+                var preSwap = SyntheticProgramFrame(6, 150, Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency, false);
+                preSwap.Revision = 5;
+                host.PresentFrame(preSwap);
+                System.Threading.Thread.Sleep(400);
+                if (sink.Count != 9)
+                    throw new InvalidOperationException("A pre-swap frame reached the canonical transcript underneath the veil.");
+                System.Threading.Thread.Sleep(600);
+                if (sink.Count != 9)
+                    throw new InvalidOperationException("The unbounded identity veil allowed deadline black.");
+                var transition = SyntheticProgramFrame(7, 160, Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency, false);
+                transition.Revision = 6;
+                transition.AvatarGeneration = 4;
+                host.PresentFrame(transition);
+                WaitProgramOutput(() => sink.Count >= 10, 1000, "the post-swap transition frame");
+                var extended = sink.Snapshot();
+                if (extended[8].Kind != ProgramOutputEventKind.IdentityBlurBegin)
+                    throw new InvalidOperationException("The identity veil did not publish as a canonical event.");
+                if (extended[9].Kind != ProgramOutputEventKind.Present || extended[9].Sequence != 7 ||
+                    extended[9].Revision != 6 || extended[9].AvatarGeneration != 4)
+                    throw new InvalidOperationException("The first post-swap frame did not end the canonical identity hold.");
+                cases.Add("program-output sink: canonical identity veil installs without a window, pre-swap frames never publish, the hold is unbounded, and the barrier revision/avatar-generation frame ends it");
+                cases.Add("program-output sink: accepted frames, hold deadline, privacy cut and deadline black publish as one ordered canonical transcript independent of window visibility");
+                cases.Add("program-output sink: pixel/reference hashes survive source mutation, delayed frames cannot resurrect after privacy cut, and a throwing sink cannot affect output");
+
+                CleanOutputHost delayHost = null;
+                try
+                {
+                    delayHost = new CleanOutputHost();
+                    CleanOutputHost.VideoDelayMs = 1000;
+                    for (int i = 0; i < 245; i++)
+                        delayHost.PresentFrame(SyntheticProgramFrame(100 + i, (byte)(30 + i), long.MaxValue, false));
+                    if (delayHost.DelayQueuedFrames != 240 || delayHost.DelayDroppedFrames != 5)
+                        throw new InvalidOperationException("Video-delay queue did not enforce its count bound truthfully (queued " +
+                            delayHost.DelayQueuedFrames + ", dropped " + delayHost.DelayDroppedFrames + ").");
+                    delayHost.ClearImmediate(ProgramOutputBlackReason.PrivacyCut);
+                    if (delayHost.DelayQueuedFrames != 0 || delayHost.DelayQueuedBytes != 0)
+                        throw new InvalidOperationException("Privacy cut did not retire every bounded delayed frame.");
+                    cases.Add("clean-output video delay: queue is count/byte bounded, drops are countable, and privacy cut retires the entire backlog");
+                }
+                finally
+                {
+                    CleanOutputHost.VideoDelayMs = 0;
+                    if (delayHost != null) delayHost.Dispose();
+                }
+            }
+            finally
+            {
+                if (host != null)
+                {
+                    host.RemoveProgramOutputSink(sink);
+                    host.Dispose();
+                }
+                CleanOutputHost.VideoDelayMs = previousDelay;
+            }
+        }
+
+        private static byte[] ReadSharedFileBytes(string path)
+        {
+            using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                var bytes = new byte[stream.Length];
+                int offset = 0;
+                while (offset < bytes.Length)
+                {
+                    int read = stream.Read(bytes, offset, bytes.Length - offset);
+                    if (read == 0) break;
+                    offset += read;
+                }
+                if (offset != bytes.Length) throw new EndOfStreamException();
+                return bytes;
+            }
+        }
+
+        private void ValidateVirtualCameraTransport(List<string> cases)
+        {
+            string previousPath = Environment.GetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT");
+            string path = Path.Combine(Path.GetTempPath(), "fluxform-vcam-transport-test-" + Guid.NewGuid().ToString("N") + ".bin");
+            VirtualCameraOutputSink sink = null;
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT", path);
+                sink = new VirtualCameraOutputSink();
+                var payload = new byte[4 * 2 * 3];
+                for (int i = 0; i < payload.Length; i++) payload[i] = (byte)(40 + i);
+                sink.OnProgramOutputEvent(new ProgramOutputEvent {
+                    Kind = ProgramOutputEventKind.Present,
+                    Width = 4,
+                    Height = 2,
+                    Stride = 12,
+                    Sequence = 42,
+                    PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Payload = payload,
+                    PayloadBytes = payload.Length
+                });
+                WaitProgramOutput(() => {
+                    if (!File.Exists(path)) return false;
+                    byte[] probe = ReadSharedFileBytes(path);
+                    long probeBegin = BitConverter.ToInt64(probe, 0);
+                    return BitConverter.ToUInt32(probe, 16) == 1 && probeBegin == BitConverter.ToInt64(probe, 96) &&
+                        (probeBegin & 1) == 0 && BitConverter.ToInt64(probe, 40) == 42;
+                }, 2000, "the virtual-camera transport live frame");
+                byte[] written = ReadSharedFileBytes(path);
+                if (BitConverter.ToUInt32(written, 8) != 0x43564646 || BitConverter.ToUInt32(written, 12) != 1 ||
+                    BitConverter.ToUInt32(written, 20) != 4 || BitConverter.ToUInt32(written, 24) != 2 ||
+                    BitConverter.ToUInt32(written, 28) != 12)
+                    throw new InvalidOperationException("The virtual-camera transport header did not preserve its wire format.");
+                for (int i = 0; i < payload.Length; i++)
+                    if (written[128 + i] != payload[i])
+                        throw new InvalidOperationException("The virtual-camera transport changed BGR payload bytes.");
+                long begin = BitConverter.ToInt64(written, 0);
+                long end = BitConverter.ToInt64(written, 96);
+                if (begin != end || (begin & 1) != 0)
+                    throw new InvalidOperationException("The virtual-camera transport write sequence was left torn.");
+
+                sink.OnProgramOutputEvent(ProgramOutputEvent.Black(ProgramOutputBlackReason.PrivacyCut));
+                WaitProgramOutput(() => BitConverter.ToUInt32(ReadSharedFileBytes(path), 16) == 2,
+                    2000, "the virtual-camera transport black state");
+                sink.OnProgramOutputEvent(new ProgramOutputEvent {
+                    Kind = ProgramOutputEventKind.Present,
+                    Width = 4,
+                    Height = 2,
+                    Stride = 12,
+                    Sequence = 43,
+                    PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Payload = payload,
+                    PayloadBytes = payload.Length
+                });
+                WaitProgramOutput(() => {
+                    byte[] probe = ReadSharedFileBytes(path);
+                    long probeBegin = BitConverter.ToInt64(probe, 0);
+                    return BitConverter.ToUInt32(probe, 16) == 1 && probeBegin == BitConverter.ToInt64(probe, 96) &&
+                        (probeBegin & 1) == 0 && BitConverter.ToInt64(probe, 40) == 43;
+                }, 2000, "the post-black live transport frame");
+                sink.Dispose();
+                sink = null;
+                if (BitConverter.ToUInt32(ReadSharedFileBytes(path), 16) != 2)
+                    throw new InvalidOperationException("Disposing the virtual-camera sink did not leave the transport black.");
+                cases.Add("virtual-camera transport: BGR payload, wire header, sequence consistency, explicit black state and disposal-black round-trip through the managed writer");
+            }
+            finally
+            {
+                if (sink != null) sink.Dispose();
+                Environment.SetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT", previousPath);
+                try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+            }
+        }
+
+        // Virtual-camera composition parity: split comparison is composed as
+        // exact columns, identity veils derive from the canonical algorithm
+        // applied to the last transformed frame, raw passthrough imagery is
+        // never veil-eligible, and crossfades complete to the pure new frame.
+        private void ValidateVirtualCameraComposition(List<string> cases)
+        {
+            string previousPath = Environment.GetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT");
+            string path = Path.Combine(Path.GetTempPath(), "fluxform-vcam-compose-test-" + Guid.NewGuid().ToString("N") + ".bin");
+            VirtualCameraOutputSink sink = null;
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT", path);
+                sink = new VirtualCameraOutputSink();
+
+                // 6x2 pixels: transformed columns bright, raw reference dark.
+                const int w = 6, h = 2, stride = 18;
+                var payload = new byte[stride * h];
+                var reference = new byte[stride * h];
+                for (int i = 0; i < payload.Length; i++) { payload[i] = 200; reference[i] = 20; }
+                var present = new ProgramOutputEvent {
+                    Kind = ProgramOutputEventKind.Present,
+                    Width = w, Height = h, Stride = stride,
+                    Sequence = 7,
+                    SplitPosition = .5,
+                    PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Payload = payload, PayloadBytes = payload.Length,
+                    ReferenceFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Reference = reference, ReferenceBytes = reference.Length
+                };
+                sink.OnProgramOutputEvent(present);
+                WaitProgramOutput(() => File.Exists(path) && BitConverter.ToUInt32(ReadSharedFileBytes(path), 16) == 1,
+                    2000, "the split-composed transport frame");
+                byte[] written = ReadSharedFileBytes(path);
+                // Boundary at round(6 * .5) = 3 columns = 9 bytes: reference
+                // bytes below the boundary, transformed bytes at/after it.
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < stride; x++)
+                    {
+                        byte expected = x < 9 ? (byte)20 : (byte)200;
+                        if (written[128 + y * stride + x] != expected)
+                            throw new InvalidOperationException("Split composition column mismatch at row " + y + " byte " + x + ".");
+                    }
+
+                // Veil derivation: the transport must carry the canonical blur
+                // of the pure transformation — never the split composition.
+                sink.OnProgramOutputEvent(ProgramOutputEvent.IdentityBlurHold(long.MaxValue));
+                WaitProgramOutput(() => BitConverter.ToInt64(ReadSharedFileBytes(path), 0) >= 4,
+                    2000, "the veil transport write");
+                byte[] veilWritten = ReadSharedFileBytes(path);
+                byte[] expectedVeil;
+                using (var sharp = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    OutputComposition.FillBitmap24(sharp, payload, w, h);
+                    using (var blurred = OutputComposition.CreateBlurredBitmap(sharp))
+                        expectedVeil = OutputComposition.BitmapToPackedBgr24(blurred);
+                }
+                for (int i = 0; i < expectedVeil.Length; i++)
+                    if (veilWritten[128 + i] != expectedVeil[i])
+                        throw new InvalidOperationException("The veil does not match the canonical blur of the pure transformation at byte " + i + ".");
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < 9; x++)
+                        if (veilWritten[128 + y * stride + x] == 20)
+                            throw new InvalidOperationException("The veil leaked raw split-reference columns.");
+
+                // First post-swap frame: crossfade begins; after the fade
+                // duration elapses the transport holds the pure new frame.
+                var replacement = new byte[stride * h];
+                for (int i = 0; i < replacement.Length; i++) replacement[i] = 140;
+                sink.OnProgramOutputEvent(new ProgramOutputEvent {
+                    Kind = ProgramOutputEventKind.Present,
+                    Width = w, Height = h, Stride = stride,
+                    Sequence = 8,
+                    SplitPosition = .5,
+                    PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Payload = replacement, PayloadBytes = replacement.Length
+                });
+                WaitProgramOutput(() => {
+                    byte[] probe = ReadSharedFileBytes(path);
+                    for (int i = 0; i < replacement.Length; i++)
+                        if (probe[128 + i] != replacement[i]) return false;
+                    return true;
+                }, 3000, "the completed crossfade frame");
+
+                // Passthrough frames are never veil-eligible: the hold must
+                // present black rather than a blurred derivative of raw imagery.
+                sink.Dispose();
+                try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
+                sink = new VirtualCameraOutputSink();
+                sink.OnProgramOutputEvent(new ProgramOutputEvent {
+                    Kind = ProgramOutputEventKind.Present,
+                    Width = w, Height = h, Stride = stride,
+                    Sequence = 9,
+                    Passthrough = true,
+                    PayloadFormat = ProgramOutputPayloadFormat.Bgr24,
+                    Payload = payload, PayloadBytes = payload.Length
+                });
+                WaitProgramOutput(() => File.Exists(path) && BitConverter.ToUInt32(ReadSharedFileBytes(path), 16) == 1,
+                    2000, "the passthrough transport frame");
+                sink.OnProgramOutputEvent(ProgramOutputEvent.IdentityBlurHold(long.MaxValue));
+                WaitProgramOutput(() => BitConverter.ToUInt32(ReadSharedFileBytes(path), 16) == 2,
+                    2000, "the passthrough veil black state");
+
+                // Fade compositing endpoints are exact: alpha zero is the pure
+                // veil, alpha one is the pure incoming frame.
+                var bottom = new byte[stride * h];
+                var top = new byte[stride * h];
+                for (int i = 0; i < bottom.Length; i++) { bottom[i] = 30; top[i] = 220; }
+                var atZero = new byte[stride * h];
+                var atOne = new byte[stride * h];
+                OutputComposition.CompositeFadeBgr24(bottom, top, w, h, 0f, atZero);
+                OutputComposition.CompositeFadeBgr24(bottom, top, w, h, 1f, atOne);
+                for (int i = 0; i < bottom.Length; i++)
+                {
+                    if (Math.Abs(atZero[i] - bottom[i]) > 1)
+                        throw new InvalidOperationException("Alpha-zero fade composite is not the veil.");
+                    if (Math.Abs(atOne[i] - top[i]) > 1)
+                        throw new InvalidOperationException("Alpha-one fade composite is not the incoming frame.");
+                }
+                cases.Add("virtual-camera composition: split comparison composes exact reference/transformation columns without overlay chrome");
+                cases.Add("virtual-camera composition: identity veil is the canonical blur of the pure transformation, passthrough frames veil as black, and crossfades complete to the pure new frame");
+            }
+            finally
+            {
+                if (sink != null) sink.Dispose();
+                Environment.SetEnvironmentVariable("FLUXFORM_VCAM_TRANSPORT", previousPath);
+                try { if (File.Exists(path)) File.Delete(path); } catch (Exception) { }
             }
         }
 
@@ -2989,6 +5541,36 @@ namespace Fluxform
                 voiceModelPath = null;
                 string alpha = Path.Combine(probeDir, "alpha.pth");
                 string beta = Path.Combine(probeDir, "beta.pth");
+                string ai = Path.ChangeExtension(alpha, ".index"), bi = Path.ChangeExtension(beta, ".index");
+                File.WriteAllText(ai, "a");
+                File.WriteAllText(bi, "b");
+                SelectVoicePair(alpha);
+                if (voiceIndexPath != ai) throw new InvalidOperationException("Automatic A");
+                SelectVoicePair(beta);
+                if (voiceIndexPath != bi) throw new InvalidOperationException("Automatic B");
+                SelectVoicePair(alpha);
+                if (voiceIndexPath != ai) throw new InvalidOperationException("Cross-model index");
+                SelectVoicePair(Path.Combine(probeDir, "other", "alpha.pth"));
+                if (voiceIndexPath != null) throw new InvalidOperationException("Same stem leaked");
+                voiceModelHistory[VoiceModelIndex(alpha)].IndexChoice = "";
+                voiceModelHistory[VoiceModelIndex(beta)].IndexChoice = bi;
+                var map = VoiceIndexMap();
+                LoadVoiceModelHistory(SerializeVoiceModelHistory());
+                RestoreVoiceIndexes(new Dictionary<string,string>{{"voice_indexes",map}});
+                SelectVoicePair(alpha);
+                if (voiceIndexPath != null) throw new InvalidOperationException("Off did not survive reload");
+                voiceModelHistory[0].IndexChoice = null;
+                SelectVoicePair(alpha);
+                if (voiceIndexPath != ai) throw new InvalidOperationException("Automatic not restored");
+                File.Delete(bi);
+                SelectVoicePair(beta);
+                if (voiceIndexPath != null || voiceModelHistory[0].IndexChoice != bi) throw new InvalidOperationException("Missing index forgotten");
+                File.WriteAllText(bi, "b");
+                SelectVoicePair(beta);
+                if (voiceIndexPath != bi) throw new InvalidOperationException("Repaired index not recognized");
+                cases.Add("Index mapping: A/B/A, same stem in another folder, Off/reload, Automatic, missing and repaired assignment");
+                File.Delete(ai); File.Delete(bi);
+                voiceModelHistory.Clear(); voiceModelPath = voiceIndexPath = null;
                 RememberVoiceModel(alpha);
                 RememberVoiceModel(beta);
                 if (voiceModelHistory.Count != 2 || !VoicePathEqual(voiceModelHistory[0].ModelPath, beta))
@@ -3073,6 +5655,18 @@ namespace Fluxform
                         geometryProbe.Items.Add(item);
                         defaultProbe.Items.Add(item);
                     }
+                    int selectionNotifications = 0;
+                    defaultProbe.SelectedIndexChanged += (s, e) => selectionNotifications++;
+                    defaultProbe.SelectedIndex = 3;
+                    if (defaultProbe.SelectedIndex != 3 || !object.Equals(defaultProbe.SelectedItem, defaultProbe.Items[3]) || selectionNotifications != 1)
+                        throw new InvalidOperationException("The custom dropdown did not commit a programmatic index selection exactly once.");
+                    defaultProbe.SelectedIndex = 3;
+                    if (selectionNotifications != 1)
+                        throw new InvalidOperationException("Reassigning the same dropdown selection raised a spurious change notification.");
+                    defaultProbe.SelectedIndex = -1;
+                    if (defaultProbe.SelectedItem != null || selectionNotifications != 2)
+                        throw new InvalidOperationException("The custom dropdown did not clear a programmatic selection exactly once.");
+                    cases.Add("custom dropdown compatibility: programmatic index selection and clearing raise exactly one change notification");
                     bool accessoryFired = false;
                     object accessoryRow = null;
                     geometryProbe.ItemHasAccessory = item => item is VoiceModelEntry;
@@ -3084,9 +5678,12 @@ namespace Fluxform
                         geometryProbe.OpenPopupAt(cameraSelect, true);
                         popup = Application.OpenForms.Cast<Form>().FirstOrDefault(
                             f => f != this && f.TopMost && f.FormBorderStyle == FormBorderStyle.None &&
-                                f.Controls.OfType<ListBox>().Any());
+                                f.Controls.OfType<FluxList>().Any());
                         if (popup == null) throw new InvalidOperationException("Voice model probe popup did not open.");
-                        var rows = popup.Controls.OfType<ListBox>().First();
+                        Rectangle popupArea = Screen.FromControl(cameraSelect).WorkingArea;
+                        if (!popupArea.Contains(popup.Bounds))
+                            throw new InvalidOperationException("Picker popup escapes its display work area: popup " + popup.Bounds + ", area " + popupArea + ".");
+                        var rows = popup.Controls.OfType<FluxList>().First();
                         if (rows.Height != 5 * rowHeight)
                             throw new InvalidOperationException("Voice model popup did not cap at five rows: height " + rows.Height + ".");
                         if (rows.Items.Count != 13)
@@ -3094,10 +5691,16 @@ namespace Fluxform
                         // Clicking the gear strip closes the popup and invokes
                         // the accessory without committing the row.
                         Rectangle accessoryRect = FluxDropdown.ItemAccessoryBounds(rows.GetItemRectangle(0));
-                        SendMouseClick(rows, new Point(accessoryRect.Left + accessoryRect.Width / 2,
-                            accessoryRect.Top + accessoryRect.Height / 2), false);
+                        popup.Activate();
+                        rows.Focus();
+                        Application.DoEvents();
+                        var clickPoint = new Point(accessoryRect.Left + accessoryRect.Width / 2,
+                            accessoryRect.Top + accessoryRect.Height / 2);
+                        SendMouseClick(rows, clickPoint, false);
                         if (!accessoryFired || accessoryRow != geometryProbe.Items[0])
-                            throw new InvalidOperationException("The row accessory did not invoke for the clicked row.");
+                            throw new InvalidOperationException("The row accessory did not invoke for the clicked row " +
+                                "(point " + clickPoint + ", rect " + accessoryRect + ", list " + rows.ClientRectangle +
+                                ", hit " + rows.IndexFromPoint(clickPoint) + ", popup disposed " + popup.IsDisposed + ").");
                         if (geometryProbe.SelectedItem != null)
                             throw new InvalidOperationException("The row accessory committed a selection.");
                         if (!popup.IsDisposed) throw new InvalidOperationException("The popup did not close after the accessory invoke.");
@@ -3113,8 +5716,8 @@ namespace Fluxform
                         geometryProbe.OpenPopupAt(cameraSelect, true);
                         commitPopup = Application.OpenForms.Cast<Form>().FirstOrDefault(
                             f => f != this && f.TopMost && f.FormBorderStyle == FormBorderStyle.None &&
-                                f.Controls.OfType<ListBox>().Any());
-                        var rows = commitPopup.Controls.OfType<ListBox>().First();
+                                f.Controls.OfType<FluxList>().Any());
+                        var rows = commitPopup.Controls.OfType<FluxList>().First();
                         Rectangle firstRow = rows.GetItemRectangle(0);
                         SendMouseClick(rows, new Point(firstRow.Left + Ui.S(20), firstRow.Top + firstRow.Height / 2), false);
                         if (!object.Equals(geometryProbe.SelectedItem, geometryProbe.Items[0]))
@@ -3123,8 +5726,8 @@ namespace Fluxform
                         defaultProbe.OpenPopupAt(cameraSelect, true);
                         commitPopup = Application.OpenForms.Cast<Form>().FirstOrDefault(
                             f => f != this && f.TopMost && f.FormBorderStyle == FormBorderStyle.None &&
-                                f.Controls.OfType<ListBox>().Any());
-                        rows = commitPopup.Controls.OfType<ListBox>().First();
+                                f.Controls.OfType<FluxList>().Any());
+                        rows = commitPopup.Controls.OfType<FluxList>().First();
                         if (rows.Height != 9 * rowHeight)
                             throw new InvalidOperationException("Default picker did not keep the nine-row cap: height " + rows.Height + ".");
                     }
@@ -3138,7 +5741,7 @@ namespace Fluxform
                     geometryProbe.Dispose();
                     defaultProbe.Dispose();
                 }
-                cases.Add("voice model popup: five visible rows with scroll beyond, default pickers unchanged at nine, gear accessory invokes without committing");
+                cases.Add("voice model popup: five visible rows with scroll beyond, default pickers unchanged at nine, popups remain inside the display work area and gear accessory invokes without committing");
 
                 // Guarded real rename: migration of identity references.
                 string sourceModel = Path.Combine(probeDir, "hero.pth");
@@ -3228,6 +5831,74 @@ namespace Fluxform
             tipsEnabled = true;
             seenTips.Clear();
 
+            bool tipTestRunBackup = testRun;
+            string tipPrefsBackup = testPrefsFile;
+            string tipPrefsProbe = Path.Combine(Path.GetTempPath(), "portal-tip-completion-" + Guid.NewGuid().ToString("N") + ".xml");
+            MotionMode tipMotionBackup = Motion.Mode;
+            try
+            {
+                testPrefsFile = tipPrefsProbe;
+                testRun = false;
+                Motion.ApplyMode(MotionMode.Living);
+                Navigate("Studio");
+                LayoutShell();
+                Application.DoEvents();
+                ShowFirstTip(TipSliderReset, "sample", cameraSelect);
+                var completedTip = activeTip;
+                if (completedTip == null || completedTip.IsDisposed)
+                    throw new InvalidOperationException("Actionable first-run tip did not open outside the test suppression.");
+                CompleteTip(TipSliderReset);
+                if (!seenTips.Contains(TipSliderReset))
+                    throw new InvalidOperationException("Completing a tip action did not count the tip as seen.");
+                if (!completedTip.FadeOutInProgress)
+                    throw new InvalidOperationException("Completing a tip action did not start the fade-out.");
+                if (activeTip != null || activeTipId != null)
+                    throw new InvalidOperationException("A completed tip remained registered as the active tip.");
+                int tipWaitStarted = Environment.TickCount;
+                while (!completedTip.IsDisposed && completedTip.Visible && Environment.TickCount - tipWaitStarted < 1000)
+                {
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(10);
+                }
+                if (!completedTip.IsDisposed && completedTip.Visible)
+                    throw new InvalidOperationException("A completed tip did not finish fading out.");
+
+                string replacementTip = "replacement_probe";
+                seenTips.Remove(TipSliderReset);
+                ShowFirstTip(TipSliderReset, "sample", cameraSelect);
+                if (activeTip == null || activeTip.IsDisposed)
+                    throw new InvalidOperationException("The replacement-lifecycle tip did not open.");
+                ShowFirstTip(replacementTip, "sample", cameraSelect);
+                if (activeTipId != replacementTip)
+                    throw new InvalidOperationException("A replacement tip did not become the active tip.");
+                if (seenTips.Contains(TipSliderReset))
+                    throw new InvalidOperationException("Replacing a tip incorrectly counted it as seen.");
+                CompleteTip(TipSliderReset);
+                if (!seenTips.Contains(TipSliderReset))
+                    throw new InvalidOperationException("Completing a replaced tip's action did not count it as seen.");
+                if (activeTip == null || activeTip.IsDisposed || activeTipId != replacementTip)
+                    throw new InvalidOperationException("Completing a replaced tip disturbed the visible replacement tip.");
+                activeTip.Close();
+                activeTip = null;
+                activeTipId = null;
+                pendingTips.Remove(replacementTip);
+            }
+            finally
+            {
+                if (activeTip != null && !activeTip.IsDisposed) activeTip.Close();
+                activeTip = null;
+                activeTipId = null;
+                pendingTips.Remove(TipSliderReset);
+                pendingTips.Remove("replacement_probe");
+                seenTips.Remove(TipSliderReset);
+                seenTips.Remove("replacement_probe");
+                testRun = tipTestRunBackup;
+                testPrefsFile = tipPrefsBackup;
+                try { File.Delete(tipPrefsProbe); } catch (IOException) { }
+                try { File.Delete(tipPrefsProbe + ".bak"); } catch (IOException) { }
+                Motion.ApplyMode(tipMotionBackup);
+            }
+
             var picker = new FluxDropdown {
                 ItemGroup = CameraBackendOf, GroupOrder = CameraBackendOrder, GroupTitle = CameraBackendTitle };
             picker.Items.Add(new CameraChoice { Id = "cam-" + new string('0', 24), Backend = "dshow", Name = "d", Class = "physical" });
@@ -3254,6 +5925,7 @@ namespace Fluxform
             probe.GroupTitle = CameraBackendTitle;
             bool tipFired = false;
             probe.PopupTipText = "probe tip";
+            probe.PopupTipSatisfied = row => row == probe.Items[1];
             probe.PopupTipShown += (s, e) => tipFired = true;
             bool footerRan = false;
             bool closedFired = false;
@@ -3265,10 +5937,10 @@ namespace Fluxform
                 probe.OpenPopupAt(cameraSelect, true);
                 popup = Application.OpenForms.Cast<Form>().FirstOrDefault(
                     f => f != this && f.TopMost && f.FormBorderStyle == FormBorderStyle.None &&
-                        f.Controls.OfType<ListBox>().Any());
+                        f.Controls.OfType<FluxList>().Any());
                 if (popup == null) throw new InvalidOperationException("Camera picker popup did not open.");
                 var tabs = popup.Controls.OfType<FluxSegmented>().FirstOrDefault();
-                var rows = popup.Controls.OfType<ListBox>().FirstOrDefault();
+                var rows = popup.Controls.OfType<FluxList>().FirstOrDefault();
                 if (tabs == null || rows == null)
                     throw new InvalidOperationException("Camera picker popup is missing its tab strip or row list.");
                 // The first-run tip is a separate floating window anchored to
@@ -3288,6 +5960,30 @@ namespace Fluxform
                 SendMessage(rows.Handle, 0x0100, (IntPtr)(int)Keys.Enter, IntPtr.Zero); // WM_KEYDOWN
                 if (!footerRan || !closedFired)
                     throw new InvalidOperationException("Enter on a footer action did not run it and close the popup.");
+
+                probe.OpenPopupAt(cameraSelect, true);
+                popup = Application.OpenForms.Cast<Form>().FirstOrDefault(
+                    f => f != this && f.TopMost && f.Visible && f.FormBorderStyle == FormBorderStyle.None &&
+                        f.Controls.OfType<FluxList>().Any());
+                if (popup == null) throw new InvalidOperationException("Camera picker popup did not reopen for the completion proof.");
+                var completionBubble = popup.OwnedForms.OfType<FluxTipBubble>().FirstOrDefault();
+                rows = popup.Controls.OfType<FluxList>().FirstOrDefault();
+                if (completionBubble == null || rows == null)
+                    throw new InvalidOperationException("Camera picker completion proof is missing its tip or row list.");
+                rows.SelectedIndex = 0;
+                SendMessage(rows.Handle, 0x0100, (IntPtr)(int)Keys.Enter, IntPtr.Zero); // WM_KEYDOWN
+                if (!completionBubble.FadeOutInProgress)
+                    throw new InvalidOperationException("Committing the suggested picker row did not start the tip fade-out.");
+                if (!ReferenceEquals(completionBubble.Owner, this))
+                    throw new InvalidOperationException("A completing picker tip did not re-owner to the main window for its fade-out. Mode=" + Motion.Mode + " disposed=" + completionBubble.IsDisposed + " portalVisible=" + Visible);
+                int fadeWaitStarted = Environment.TickCount;
+                while (!completionBubble.IsDisposed && completionBubble.Visible && Environment.TickCount - fadeWaitStarted < 1000)
+                {
+                    Application.DoEvents();
+                    System.Threading.Thread.Sleep(10);
+                }
+                if (!completionBubble.IsDisposed && completionBubble.Visible)
+                    throw new InvalidOperationException("A completing picker tip did not finish fading out.");
             }
             finally
             {
@@ -3329,7 +6025,13 @@ namespace Fluxform
                 seenTips.Clear();
                 preset = "Balanced";
             }
-            cases.Add("camera picker: MSMF/DSHOW tab ordering, first-run tip once-only lifecycle, tips preference round trip + legacy defaults");
+            if (CameraPickerWidth(500, Ui.S(340), 1920) != 500 + Ui.S(54))
+                throw new InvalidOperationException("Long camera endpoint text did not widen the picker popup by its measured extent.");
+            if (CameraPickerWidth(100, Ui.S(340), 1920) != Ui.S(340))
+                throw new InvalidOperationException("Ordinary camera endpoint text changed the baseline picker width.");
+            if (CameraPickerWidth(4000, Ui.S(340), 1024) > 1024 - Ui.S(12))
+                throw new InvalidOperationException("Camera picker popup width escaped the monitor work area.");
+            cases.Add("camera picker: MSMF/DSHOW tab ordering, long-endpoint popup measurement with work-area clamp, first-run tip once-only lifecycle, action-completion fade-out, tips preference round trip + legacy defaults");
         }
 
         private async Task Alpha3Test(string[] args)
@@ -3347,9 +6049,9 @@ namespace Fluxform
                 var anomalies = new List<string>();
 
                 // 1 — registry: exact counts and non-zero neutrals.
-                if (Registry.Params.Length != 164)
+                if (Registry.Params.Length != 166)
                     throw new InvalidOperationException("Registry holds " + Registry.Params.Length +
-                        " parameters, expected 164.");
+                        " parameters, expected 166.");
                 if (Registry.Subsystem("neotrix_geometry").Length != 19 ||
                     Profiles.Eyes.Length != 37 || Registry.Subsystem("philtrix").Length != 5 ||
                     Registry.Subsystem("liptrix").Length != 6 || Registry.Subsystem("neotrix_complexion").Length != 8 ||
@@ -3371,8 +6073,8 @@ namespace Fluxform
                     throw new InvalidOperationException("Registry neutral defaults are wrong.");
                 SpectrixCatalog.Validate();
                 SpectrixGeometry.ValidateFixture();
-                cases.Add("registry: 164 parameters, exact group counts and non-zero neutrals");
-                cases.Add("spectrix: companion registry covers all 164 controls and canonical anatomy fixtures resolve");
+                cases.Add("registry: 166 parameters, exact group counts and non-zero neutrals");
+                cases.Add("spectrix: companion registry covers all 166 controls and canonical anatomy fixtures resolve");
 
                 // 1b — deterministic refinement-authoring invariants: atomic master
                 // switch, preset application/detection and the saved-look library.
@@ -3388,7 +6090,7 @@ namespace Fluxform
                     throw new InvalidOperationException("v1 Neutral.json did not yield registry neutrals.");
                 foreach (string invalid in new[] { "{\"schema_version\":1,\"eye_width\":100.5}",
                     "{\"schema_version\":1,\"schema_version\":1}", "{\"eye_width\":1}",
-                    "{\"schema_version\":1,\"eye_width\":101}", "{\"schema_version\":1,}" })
+                    "{\"schema_version\":1,\"eye_width\":201}", "{\"schema_version\":1,}" })
                 {
                     try { Profiles.Parse(invalid); }
                     catch (FormatException) { continue; }
@@ -3523,8 +6225,9 @@ namespace Fluxform
                 }
                 cases.Add("Appearance/Eyes/Lips/Skin/Profiles tabs navigate live, zero crashes");
 
+                var terminatingEngine = engine;
                 engine.TerminateForValidation();
-                await Until(() => engine == null, 8000, "worker termination");
+                await Until(() => !ReferenceEquals(engine, terminatingEngine), 8000, "worker termination");
                 AssertBlackOutput();
                 var measured = new Dictionary<string, object>(metrics ?? new Dictionary<string, object>());
                 File.WriteAllText(result, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
@@ -3614,6 +6317,10 @@ namespace Fluxform
                 schedulerProfile = "Balanced"; schedulerPriority = "normal"; schedulerAffinity = "os";
                 compositorMode = "full";
                 SetProfile(Profiles.Neutral(), null, true);
+                // The occlusion phases validate fail-closed blackout mechanics;
+                // pin the Balanced output policy so the harness is independent
+                // of the product default.
+                ApplyOutputPolicy(OutputPolicy.Balanced, continuityHoldMs);
                 OpenOutput();
                 AssertBlackOutput();
                 Start(false);
@@ -3676,6 +6383,8 @@ namespace Fluxform
                     "edge-motion cosmetic apply");
                 await Until(() => MetricInt("pre_crease_calls") > 0 &&
                     MetricDouble("ocular_mean") >= 0 && MetricDouble("mouth_warp_mean") >= 0 &&
+                    StageWindowMean(metrics, "philtrum_geometry") >= 0 &&
+                    StageWindowMean(metrics, "lip_geometry") >= 0 &&
                     "active".Equals(Convert.ToString(EffectiveStage(metrics, "philtrix"))) &&
                     "active".Equals(Convert.ToString(EffectiveStage(metrics, "liptrix"))) &&
                     "active".Equals(Convert.ToString(EffectiveStage(metrics, "ocular"))),
@@ -3684,7 +6393,7 @@ namespace Fluxform
                     MetricDouble("roi_pixel_ratio") >= 1 || MetricInt("roi_pixels") >= MetricInt("full_pixels"))
                     throw new InvalidOperationException("roi_bucket counters do not prove reduced compositor work: calls=" +
                         MetricInt("roi_calls") + " ratio=" + metrics["roi_pixel_ratio"]);
-                cases.Add("PHILTRIX/LIPTRIX/OCULATRIX/crease active; real ocular stage and roi counters verified");
+                cases.Add("PHILTRIX/LIPTRIX/OCULATRIX/crease active; nested anatomy stages, real ocular stage and roi counters verified");
 
                 await Until(() => preview.Frame == null, 90000, "edge-motion tracking loss");
                 AssertBlackOutput();
@@ -3700,13 +6409,11 @@ namespace Fluxform
                 if (diagForm == null || diagForm.IsDisposed)
                     throw new InvalidOperationException("Session diagnostics window did not open.");
                 bool sections = false;
-                foreach (System.Windows.Forms.Control control in diagForm.Controls)
-                {
-                    var box = control as System.Windows.Forms.TextBox;
-                    if (box != null && box.Text.Contains("THROUGHPUT") &&
-                        box.Text.Contains("RESOURCES & EXECUTION PROFILE"))
-                        sections = true;
-                }
+                var diagnosticsWindow = diagForm as FluxTextWindow;
+                var box = diagnosticsWindow != null ? diagnosticsWindow.Content : null;
+                if (box != null && box.Text.Contains("THROUGHPUT") &&
+                    box.Text.Contains("RESOURCES & EXECUTION PROFILE"))
+                    sections = true;
                 if (!sections)
                     throw new InvalidOperationException("Session diagnostics sections missing.");
                 foreach (string tab in new[] { "Appearance", "Eyes", "Lips", "Skin", "Camera" })
@@ -3750,6 +6457,9 @@ namespace Fluxform
                 if (metrics["gpu_percent"] == null)
                     anomalies.Add("GPU utilisation sample unavailable (NVML absent) — gpu_percent null");
 
+                // Death-is-final here: the transport benchmark ends at
+                // termination, and the relaunch path is proven in --test.
+                WarmRestartMax = 0;
                 engine.TerminateForValidation();
                 await Until(() => engine == null, 8000, "worker termination");
                 AssertBlackOutput();
@@ -3798,6 +6508,9 @@ namespace Fluxform
                 schedulerAffinity = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_AFFINITY") ?? "os";
                 compositorMode = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_COMPOSITE") ?? "full";
                 replayEdgeMotion = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_EDGE") == "1";
+                bool benchCuesExpanded = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_CUES") == "1";
+                bool benchVoiceStrip = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_VOICE_STRIP") == "1";
+                bool benchLookCollapsed = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_LOOK_COLLAPSED") == "1";
                 // Benchmark evidence streams to NDJSON; metricHistory remains
                 // bounded exactly as it is in normal interactive sessions.
                 int warmup = BenchInt("FLUXFORM_BENCH_WARMUP", 5);
@@ -3816,6 +6529,23 @@ namespace Fluxform
                 }
                 else
                     SetProfile(Profiles.Neutral(), null, true);
+                if (benchLookCollapsed) lookInspectorCollapsed = true;
+                if (benchCuesExpanded)
+                {
+                    directorCuesExpanded = true;
+                    RefreshDirectorCues();
+                    UpdateDirectorCueToggle();
+                }
+                if (benchVoiceStrip)
+                {
+                    // Expanded-row performance instrumentation is injected at
+                    // the presenter boundary only.  It does not synthesize
+                    // telemetry, start a voice host or alter production state.
+                    voiceStrip.SetPresentation(new VoiceStudioStrip.Presentation {
+                        Status = "Voice converting", Model = "Benchmark fixture", InputAvailable = true, OutputAvailable = true,
+                        InputDb = -20, OutputDb = -23, InputPeakDb = -8, OutputPeakDb = -10, LatencyMs = 88 });
+                    voiceStripShown = true;
+                }
                 OpenOutput();
                 output.CloseGuard = true;
                 AssertBlackOutput();
@@ -3865,7 +6595,8 @@ namespace Fluxform
                         partial.WriteLine(rowSerializer.Serialize(new {
                             type = "header", width, height, fps, warmup, duration,
                             schedulerPriority, schedulerAffinity, compositorMode,
-                            replayEdgeMotion, gpen, qpcFrequency = Stopwatch.Frequency,
+                            replayEdgeMotion, gpen, benchCuesExpanded, benchVoiceStrip, benchLookCollapsed,
+                            qpcFrequency = Stopwatch.Frequency,
                             format = "one JSON object per line; row events are authoritative full-fidelity telemetry" }));
                         partial.Flush();
                         mark("session_starting");
@@ -3904,12 +6635,14 @@ namespace Fluxform
                     }
                     finally { MetricRowCreated -= sink; }
                 }
+                WarmRestartMax = 0;
                 if (engine != null) engine.TerminateForValidation();
                 await Until(() => engine == null, 10000, "benchmark stop");
                 File.WriteAllText(result, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
                     result = "passed",
                     config = new { width, height, fps, schedulerPriority, schedulerAffinity,
                         compositorMode, warmup, duration, replayEdgeMotion, gpen,
+                        benchCuesExpanded, benchVoiceStrip, benchLookCollapsed,
                         readyQpc, firstFrameQpc, activeStartQpc, activeEndQpc,
                         qpcFrequency = Stopwatch.Frequency,
                         rows_ndjson = partialPath, streamed_rows = streamedRows,
@@ -3928,6 +6661,139 @@ namespace Fluxform
                 Environment.ExitCode = 2;
             }
             finally { benchmarkActive = false; Close(); }
+        }
+
+        // PRISMATIX IX resource-retention evidence.  The cycle deliberately
+        // exercises the adaptive shell rather than creating a synthetic leak:
+        // resize classes, dense/header geometry, two-line footer geometry,
+        // inspector collapse/restore, DIRECTOR expansion and VOXTRIX row
+        // visibility all repeat through the production layout path.  Warm-up
+        // pays one-time font/cache/control initialization before baseline.
+        private async Task StudioResourceTest(string result)
+        {
+            try
+            {
+                Func<int> controlCount = () => {
+                    int count = 0;
+                    Action<Control> walk = null;
+                    walk = parent => {
+                        if (parent == null) return;
+                        count++;
+                        foreach (Control child in parent.Controls) walk(child);
+                    };
+                    walk(this);
+                    return count;
+                };
+                Func<Dictionary<string, object>> sample = () => {
+                    var process = CurrentProcess();
+                    process.Refresh();
+                    return new Dictionary<string, object> {
+                        { "gdi_objects", GetGuiResources(process.Handle, 0) },
+                        { "user_objects", GetGuiResources(process.Handle, 1) },
+                        { "process_handles", process.HandleCount },
+                        { "managed_mib", Math.Round(GC.GetTotalMemory(false) / 1048576.0, 3) },
+                        { "working_set_mib", Math.Round(process.WorkingSet64 / 1048576.0, 3) },
+                        { "gc_gen0", GC.CollectionCount(0) },
+                        { "gc_gen1", GC.CollectionCount(1) },
+                        { "gc_gen2", GC.CollectionCount(2) },
+                        { "control_count", controlCount() }
+                    };
+                };
+                Func<int, bool, bool, bool, Task> presentState = async (sizeIndex, cues, voice, collapsed) => {
+                    var sizes = new[] {
+                        new Size(Ui.S(1280), Ui.S(720)),
+                        new Size(Ui.S(1024), Ui.S(768)),
+                        new Size(Ui.S(760), Ui.S(420)) };
+                    ClientSize = sizes[sizeIndex % sizes.Length];
+                    Navigate("Studio");
+                    lookInspectorCollapsed = collapsed;
+                    directorCuesExpanded = cues;
+                    voiceStripShown = voice;
+                    if (voice)
+                        voiceStrip.SetPresentation(new VoiceStudioStrip.Presentation {
+                            Status = "Voice converting", Model = "Resource fixture", InputAvailable = true, OutputAvailable = true,
+                            InputDb = -24, OutputDb = -27, InputPeakDb = -10, OutputPeakDb = -12, LatencyMs = 92 });
+                    UpdateDirectorCueToggle();
+                    LayoutShell();
+                    Refresh();
+                    Application.DoEvents();
+                    await Task.Delay(2);
+                };
+
+                // Run a complete unmeasured pass first.  The first pass is not
+                // evidence: WinForms, the thread pool and the messaging runtime
+                // may perform one-time lazy initialization there and acquire a
+                // small bounded set of process handles.  The measured pass below
+                // is the leak verdict; it must not confuse that bounded runtime
+                // warm-up with retention caused by repeated Studio restructuring.
+                const int warmupCycles = 50;
+                for (int warm = 0; warm < warmupCycles; warm++)
+                    await presentState(warm % 3, warm % 2 == 0, warm % 4 < 2, warm % 3 == 0);
+                await presentState(0, false, false, false);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.Delay(250);
+                var baseline = sample();
+                var samples = new List<object>();
+
+                const int cycles = 50;
+                for (int cycle = 0; cycle < cycles; cycle++)
+                {
+                    await presentState(cycle % 3, cycle % 2 == 0, cycle % 4 < 2, cycle % 3 == 0);
+                    if ((cycle + 1) % 10 == 0)
+                    {
+                        var row = sample();
+                        row["cycle"] = cycle + 1;
+                        samples.Add(row);
+                    }
+                }
+
+                await presentState(0, false, false, false);
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+                await Task.Delay(500);
+                Application.DoEvents();
+                var settled = sample();
+
+                Func<string, int> integer = key => Convert.ToInt32(settled[key], CultureInfo.InvariantCulture);
+                Func<string, int> baselineInteger = key => Convert.ToInt32(baseline[key], CultureInfo.InvariantCulture);
+                int gdiGrowth = integer("gdi_objects") - baselineInteger("gdi_objects");
+                int userGrowth = integer("user_objects") - baselineInteger("user_objects");
+                int handleGrowth = integer("process_handles") - baselineInteger("process_handles");
+                int controlGrowth = integer("control_count") - baselineInteger("control_count");
+                double managedGrowth = Convert.ToDouble(settled["managed_mib"], CultureInfo.InvariantCulture) -
+                    Convert.ToDouble(baseline["managed_mib"], CultureInfo.InvariantCulture);
+                bool passed = gdiGrowth <= 2 && userGrowth <= 2 && handleGrowth <= 5 &&
+                    controlGrowth == 0 && managedGrowth <= 4.0;
+                File.WriteAllText(result, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(new {
+                    result = passed ? "passed" : "failed",
+                    cycles,
+                    warmup_cycles = warmupCycles,
+                    state_operations_per_cycle = "resize class + DIRECTOR visibility + VOXTRIX visibility + inspector collapse/restore",
+                    baseline,
+                    samples,
+                    settled,
+                    growth = new {
+                        gdi_objects = gdiGrowth,
+                        user_objects = userGrowth,
+                        process_handles = handleGrowth,
+                        control_count = controlGrowth,
+                        managed_mib = Math.Round(managedGrowth, 3),
+                        thresholds = new { gdi_objects = 2, user_objects = 2, process_handles = 5, control_count = 0, managed_mib = 4.0 }
+                    },
+                    method = "post-GC settled process counts after 50 production-layout cycles; working set recorded but not used as a leak verdict because Windows may trim it independently"
+                }));
+                if (!passed) Environment.ExitCode = 2;
+            }
+            catch (Exception exception)
+            {
+                File.WriteAllText(result, new JavaScriptSerializer().Serialize(new {
+                    result = "failed", error = exception.ToString() }));
+                Environment.ExitCode = 2;
+            }
+            finally { Close(); }
         }
     }
 }

@@ -14,6 +14,7 @@ namespace Fluxform
         public string Id, Label, Subsystem, Tab, Group, Description, Type, EngineField,
             ResetClass, Persist, Availability, Unit, Notes;
         public double Min, Max, Scale;
+        public double EntryMin, EntryMax;
         public int Precision;
         public object Neutral, Default;
         public string[] Options = new string[0];
@@ -49,10 +50,12 @@ namespace Fluxform
                 value = Convert.ToDouble(raw, CultureInfo.InvariantCulture);
             else
                 throw new FormatException(Id + " expects a number.");
-            if (value < Min || value > Max)
+            double entryMin = EntryMin == 0 && Min != 0 ? Min : EntryMin;
+            double entryMax = EntryMax == 0 && Max != 0 ? Max : EntryMax;
+            if (value < entryMin || value > entryMax)
                 throw new FormatException(Id + " received " + value.ToString(CultureInfo.InvariantCulture) +
-                    ". Expected " + Min.ToString(CultureInfo.InvariantCulture) + " to " +
-                    Max.ToString(CultureInfo.InvariantCulture) + ".");
+                    ". Expected " + entryMin.ToString(CultureInfo.InvariantCulture) + " to " +
+                    entryMax.ToString(CultureInfo.InvariantCulture) + ".");
             if (Precision == 0)
             {
                 if (value != Math.Floor(value))
@@ -124,6 +127,14 @@ namespace Fluxform
                     p.Min = Convert.ToDouble(map["min"], CultureInfo.InvariantCulture);
                 if (map.ContainsKey("max") && map["max"] != null)
                     p.Max = Convert.ToDouble(map["max"], CultureInfo.InvariantCulture);
+                p.EntryMin = p.Min;
+                p.EntryMax = p.Max;
+                if (map.ContainsKey("entry_min") && map["entry_min"] != null)
+                    p.EntryMin = Convert.ToDouble(map["entry_min"], CultureInfo.InvariantCulture);
+                if (map.ContainsKey("entry_max") && map["entry_max"] != null)
+                    p.EntryMax = Convert.ToDouble(map["entry_max"], CultureInfo.InvariantCulture);
+                if (p.EntryMin > p.Min || p.EntryMax < p.Max)
+                    throw new FormatException("Registry parameter '" + p.Id + "' has invalid extended entry bounds.");
                 if (map.ContainsKey("options") && map["options"] != null)
                     p.Options = ((System.Collections.IList)map["options"]).Cast<object>()
                         .Select(o => (string)o).ToArray();

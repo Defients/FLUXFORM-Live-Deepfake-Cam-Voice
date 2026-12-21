@@ -113,7 +113,7 @@ DEPENDENCIES = (
     },
     {
         "id": "contentvec-encoder",
-        "name": "ContentVec 500-class speech encoder (VOXTRIX)",
+        "name": "ContentVec 500-class speech encoder (Voice)",
         "engine": "audio",
         "required": True,
         "active_in_default_config": True,
@@ -128,7 +128,7 @@ DEPENDENCIES = (
     },
     {
         "id": "rmvpe-pitch",
-        "name": "RMVPE pitch extraction model (VOXTRIX)",
+        "name": "RMVPE pitch extraction model (Voice)",
         "engine": "audio",
         "required": True,
         "active_in_default_config": True,

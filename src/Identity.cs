@@ -502,13 +502,14 @@ namespace Fluxform
         private static void ValidateAcousticChain(Dictionary<string, object> chain)
         {
             RejectUnknown(chain, "Acoustic chain", "input_gain_db", "output_gain_db", "master_amount", "realism", "bypass",
-                "program_bypass", "noise_suppress", "echo_cancel", "output_delay_ms", "output_mute",
+                "program_bypass", "noise_suppress", "echo_cancel", "output_delay_ms", "output_mute", "output_volume",
                 "micprint", "humanize", "proximity", "roomspace", "ambience", "motion", "sonitrix");
             AcousticNumber(chain, "input_gain_db", -30, 30);
             AcousticNumber(chain, "output_gain_db", -30, 12);
             AcousticNumber(chain, "master_amount", 0, 1);
             AcousticNumber(chain, "realism", 0, 1);
             AcousticNumber(chain, "output_delay_ms", 0, 2000);
+            AcousticNumber(chain, "output_volume", 0, 1);
             AcousticFlag(chain, "bypass");
             AcousticFlag(chain, "noise_suppress");
             AcousticFlag(chain, "echo_cancel");

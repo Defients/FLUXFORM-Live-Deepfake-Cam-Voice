@@ -126,7 +126,7 @@ namespace Fluxform
                     {
                         morphSection.Expanded = false;
                         await Task.Delay(80);
-                        var title = FindDescendant<Label>(morphSection, x => x.Text == "OCULATRIX Morph");
+                        var title = FindDescendant<Label>(morphSection, x => x.Text == morphSection.DisplayTitle);
                         check("category title hit target present", title != null, title == null ? "missing" : "found");
                         if (title != null) RaiseMouse(title, "OnMouseEnter");
                         await Task.Delay(130);

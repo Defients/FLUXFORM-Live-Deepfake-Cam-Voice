@@ -16,6 +16,7 @@
 - [GITHUB-SETUP.md](GITHUB-SETUP.md) — upload + release procedure
 - [COSMETRIX-Implementation.md](COSMETRIX-Implementation.md) — cosmetic compositor
 - [HEARTLINK-Validation.md](HEARTLINK-Validation.md) — engine bridge validation
+- [VIRTUAL-CAMERA-DECISION.md](VIRTUAL-CAMERA-DECISION.md) — optional virtual-camera route decision + Phase 1 sink design
 
 ## Subsystems
 
@@ -27,3 +28,4 @@
   matrix, benchmarks, regression and readiness reports
 - [reports/](reports/) — development session reports (PRISMATIX,
   IDENTITY-ASCENSION, polish, delivery notes)
+- [`vcam/PHASE2-PROOF.md`](vcam/PHASE2-PROOF.md) — virtual-camera Phase 2 proof architecture, transport contract, build/install steps, hardware validation requirements, and known proof limitations.

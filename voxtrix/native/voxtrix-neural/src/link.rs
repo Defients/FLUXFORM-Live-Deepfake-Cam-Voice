@@ -16,7 +16,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct NeuralConfig {
     pub python: PathBuf,
     pub worker: PathBuf,
@@ -37,6 +37,9 @@ pub struct NeuralConfig {
     /// Output silence prebuffer in inference blocks. Two blocks mirrors the
     /// proven RVC realtime bridge behavior and covers inference/scheduling time.
     pub latency_blocks: usize,
+    /// Initial ambient-passthrough enable; live control flows through
+    /// VoiceParams/set_voice like every other conversion behavior.
+    pub ambient_passthrough: bool,
 }
 
 impl Default for NeuralConfig {
@@ -59,14 +62,20 @@ impl Default for NeuralConfig {
             f0_method: 0,
             seed: 1337,
             latency_blocks: 2,
+            ambient_passthrough: false,
         }
     }
 }
 
 impl NeuralConfig {
     pub fn block_frames(&self) -> usize {
-        let zc = (self.sample_rate / 100).max(1) as f32;
-        ((self.block_ms / 1000.0 * self.sample_rate as f32 / zc).round() * zc) as usize
+        // Wire contract: rvc_worker.py derives the same value in f64 with
+        // Python's round() — ties-to-even. Compute identically here: an f32
+        // or ties-away expression lands on a different integer for
+        // half-quantum block sizes (185 ms = exactly 18.5 zc units at 48 kHz)
+        // and the worker then refuses every block with a hard error.
+        let zc = (self.sample_rate / 100).max(1) as f64;
+        ((self.block_ms as f64 / 1000.0 * self.sample_rate as f64 / zc).round_ties_even() * zc) as usize
     }
 }
 
@@ -84,6 +93,17 @@ pub struct NeuralStats {
     pub load_step: AtomicU32,
     /// latest worker load-status detail text ("2/6|Importing torch…"), UI-thread only
     pub load_text: Mutex<String>,
+    /// ambient gate: 1 while the most recent block passed through unconverted.
+    /// Operator-honesty telemetry — the shell surfaces exactly when raw
+    /// non-voice audio is on the wire.
+    pub ambient_open: AtomicU32,
+    /// ambient gate: highest speech probability of the most recent block (f32 bits)
+    pub ambient_prob: AtomicU32,
+    /// ambient gate: cumulative voice-free blocks passed through
+    pub ambient_passed_blocks: AtomicU64,
+    pub ambient_whisper_blocks: AtomicU64,
+    /// ambient passthrough operator enable, mirrored for telemetry honesty
+    pub ambient_enabled: AtomicU32,
     last_error: Mutex<Option<String>>,
 }
 
@@ -117,6 +137,19 @@ mod load_step_tests {
         assert_eq!(load_step_from_text("2/4|wrong total"), 0);
         assert_eq!(load_step_from_text("x/6|bad step"), 0);
     }
+
+    #[test]
+    fn block_frames_matches_worker_f64_ties_even() {
+        // rvc_worker.py: int(round(ms / 1000 * sr / zc) * zc) in f64 —
+        // half-quantum block sizes must land on the SAME integer or the
+        // worker rejects every request with a block-mismatch error.
+        let mut cfg = super::NeuralConfig { sample_rate: 48000, ..Default::default() };
+        let zc = 480usize;
+        for (ms, quanta) in [(130.0f32, 13usize), (125.0, 12), (175.0, 18), (185.0, 18), (195.0, 20), (205.0, 20)] {
+            cfg.block_ms = ms;
+            assert_eq!(cfg.block_frames(), quanta * zc, "block_ms={ms}");
+        }
+    }
 }
 
 impl NeuralStats {
@@ -131,6 +164,11 @@ impl NeuralStats {
             worker_restarts: AtomicU64::new(0),
             load_step: AtomicU32::new(0),
             load_text: Mutex::new(String::new()),
+            ambient_open: AtomicU32::new(0),
+            ambient_prob: AtomicU32::new(0),
+            ambient_passed_blocks: AtomicU64::new(0),
+            ambient_whisper_blocks: AtomicU64::new(0),
+            ambient_enabled: AtomicU32::new(0),
             last_error: Mutex::new(None),
         }
     }
@@ -158,6 +196,11 @@ impl NeuralStats {
             worker_restarts: self.worker_restarts.load(Ordering::Relaxed),
             load_step: self.load_step.load(Ordering::Relaxed),
             load_text: self.load_text.lock().map(|t| t.clone()).unwrap_or_default(),
+            ambient_open: self.ambient_open.load(Ordering::Relaxed) != 0,
+            ambient_prob: f32::from_bits(self.ambient_prob.load(Ordering::Relaxed)),
+            ambient_passed_blocks: self.ambient_passed_blocks.load(Ordering::Relaxed),
+            ambient_whisper_blocks: self.ambient_whisper_blocks.load(Ordering::Relaxed),
+            ambient_enabled: self.ambient_enabled.load(Ordering::Relaxed) != 0,
             error: self.last_error.lock().ok().and_then(|e| e.clone()),
         }
     }
@@ -173,6 +216,12 @@ pub struct VoiceParams {
     pub rms_mix: f32,
     pub threshold: f32,
     pub f0_method: u32,
+    /// Operator opt-in: blocks the ambient gate proves voice-free may pass
+    /// through unconverted (typing, room sound). False = every block is
+    /// converted, the historical fail-closed behavior. This deliberately
+    /// narrows the raw-voice guarantee to the gate's classification accuracy;
+    /// it is session state, never identity-authored.
+    pub ambient_passthrough: bool,
 }
 
 pub struct SharedVoiceParams {
@@ -182,6 +231,7 @@ pub struct SharedVoiceParams {
     rms_mix: AtomicU32,
     threshold: AtomicU32,
     f0_method: AtomicU32,
+    ambient_passthrough: AtomicU32,
 }
 
 impl SharedVoiceParams {
@@ -193,6 +243,7 @@ impl SharedVoiceParams {
             rms_mix: AtomicU32::new(p.rms_mix.to_bits()),
             threshold: AtomicU32::new(p.threshold.to_bits()),
             f0_method: AtomicU32::new(p.f0_method),
+            ambient_passthrough: AtomicU32::new(p.ambient_passthrough as u32),
         }
     }
     fn load(&self) -> VoiceParams {
@@ -203,6 +254,7 @@ impl SharedVoiceParams {
             rms_mix: f32::from_bits(self.rms_mix.load(Ordering::Relaxed)),
             threshold: f32::from_bits(self.threshold.load(Ordering::Relaxed)),
             f0_method: self.f0_method.load(Ordering::Relaxed),
+            ambient_passthrough: self.ambient_passthrough.load(Ordering::Relaxed) != 0,
         }
     }
     fn store(&self, p: VoiceParams) {
@@ -212,6 +264,7 @@ impl SharedVoiceParams {
         self.rms_mix.store(p.rms_mix.to_bits(), Ordering::Relaxed);
         self.threshold.store(p.threshold.to_bits(), Ordering::Relaxed);
         self.f0_method.store(p.f0_method, Ordering::Relaxed);
+        self.ambient_passthrough.store(p.ambient_passthrough as u32, Ordering::Relaxed);
     }
 }
 
@@ -224,6 +277,7 @@ impl NeuralConfig {
             rms_mix: self.rms_mix,
             threshold: self.threshold,
             f0_method: self.f0_method,
+            ambient_passthrough: self.ambient_passthrough,
         }
     }
 }
@@ -241,6 +295,15 @@ pub struct NeuralStatus {
     pub load_step: u32,
     /// worker load-status detail text while starting; empty when unknown
     pub load_text: String,
+    /// true while the most recent conversion block passed through unconverted
+    pub ambient_open: bool,
+    /// highest speech probability the gate measured in the most recent block
+    pub ambient_prob: f32,
+    /// cumulative blocks passed through unconverted
+    pub ambient_passed_blocks: u64,
+    pub ambient_whisper_blocks: u64,
+    /// operator enable state of the ambient passthrough feature
+    pub ambient_enabled: bool,
     pub error: Option<String>,
 }
 
@@ -367,6 +430,7 @@ fn write_request(
     frames: usize,
     sample_rate: u32,
     voice: VoiceParams,
+    ambient_pass: bool,
     input: &[f32],
 ) {
     shared.write_u32(12, sequence);
@@ -377,6 +441,7 @@ fn write_request(
     shared.write_f32(40, voice.index_rate);
     shared.write_f32(44, voice.rms_mix);
     shared.write_f32(48, voice.threshold);
+    shared.write_u32(ipc::AMBIENT_OFFSET, ambient_pass as u32);
     shared.write_u32(64, voice.f0_method);
     shared.write_audio(ipc::INPUT_OFFSET, input);
 }
@@ -402,6 +467,11 @@ fn spawn_worker(
         .arg("--request").arg(request_name)
         .arg("--response").arg(response_name)
         .arg("--config").arg(config_path)
+        // Parent deathwatch: normal teardown reaps the worker through the
+        // bridge, but an abruptly dying host (crash, kill, undropped shell
+        // exit) never runs that path — and the worker would otherwise burn
+        // GPU/CPU forever. The worker watches this pid and exits with it.
+        .arg("--host-pid").arg(std::process::id().to_string())
         .stdout(Stdio::from(log_file.try_clone()?))
         .stderr(Stdio::from(log_file));
     #[cfg(windows)]
@@ -534,6 +604,13 @@ fn run_worker_session(
     let block_frames = config.block_frames();
     let mut input = vec![0.0f32; block_frames];
     let mut output = vec![0.0f32; block_frames];
+    // Ambient-passthrough gate: classifies every block as voice-bearing or
+    // voice-free on exactly the samples the worker will see. The gate runs
+    // even while the operator toggle is off so its adaptation is never stale
+    // at enable time — but the passthrough flag only ever reaches the wire
+    // when the operator enabled it.
+    let mut gate = crate::ambient::AmbientGate::new(config.block_ms);
+    gate.reset();
     while !stop.load(Ordering::Acquire) {
         if input_cons.occupied_len() < block_frames {
             thread::sleep(Duration::from_millis(1));
@@ -543,8 +620,17 @@ fn run_worker_session(
         if popped != block_frames {
             continue;
         }
+        let voice_now = voice.load();
+        let gate_open = gate.process_block(&input);
+        let pass = voice_now.ambient_passthrough && gate_open;
+        let gate_stats = gate.stats();
+        stats.ambient_open.store(pass as u32, Ordering::Relaxed);
+        stats.ambient_prob.store(gate_stats.block_max_prob.to_bits(), Ordering::Relaxed);
+        stats.ambient_passed_blocks.store(gate_stats.passed_blocks, Ordering::Relaxed);
+        stats.ambient_whisper_blocks.store(gate_stats.whisper_blocks, Ordering::Relaxed);
+        stats.ambient_enabled.store(voice_now.ambient_passthrough as u32, Ordering::Relaxed);
         *sequence = sequence.wrapping_add(1);
-        write_request(shared, *sequence, block_frames, config.sample_rate, voice.load(), &input);
+        write_request(shared, *sequence, block_frames, config.sample_rate, voice_now, pass, &input);
         request.set()?;
         let timeout = 5000.max((config.block_ms * 8.0) as u32);
         let wait = response.wait(timeout);

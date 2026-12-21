@@ -40,12 +40,17 @@ $references = @(
 )
 $common = @('/nologo', '/platform:x64', '/optimize+', '/codepage:65001', "/win32icon:$icon") + $references
 
+$delivery = (Join-Path $root 'src\RenderDelivery.cs')
+foreach ($worker in @('worker.py','media.py','transform.py','subjects.py','checksubjects.py','restyle.py')) {
+    $workerPath = Join-Path $root "chronotrix\$worker"
+    $common += "/resource:$workerPath,Render.$worker"
+}
 $interactive = Join-Path $Destination 'FLUXFORM.Acquisition.exe'
 $console = Join-Path $Destination 'FLUXFORM.Acquisition.Console.exe'
 try {
-    & $compiler @common '/target:winexe' "/out:$interactive" $generated $source
+    & $compiler @common '/target:winexe' "/out:$interactive" $generated $source $delivery
     if ($LASTEXITCODE -ne 0) { throw 'FLUXFORM.Acquisition.exe build failed.' }
-    & $compiler @common '/target:exe' '/define:CONSOLE' "/out:$console" $generated $source
+    & $compiler @common '/target:exe' '/define:CONSOLE' "/out:$console" $generated $source $delivery
     if ($LASTEXITCODE -ne 0) { throw 'FLUXFORM.Acquisition.Console.exe build failed.' }
 }
 finally {

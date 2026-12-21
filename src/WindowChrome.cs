@@ -33,6 +33,8 @@ namespace Fluxform
     internal sealed partial class Portal
     {
         private const int WmNcHitTest = 0x84;
+        private const int WmNcMouseMove = 0xA0;
+        private const int WmNcMouseLeave = 0x2A2;
         private const int WmGetMinMaxInfo = 0x24;
         private const int HtClient = 1;
         private const int HtCaption = 2;
@@ -45,13 +47,13 @@ namespace Fluxform
         private const int HtBottomLeft = 16;
         private const int HtBottomRight = 17;
         private const int ResizeGrab = 6;
-        private const int CaptionBandHeight = 62;
 
         private readonly Dictionary<Control, ChromeTransparencyHook> chromeHooks =
             new Dictionary<Control, ChromeTransparencyHook>();
         private bool chromeIdleWired;
         private DateTime chromeScanDue = DateTime.MinValue;
         private CaptionButtonStrip captionButtons;
+        private bool brandCaptionHover;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NativePoint { public int X, Y; }
@@ -72,6 +74,17 @@ namespace Fluxform
             public NativeRect Monitor, Work;
             public int Flags;
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MouseTracking
+        {
+            public int Size, Flags;
+            public IntPtr Window;
+            public int HoverTime;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool TrackMouseEvent(ref MouseTracking tracking);
 
         [DllImport("user32.dll")]
         private static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
@@ -157,19 +170,25 @@ namespace Fluxform
             }
         }
 
+        // The caption band is the command header itself: use the real control
+        // bottom so the draggable zone always matches the scaled header height
+        // rather than a 96-DPI constant.  The resize grab is a layout constant
+        // like every other pixel measurement, so it follows Ui scale too.
         private bool CaptionHitZone(Point client)
         {
-            return client.Y >= 0 && client.Y < CaptionBandHeight;
+            int band = header != null && !header.IsDisposed ? header.Bottom : Ui.S(60);
+            return client.Y >= 0 && client.Y < band;
         }
 
         private bool EdgeHitZone(Point client, out int hit)
         {
             hit = 0;
             if (WindowState == FormWindowState.Maximized) return false;
-            bool left = client.X >= 0 && client.X < ResizeGrab;
-            bool rightEdge = client.X < ClientSize.Width && client.X >= ClientSize.Width - ResizeGrab;
-            bool top = client.Y >= 0 && client.Y < ResizeGrab;
-            bool bottom = client.Y < ClientSize.Height && client.Y >= ClientSize.Height - ResizeGrab;
+            int grab = Ui.S(ResizeGrab);
+            bool left = client.X >= 0 && client.X < grab;
+            bool rightEdge = client.X < ClientSize.Width && client.X >= ClientSize.Width - grab;
+            bool top = client.Y >= 0 && client.Y < grab;
+            bool bottom = client.Y < ClientSize.Height && client.Y >= ClientSize.Height - grab;
             if (top && left) hit = HtTopLeft;
             else if (top && rightEdge) hit = HtTopRight;
             else if (bottom && left) hit = HtBottomLeft;
@@ -199,6 +218,31 @@ namespace Fluxform
 
         protected override void WndProc(ref Message m)
         {
+            // The brand is now part of the native caption, so its child HWND
+            // no longer receives client mouse-enter/leave events. Preserve the
+            // existing glow through native non-client hover notifications.
+            if (m.Msg == WmNcMouseMove && brandMark != null && !brandMark.IsDisposed)
+            {
+                bool over = m.WParam.ToInt64() == HtCaption && brandMark.Visible &&
+                    brandMark.RectangleToScreen(brandMark.ClientRectangle).Contains(UnpackScreenPoint(m.LParam));
+                if (over != brandCaptionHover)
+                {
+                    brandCaptionHover = over;
+                    brandMark.SetCaptionHover(over);
+                    if (over)
+                    {
+                        const int TmeLeave = 0x2, TmeNonClient = 0x10;
+                        var tracking = new MouseTracking { Size = Marshal.SizeOf(typeof(MouseTracking)),
+                            Flags = TmeLeave | TmeNonClient, Window = Handle };
+                        TrackMouseEvent(ref tracking);
+                    }
+                }
+            }
+            else if (m.Msg == WmNcMouseLeave && brandCaptionHover)
+            {
+                brandCaptionHover = false;
+                if (brandMark != null && !brandMark.IsDisposed) brandMark.SetCaptionHover(false);
+            }
             if (m.Msg == WmGetMinMaxInfo)
             {
                 base.WndProc(ref m);
@@ -223,6 +267,13 @@ namespace Fluxform
         private void ConstrainMaximizedBounds(IntPtr lparam)
         {
             if (lparam == IntPtr.Zero) return;
+            if (testRun)
+            {
+                var testBounds = (MinMaxInfo)Marshal.PtrToStructure(lparam, typeof(MinMaxInfo));
+                testBounds.MaxTrackSize.X = testBounds.MaxTrackSize.Y = 8192;
+                Marshal.StructureToPtr(testBounds, lparam, false);
+                return;
+            }
             var monitor = MonitorFromWindow(Handle, 2);
             if (monitor == IntPtr.Zero) return;
             var info = new MonitorInfo { Size = Marshal.SizeOf(typeof(MonitorInfo)) };
@@ -274,7 +325,7 @@ namespace Fluxform
             if (control == null) return false;
             return control is Panel || control is Label ||
                 control is TableLayoutPanel || control is FlowLayoutPanel ||
-                control is Sparkline ||
+                control is Sparkline || control is BrandMark ||
                 control is MetricCard || control is VideoSurface;
         }
 

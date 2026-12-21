@@ -32,6 +32,8 @@ namespace Fluxform
         {
             if (startupValidationStarted) return;
             startupValidationStarted = true;
+            ScheduleFirstTransformationOnboarding();
+            BeginAutomaticUpdateCheck();
             bool healthy = await ValidatePortable(false, false);
             if (!healthy)
             {

@@ -43,7 +43,7 @@ def check(ok, name):
 with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     dest = Path(tmp) / "FLUXFORM"
     for rel in ("vendor/dot/saved_models", "voxtrix/voices/deffy", "runtime", "repair",
-                "engine/__pycache__", "assets"):
+                "chronotrix", "engine/__pycache__", "assets"):
         (dest / rel).mkdir(parents=True, exist_ok=True)
     (dest / "FLUXFORM.exe").write_bytes(b"primary")
     (dest / "FLUXFORM-TEST.exe").write_bytes(b"test-only")
@@ -52,6 +52,7 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     (dest / "voxtrix/voices/deffy/deffy.pth").write_bytes(b"voice")
     (dest / "runtime/python.exe").write_bytes(b"python")
     (dest / "repair/stale-file").write_bytes(b"stale")
+    (dest / "chronotrix/worker.py").write_text("# development render worker\n", encoding="utf-8")
     (dest / "engine/heartlink.py").write_text("# engine\n", encoding="utf-8")
     (dest / "engine/__pycache__/heartlink.cpython-38.pyc").write_bytes(b"pyc")
     (dest / "assets/ff-icon.png").write_bytes(b"asset")
@@ -65,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     check(not (dest / "voxtrix").exists(), "locally installed voice payload stripped")
     check(not (dest / "runtime").exists(), "inherited runtime stripped")
     check(not (dest / "repair").exists(), "stale repair payload stripped")
+    check(not (dest / "chronotrix").exists(), "development Render Studio payload stripped")
     check(not (dest / "engine/__pycache__").exists(), "Python cache stripped")
     check((dest / "engine/heartlink.py").is_file(), "engine source retained")
     check((dest / "assets/ff-icon.png").is_file(), "application asset retained")
@@ -135,6 +137,7 @@ with tempfile.TemporaryDirectory(prefix="fluxform-archive-inventory-") as tmp:
         archive.writestr("FLUXFORM/FLUXFORM.exe", b"primary")
         archive.writestr("FLUXFORM/FLUXFORM-TEST.exe", b"test-only")
         archive.writestr("FLUXFORM/voxtrix/worker/payload.py", b"voice")
+        archive.writestr("FLUXFORM/chronotrix/worker.py", b"render")
         archive.writestr("FLUXFORM/vendor/dot/saved_models/model.pth", b"checkpoint")
         archive.writestr("FLUXFORM/vendor/dot/src/dot/gpen/face_enhancement.py", b"restricted")
     scan = release_inventory.scan_zip(archive_path)
@@ -142,7 +145,43 @@ with tempfile.TemporaryDirectory(prefix="fluxform-archive-inventory-") as tmp:
           "archive inventory records root executables")
     check(scan["voice_payload_entries"] == 1, "archive inventory counts inherited voice payload")
     check(scan["visual_checkpoint_entries"] == 1, "archive inventory counts visual checkpoints")
+    check(scan["chronotrix_entries"] == 1, "archive inventory counts development Render Studio payload")
     check(scan["restricted_gpen_entries"] == 1, "archive inventory counts restricted GPEN implementation")
+
+# User-facing release metadata must move in lockstep with the assembly
+# version.  v1.1.1 shipped while the README and installer-facing fallback copy
+# still pointed at v1.1.0; because v1.1.0 was later non-distributable, that was
+# a release-safety fault rather than cosmetic drift.
+assembly = (ROOT / "src" / "Assembly.cs").read_text(encoding="utf-8")
+version_marker = 'AssemblyInformationalVersion("'
+version_start = assembly.index(version_marker) + len(version_marker)
+version = assembly[version_start:assembly.index('"', version_start)]
+readme = (ROOT / "README.md").read_text(encoding="utf-8")
+building = (ROOT / "BUILDING.md").read_text(encoding="utf-8")
+nsis = (ROOT / "packaging" / "installer" / "FLUXFORM.nsi").read_text(encoding="utf-8")
+bootstrapper = (ROOT / "packaging" / "installer" / "FluxformBootstrapper.cs").read_text(encoding="utf-8")
+
+# An unpublished RC must never direct users to obsolete or unavailable installers.
+public_version = version
+if "-rc." in version:
+    check(("v" + version + " is a source preview") in readme, "README identifies the source candidate")
+    check("FLUXFORM-Bundle-" not in readme and "FLUXFORM-Setup-" not in readme
+          and "/releases/download/" not in readme, "source preview has no installer links")
+else:
+    check(("FLUXFORM-Bundle-" + public_version + ".exe") in readme and
+          ("FLUXFORM-Setup-" + public_version + ".exe") in readme,
+          "README installer links use the published release version")
+    check(("release-v" + public_version + "%20public%20preview") in readme and
+          ("v" + public_version + " is a public preview") in readme,
+          "README release badge/status use the published release version")
+check(("currently `" + version + "`") in building,
+      "BUILDING portable-version note uses the assembly release version")
+check(('!define PRODUCT_VERSION "' + version + '"') in nsis and
+      ("/download/v" + version + "/fluxform-acquisition-manifest.json") in nsis,
+      "NSIS fallback version and manifest URL use the assembly release version")
+check("v1.1.0 preview" not in bootstrapper and "v1.1.0 size metadata" not in bootstrapper and
+      "v1.1.0 first-run" not in bootstrapper,
+      "bootstrapper fallback copy has no stale hard-coded release version")
 
 if errors:
     raise SystemExit("release hygiene validation failed:\n" + "\n".join(errors))

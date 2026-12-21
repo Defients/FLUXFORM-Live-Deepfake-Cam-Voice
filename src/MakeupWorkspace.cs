@@ -147,55 +147,10 @@ namespace Fluxform
 
         private string PromptLookName(string title, string initial)
         {
-            using (var form = new Form {
-                Text = title, Width = 470, Height = 216,
-                StartPosition = FormStartPosition.CenterParent, BackColor = Ui.Obsidian,
-                ForeColor = Ui.Spectral, Font = Ui.Body, FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, KeyPreview = true })
-            {
-                BrandAssets.Apply(form);
-                var heading = new Label { Text = "LOOK NAME", Left = 18, Top = 15, Width = 410, Height = 18,
-                    Font = Ui.SmallStrong, ForeColor = Ui.Gold, UseMnemonic = false };
-                var input = new TextBox { Text = initial ?? "", Left = 18, Top = 39, Width = 410, Height = 28,
-                    BackColor = Ui.Carbon, ForeColor = Ui.Spectral, BorderStyle = BorderStyle.FixedSingle,
-                    Font = Ui.Body, AccessibleName = "Look name" };
-                var note = new Label { Text = "Saved looks live in settings/looks inside the portable folder, travel with cosmetic parameters only, and appear beside the built-in presets.",
-                    Left = 18, Top = 73, Width = 410, Height = 48, Font = Ui.Small, ForeColor = Ui.Muted,
-                    UseMnemonic = false };
-                var save = new FluxButton { Text = "Save look", Icon = FluxIcon.Save, Kind = FluxButtonKind.Primary,
-                    Left = 174, Top = 128, Width = 138, Height = 32 };
-                var cancel = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost,
-                    Left = 320, Top = 128, Width = 108, Height = 32 };
-                string result = null;
-                save.Click += (s, e) => {
-                    try
-                    {
-                        result = NormalizeLookName(input.Text);
-                        form.DialogResult = DialogResult.OK;
-                        form.Close();
-                    }
-                    catch (FormatException error)
-                    {
-                        SetStatus(error.Message, true);
-                        input.Focus();
-                        input.SelectAll();
-                    }
-                };
-                cancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
-                input.KeyDown += (s, e) => {
-                    if (e.KeyCode == Keys.Enter) { save.PerformClick(); e.SuppressKeyPress = true; }
-                };
-                form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) cancel.PerformClick(); };
-                form.Controls.Add(heading);
-                form.Controls.Add(input);
-                form.Controls.Add(note);
-                form.Controls.Add(save);
-                form.Controls.Add(cancel);
-                form.AcceptButton = save;
-                form.CancelButton = cancel;
-                form.Shown += (s, e) => { input.Focus(); input.SelectAll(); };
-                return form.ShowDialog(this) == DialogResult.OK ? result : null;
-            }
+            using (var form = new FluxInputDialog(title, "Look name",
+                "Saved looks live in settings/looks inside the portable folder. They store cosmetic parameters and appear beside the built-in presets.",
+                initial, "Save look", NormalizeLookName))
+                return form.ShowDialog(this) == DialogResult.OK ? form.Result : null;
         }
 
         internal bool WriteCosmetrixLookFile(string name, string path)
@@ -273,7 +228,7 @@ namespace Fluxform
         private void ResetCosmetrix()
         {
             int choice = FluxDialog.Show(this, "Reset cosmetics",
-                "Return every COSMETRIX control to neutral?",
+                "Return every Makeup control to neutral?",
                 "Face swap, morphology, restoration, camera and output settings are not affected. The reset is one undoable edit.",
                 FluxIcon.Reset,
                 new FluxDialog.ActionSpec { Text = "Reset cosmetics", Kind = FluxButtonKind.Danger, Icon = FluxIcon.Reset, Default = true },
@@ -311,7 +266,7 @@ namespace Fluxform
 
         private void ExportCosmeticLook()
         {
-            using (var dialog = new SaveFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) {
                 Title = "Export cosmetic look",
                 Filter = "FLUXFORM cosmetic look (*.fluxlook.json)|*.fluxlook.json|JSON (*.json)|*.json",
                 FileName = selectedCosmetrixLook.Replace(' ', '-') + ".fluxlook.json",
@@ -338,7 +293,7 @@ namespace Fluxform
 
         private void ImportCosmeticLook()
         {
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Import cosmetic look",
                 Filter = "FLUXFORM cosmetic look (*.fluxlook.json;*.json)|*.fluxlook.json;*.json",
                 InitialDirectory = Directory.Exists(ProfilesFolder) ? ProfilesFolder : root })
@@ -359,82 +314,79 @@ namespace Fluxform
             }
         }
 
-        private Panel MakeCosmetrixHeader()
+        private Label makeupState;
+        private Label makeupWarning;
+        private void RefreshMakeupState()
         {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = Ui.S(196),
-                Margin = new Padding(0, 0, 0, 8), BackColor = Ui.Obsidian };
-            var title = new Label { Text = "COSMETRIX LIVE LOOK", Left = 1, Top = 3,
-                Width = panel.Width - 2, Height = 20, Font = Ui.SmallStrong, ForeColor = Ui.Gold,
-                UseMnemonic = false, BackColor = Ui.Obsidian };
-            var master = new FluxToggle { Left = panel.Width - 43, Top = 30,
-                Checked = Profiles.GetBool(geometry, "cosmetrix_enabled"), AccessibleName = "Makeup master enable" };
-            var masterLabel = new Label { Text = "Makeup", Left = 2, Top = 31, Width = 140,
-                Height = 22, Font = Ui.Body, ForeColor = Ui.Spectral, UseMnemonic = false, BackColor = Ui.Obsidian };
-            master.CheckedChanged += (s, e) => ParamChanged("cosmetrix_enabled", master.Checked);
-            var lookLabel = new Label { Text = "Look preset", Left = 2, Top = 63, Width = 82,
-                Height = 23, Font = Ui.Small, ForeColor = Ui.Muted, BackColor = Ui.Obsidian };
-            var looks = new FluxDropdown { Left = 86, Top = 60, Width = Math.Max(130, panel.Width - 90),
-                AccessibleName = "Cosmetic look preset" };
+            if (makeupState == null || makeupState.IsDisposed) return;
+            bool active = Profiles.GetBool(geometry, "cosmetrix_enabled");
+            bool swap = Profiles.GetBool(geometry, "cosmetrix_identity_swap");
+            string effective = EffectiveStage("cosmetrix");
+            makeupState.Text = !active ? "Off" : engine == null ? "Ready" : effective == null ? "Starting…" :
+                effective == "bypass" ? "Waiting for face" : effective == "camera-only" ? "On camera" : "On transformed face";
+            makeupState.ForeColor = active && engine != null && effective != null && effective != "bypass" ? Ui.Cyan : Ui.Muted;
+            makeupWarning.Visible = !swap;
+        }
+
+        private void DrawCosmetrixHeader()
+        {
+            makeupState = LookHeading("Makeup", FluxIcon.Makeup, masterId: "cosmetrix_enabled");
+            hints.SetToolTip(makeupState, "Turning makeup off keeps your preset and colors.");
+            var panel = new Panel { Width = RowWidth, Height = Ui.S(44), Tag = "reflow_row",
+                Margin = Padding.Empty, BackColor = Prism.Panel };
+            var lookLabel = new Label { Text = "Preset", Left = Ui.S(8), Width = Ui.S(56),
+                Height = panel.Height, TextAlign = ContentAlignment.MiddleLeft, Font = Ui.SmallStrong, ForeColor = Ui.Muted };
+            var looks = new FluxDropdown { AccessibleName = "Cosmetic look preset" };
             looks.Items.Add("Custom");
-            foreach (string name in Registry.PresetNames("cosmetrix")) looks.Items.Add(name);
+            var builtInLooks = Registry.PresetNames("cosmetrix");
+            looks.OptionLabel = item => Array.IndexOf(builtInLooks, (string)item) >= 0
+                ? FluxDropdown.OptionCaption((string)item) : (string)item;
+            foreach (string name in builtInLooks) looks.Items.Add(name);
             foreach (string name in CustomCosmetrixLooks()) looks.Items.Add(name);
             string detected = DetectCosmetrixLook();
             looks.SelectedItem = looks.Items.Contains(detected) ? detected : "Custom";
             looks.SelectionChangeCommitted += (s, e) => ApplyCosmetrixLook((string)looks.SelectedItem);
-            // All geometry scales: at high DPI the row reflows instead of
-            // truncating, and the explanation wraps to measured height.
-            int actionW = Ui.S(104), saveW = Ui.S(104), resetW = Ui.S(140), rowH = Ui.S(30), gap = Ui.S(6);
-            int row1Top = Ui.S(94), row2Top = row1Top + rowH + gap;
-            var save = new FluxButton { Text = "Save look", Icon = FluxIcon.Save,
-                Kind = FluxButtonKind.Secondary, Left = 1, Top = row1Top, Width = saveW, Height = rowH,
-                Font = Ui.ButtonSmall, BackColor = Ui.Obsidian, AccessibleName = "Save cosmetic look" };
-            save.Click += (s, e) => SaveCosmetrixLook();
-            var reset = new FluxButton { Text = "Reset cosmetics", Icon = FluxIcon.Reset,
-                Kind = FluxButtonKind.Ghost, Left = 1 + saveW + gap, Top = row1Top, Width = resetW, Height = rowH,
-                Font = Ui.ButtonSmall, BackColor = Ui.Obsidian, AccessibleName = "Reset cosmetics" };
-            reset.Click += (s, e) => ResetCosmetrix();
-            var export = new FluxButton { Text = "Export", Icon = FluxIcon.Save,
-                Kind = FluxButtonKind.Ghost, Left = Ui.S(149), Top = row2Top, Width = actionW, Height = rowH,
-                Font = Ui.ButtonSmall, BackColor = Ui.Obsidian, AccessibleName = "Export cosmetic look" };
-            export.Click += (s, e) => ExportCosmeticLook();
-            var import = new FluxButton { Text = "Import", Icon = FluxIcon.Save,
-                Kind = FluxButtonKind.Ghost, Left = Ui.S(236), Top = row2Top, Width = actionW, Height = rowH,
-                Font = Ui.ButtonSmall, BackColor = Ui.Obsidian, AccessibleName = "Import cosmetic look" };
-            import.Click += (s, e) => ImportCosmeticLook();
-            var note = new Label { Text = "Changes hot-reload into the live engine. Disable Identity Swap for explicit camera-only makeup.",
-                Left = 2, Top = row2Top + rowH + gap, Width = panel.Width - 4, Font = Ui.Small, AutoSize = true,
-                MaximumSize = new Size(Math.Max(Ui.S(120), panel.Width - 4), 0),
-                ForeColor = Ui.Muted, UseMnemonic = false, BackColor = Ui.Obsidian };
-            panel.Controls.Add(title); panel.Controls.Add(masterLabel); panel.Controls.Add(master);
-            panel.Controls.Add(lookLabel); panel.Controls.Add(looks);
-            panel.Controls.Add(save); panel.Controls.Add(reset);
-            panel.Controls.Add(export); panel.Controls.Add(import); panel.Controls.Add(note);
-            Action layoutActions = () => {
-                master.Left = panel.Width - Ui.S(43);
-                looks.Width = Math.Max(Ui.S(130), panel.Width - Ui.S(90));
-                // Right-anchor Export/Import; fixed-width Save/Reset stay
-                // left-aligned so nothing overlaps at any inspector width.
-                import.Left = panel.Width - actionW - Ui.S(4);
-                export.Left = import.Left - actionW - gap;
-                note.MaximumSize = new Size(Math.Max(Ui.S(120), panel.Width - 4), 0);
-                note.Width = panel.Width - 4;
-                panel.Height = note.Bottom + Ui.S(8);
+            panel.Controls.AddRange(new Control[] { lookLabel, looks });
+            Action arrange = () => {
+                looks.SetBounds(lookLabel.Right + Ui.S(8), Ui.S(6), panel.Width - lookLabel.Right - Ui.S(12), Ui.S(32));
             };
-            panel.Resize += (s, e) => layoutActions();
-            // Resize fires only on width changes; the panel's initial width is
-            // assigned before the handler exists, so run the anchor pass once.
-            layoutActions();
-            hints.SetToolTip(master, "Master COSMETRIX bypass. Off restores the underlying pipeline exactly.");
-            hints.SetToolTip(looks, "Apply a coherent cosmetic look without touching unrelated camera, morphology or restoration settings. 'Custom' means manual edits match no built-in or saved look.");
+            panel.Resize += (s, e) => arrange();
+            arrange();
+            right.Controls.Add(panel);
+            var save = new FluxButton { Text = "Save look", Icon = FluxIcon.Save,
+                Kind = FluxButtonKind.Secondary, AccessibleName = "Save cosmetic look" };
+            save.Click += (s, e) => SaveCosmetrixLook();
+            var reset = new FluxButton { Text = "Reset", Icon = FluxIcon.Reset,
+                Kind = FluxButtonKind.Ghost, AccessibleName = "Reset cosmetics" };
+            reset.Click += (s, e) => ResetCosmetrix();
+            var export = new FluxButton { Text = "Export", Kind = FluxButtonKind.Ghost, AccessibleName = "Export cosmetic look" };
+            export.Click += (s, e) => ExportCosmeticLook();
+            var import = new FluxButton { Text = "Import", Kind = FluxButtonKind.Ghost, AccessibleName = "Import cosmetic look" };
+            import.Click += (s, e) => ImportCosmeticLook();
+            LookActions(save, reset, import, export);
+            makeupWarning = new Label { Text = "Identity Swap is off. Camera-only makeup shows your real face.",
+                Font = Ui.BodyStrong, ForeColor = Ui.Warning, UseMnemonic = false, AutoSize = true,
+                MaximumSize = new Size(RowWidth - Ui.S(8), 0), Margin = new Padding(Ui.S(4)) };
+            right.Controls.Add(makeupWarning);
+            RefreshMakeupState();
+            ObserveLookEdits(panel, RefreshMakeupState);
+            hints.SetToolTip(looks, "Presets change makeup only. 'Custom' means no preset matches your edits.");
             hints.SetToolTip(save, "Save the current cosmetic settings as a named look in settings/looks.");
-            return panel;
         }
 
-        private void DrawMakeup(bool withHeader = true)
+        private void DrawMakeup()
         {
-            if (withHeader) right.Controls.Add(MakeCosmetrixHeader());
-            AddRefinementSection("Pipeline", Registry.ForGroup("Appearance", "Makeup"),
-                "Master enable and explicit camera-only makeup mode. Identity Swap remains enabled by default.");
+            var swapParam = Registry.Get("cosmetrix_identity_swap");
+            var swap = BuildParamControl(swapParam, Live(swapParam));
+            SpectrixAttachParameter(swap, swapParam.Id);
+            right.Controls.Add(swap);
+            var note = new Label { Text = "Turning this off shows your real face.", Font = Ui.Small,
+                ForeColor = Ui.Muted, UseMnemonic = false, AutoSize = true, Margin = new Padding(Ui.S(8), 0, 0, Ui.S(4)),
+                MaximumSize = new Size(RowWidth - Ui.S(8), 0) };
+            right.Controls.Add(note);
+            Action refresh = () => note.Visible = Profiles.GetBool(geometry, "cosmetrix_identity_swap");
+            refresh();
+            ObserveLookEdits(note, refresh);
             foreach (string group in Registry.GroupNames("Skin").Where(g => g.StartsWith("COSMETRIX ", StringComparison.Ordinal)))
                 AddRefinementSection(MakeupSectionName("Complexion", group), Registry.ForGroup("Skin", group), null);
             foreach (string group in Registry.GroupNames("Lips").Where(g => g.StartsWith("COSMETRIX ", StringComparison.Ordinal)))
@@ -451,89 +403,5 @@ namespace Fluxform
             return feature.Equals(family, StringComparison.OrdinalIgnoreCase) ? family : family + " · " + feature;
         }
 
-        private int ActiveCosmeticEffectCount()
-        {
-            int count = 0;
-            foreach (string id in CosmeticIds())
-            {
-                if (!id.EndsWith("_enabled", StringComparison.Ordinal) || id == "cosmetrix_enabled" ||
-                    id == "cosmetrix_identity_swap") continue;
-                if (Profiles.GetBool(geometry, id)) count++;
-            }
-            if (Profiles.GetInt(geometry, "complexion_redness_reduction") != 0) count++;
-            return count;
-        }
-
-        private void DrawMakeupSurface()
-        {
-            SurfaceHeading("Makeup design surface", "COSMETRIX is a final-geometry cosmetic compositor. It reuses the live facial mesh, renders locally, and never sends facial imagery off the machine.");
-            bool active = Profiles.GetBool(geometry, "cosmetrix_enabled");
-            bool swap = Profiles.GetBool(geometry, "cosmetrix_identity_swap");
-            string detectedLook = DetectCosmetrixLook();
-            SurfaceCard("PIPELINE MODE", !active ? "Bypassed — underlying output is unchanged." :
-                swap ? "Identity replacement + cosmetics" : "Explicit camera-only makeup", active ? Ui.Cyan : Ui.Muted);
-            SurfaceCard("ACTIVE EFFECTS", ActiveCosmeticEffectCount() + " cosmetic effect groups enabled\nLook: " + detectedLook,
-                ActiveCosmeticEffectCount() == 0 ? Ui.Muted : Ui.Gold);
-            SurfaceCard("TRACKING BEHAVIOR", "Low-confidence geometry fades cosmetics immediately and recovers over a short envelope. Mouth interiors, teeth and eye apertures are protected.", Ui.Rupture);
-            SurfaceCard("COMPARISON", "Use the master Makeup toggle in the inspector for a live before/after comparison. FLUXFORM intentionally keeps one authoritative preview rather than adding a competing video surface.", Ui.Cyan);
-
-            var heading = new Label { Text = "LOOK PRESETS", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 22, Margin = new Padding(0, 2, 0, 5), UseMnemonic = false };
-            workspaceContent.Controls.Add(heading);
-            foreach (string name in Registry.PresetNames("cosmetrix"))
-                workspaceContent.Controls.Add(MakeLookRow(name, false, detectedLook));
-            var saved = CustomCosmetrixLooks();
-            if (saved.Count != 0)
-            {
-                var savedHeading = new Label { Text = "SAVED LOOKS  ·  settings/looks", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                    Width = SurfaceWidth(), Height = 22, Margin = new Padding(0, 6, 0, 5), UseMnemonic = false };
-                workspaceContent.Controls.Add(savedHeading);
-                foreach (string name in saved)
-                    workspaceContent.Controls.Add(MakeLookRow(name, true, detectedLook));
-            }
-        }
-
-        private SelectablePanel MakeLookRow(string name, bool custom, string detectedLook)
-        {
-            string local = name;
-            bool selected = string.Equals(local, detectedLook, StringComparison.Ordinal);
-            var row = new SelectablePanel { Width = SurfaceWidth(), Height = 50,
-                Margin = new Padding(0, 0, 0, 6), BackColor = selected ? Ui.CarbonRaised : Ui.Carbon,
-                Cursor = Cursors.Hand, AccessibleName = local + (custom ? " saved cosmetic look" : " cosmetic look") };
-            int titleWidth = row.Width - 96 - (custom ? Ui.S(88) : 0);
-            var title = new Label { Text = local, Left = 13, Top = 8, Width = titleWidth,
-                Height = 20, Font = Ui.BodyStrong, ForeColor = selected ? Ui.Gold : Ui.Spectral,
-                UseMnemonic = false, BackColor = row.BackColor, AutoEllipsis = true };
-            row.Controls.Add(title);
-            Label delete = null;
-            if (custom)
-            {
-                var badge = new Label { Text = "SAVED", Left = 13, Top = 29, Width = 60,
-                    Height = 15, Font = Ui.MonoSmall, ForeColor = Ui.Cyan, UseMnemonic = false, BackColor = row.BackColor };
-                row.Controls.Add(badge);
-                delete = new Label { Text = "DELETE", Left = row.Width - 128, Top = 9, Width = 52,
-                    Height = 17, Font = Ui.MonoSmall, ForeColor = Ui.Rupture, TextAlign = ContentAlignment.MiddleRight,
-                    UseMnemonic = false, BackColor = row.BackColor, Cursor = Cursors.Hand, AccessibleName = "Delete " + local };
-                delete.Click += (s, e) => DeleteCosmetrixLook(local);
-                row.Controls.Add(delete);
-            }
-            var action = new Label { Text = "APPLY", Left = row.Width - 70, Top = 9, Width = 52,
-                Height = 17, Font = Ui.MonoSmall, ForeColor = Ui.Cyan, TextAlign = ContentAlignment.MiddleRight,
-                UseMnemonic = false, BackColor = row.BackColor };
-            row.Controls.Add(action);
-            row.Paint += (s, e) => {
-                using (var pen = new Pen(selected ? Ui.Gold : Ui.Structure, selected ? 1.5f : 1f))
-                    e.Graphics.DrawRectangle(pen, 0, 0, row.Width - 1, row.Height - 1);
-            };
-            row.Click += (s, e) => ApplyCosmetrixLook(local);
-            title.Click += (s, e) => ApplyCosmetrixLook(local);
-            action.Click += (s, e) => ApplyCosmetrixLook(local);
-            row.Resize += (s, e) => {
-                action.Left = row.Width - 70;
-                title.Width = row.Width - 96 - (custom ? Ui.S(88) : 0);
-                if (delete != null) delete.Left = row.Width - 128;
-            };
-            return row;
-        }
     }
 }

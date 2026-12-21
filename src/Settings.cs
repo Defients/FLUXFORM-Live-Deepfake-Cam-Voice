@@ -14,7 +14,8 @@ namespace Fluxform
     {
         private FluxDropdown Combo(string name)
         {
-            var box = new FluxDropdown { Width = Math.Min(262, Math.Max(220, RowWidth - 10)),
+            var box = new FluxDropdown { Width = Math.Max(Ui.S(180), RowWidth - 10),
+                Margin = new Padding(0, Ui.S(3), 0, Ui.S(8)),
                 AccessibleName = name };
             right.Controls.Add(box);
             return box;
@@ -58,9 +59,13 @@ namespace Fluxform
             return result;
         }
 
+        private bool initialDiscoveryAttempted, initialDiscoverySucceeded;
+        private int cameraDiscoverySerial;
+
         private async void Query(bool modes)
         {
             if (querying || engine != null) return;
+            if (!modes) { initialDiscoveryAttempted = true; initialDiscoverySucceeded = false; }
             querying = true;
             Buttons();
             Navigate(page);
@@ -100,6 +105,7 @@ namespace Fluxform
                     string[] errors = QueryItems<string>(result.Query, "backend_errors");
                     cameraNote = cameras.Count == 0 ? "No camera endpoints found." : "Choose a camera endpoint.";
                     if (errors.Length != 0) cameraNote += " Discovery unavailable for " + string.Join(", ", errors) + ".";
+                    initialDiscoverySucceeded = true;
                 }
             }
             catch (Exception error)
@@ -110,6 +116,7 @@ namespace Fluxform
             {
                 if (probe != null) { probe.Dispose(); probe = null; }
                 querying = false;
+                if (!modes) cameraDiscoverySerial++;
                 if (!closing) { Buttons(); Navigate(page); }
             }
         }
@@ -141,22 +148,22 @@ namespace Fluxform
         private void DrawPerformance()
         {
             var box = Combo("Capture preset");
-            box.Items.AddRange(new object[] { "Performance", "Balanced", "Fidelity", "Custom" });
+            box.Items.AddRange(new object[] { "Performance", "Balanced", "Quality", "Custom" });
             box.SelectedItem = preset;
             box.Enabled = engine == null;
             box.SelectionChangeCommitted += (s, e) => {
                 preset = (string)box.SelectedItem;
                 if (preset != "Custom")
                 {
-                    width = preset == "Fidelity" ? 1920 : 1280;
-                    height = preset == "Fidelity" ? 1080 : 720;
+                    width = preset == "Quality" ? 1920 : 1280;
+                    height = preset == "Quality" ? 1080 : 720;
                     fps = preset == "Performance" ? 60 : 30;
                 }
                 Remember();
                 BeginInvoke(new Action(() => Navigate(page)));
             };
             TextBlock(preset == "Performance" ? "720p at 60 FPS. Requires an advertised 60 FPS mode." :
-                preset == "Fidelity" ? "1080p at 30 FPS. Higher processing cost." :
+                preset == "Quality" ? "1080p at 30 FPS. Higher processing cost." :
                 preset == "Balanced" ? "720p at 30 FPS. Default camera request." : "Choose a mode advertised by your camera.", Theme.Ash);
             if (preset == "Custom")
             {
@@ -181,6 +188,7 @@ namespace Fluxform
             {
                 TextBlock("Worker priority", Theme.Ash);
                 var prio = Combo("Scheduler priority");
+                prio.OptionLabel = FluxDropdown.OptionCaption;
                 prio.Items.AddRange(new object[] { "normal", "above_normal", "high" });
                 prio.SelectedItem = schedulerPriority;
                 prio.Enabled = engine == null;
@@ -189,8 +197,9 @@ namespace Fluxform
                     Remember();
                 };
                 TextBlock("Worker CPU affinity", Theme.Ash);
-                TextBox affinityInput = null;
+                FluxTextBox affinityInput = null;
                 var aff = Combo("CPU affinity preset");
+                aff.OptionLabel = FluxDropdown.OptionCaption;
                 aff.Items.AddRange(new object[] { "os", "unleashed", "first_8", "first_16", "0xFF", "0xFFFF", "0xFFFFFF" });
                 if (!aff.Items.Contains(schedulerAffinity)) aff.Items.Add(schedulerAffinity);
                 aff.SelectedItem = schedulerAffinity;
@@ -210,11 +219,11 @@ namespace Fluxform
                     Remember();
                 };
                 TextBlock("Custom affinity mask (editable; validated before saving)", Theme.Ash);
-                affinityInput = new TextBox { Width = 262, Text = schedulerAffinity,
+                affinityInput = new FluxTextBox { Width = 262, Text = schedulerAffinity,
                     BackColor = Theme.Graphite, ForeColor = Theme.Ivory,
-                    BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Custom CPU affinity hex mask",
+                    BorderStyle = BorderStyle.None, AccessibleName = "Custom CPU affinity hex mask",
                     Enabled = engine == null };
-                right.Controls.Add(affinityInput);
+                right.Controls.Add(new FluxInputWell(affinityInput));
                 Action commitAffinity = () => {
                     string validationError;
                     string normalized = NormalizeAffinityMask(affinityInput.Text, out validationError);
@@ -241,6 +250,7 @@ namespace Fluxform
             }
             TextBlock("Compositor", Theme.Gold);
             var comp = Combo("Compositor mode");
+            comp.OptionLabel = FluxDropdown.OptionCaption;
             comp.Items.AddRange(new object[] { "full", "roi_bucket" });
             comp.SelectedItem = compositorMode;
             comp.Enabled = engine == null;
@@ -249,24 +259,11 @@ namespace Fluxform
                 Remember();
             };
             TextBlock(engine == null ?
-                "Scheduler and compositor apply on next start. UNLEASHED Parity runs the worker at high priority pinned to the first 16 logical CPUs. Realtime is never allowed." :
+                "Scheduler and compositor changes take effect next start. UNLEASHED Parity uses high priority on the first 16 logical CPUs. Realtime is blocked." :
                 "Scheduler and compositor apply on next start.", Theme.Ash);
-            TextBlock("Interface motion", Theme.Gold);
-            var motion = Combo("Interface motion");
-            motion.Items.AddRange(new object[] { "Living", "Reduced", "Static" });
-            motion.SelectedItem = Motion.Mode.ToString();
-            motion.SelectionChangeCommitted += (s, e) => {
-                MotionMode selectedMotion;
-                if (Enum.TryParse((string)motion.SelectedItem, out selectedMotion))
-                {
-                    Motion.ApplyMode(selectedMotion);
-                    Remember();
-                }
-            };
-            TextBlock("Living is the full instrument language; Reduced shortens and simplifies movement; Static renders the same materials with animation removed. The first launch follows the Windows reduced-motion accessibility preference.", Theme.Ash);
             // Shared live state — the same control also lives on the Skin tab.
             DrawGpenBlend();
-            TextBlock(engine == null ? "Capture mode applies on next start. GPEN blend can also be tuned live while replacing." :
+            TextBlock(engine == null ? "Capture mode changes on next start. Adjust GPEN blend live during replacement." :
                 synthetic ? "GPEN blend is unavailable in the synthetic demo." :
                 "GPEN blend hot-reloads live — no engine restart required.", Theme.Ash);
             TextBlock("NVIDIA inventory at discovery", Theme.Gold);
@@ -287,47 +284,52 @@ namespace Fluxform
 
         private static string OutputPolicyText(OutputPolicy policy)
         {
-            return policy == OutputPolicy.Passthrough ? "Live Camera" : policy.ToString();
+            return policy == OutputPolicy.Passthrough ? "Live Camera" :
+                policy == OutputPolicy.Adaptive ? "Adaptive Live" : policy.ToString();
         }
 
         private static OutputPolicy OutputPolicyFromText(string text)
         {
             return text == "Live Camera" ? OutputPolicy.Passthrough :
+                text == "Adaptive Live" ? OutputPolicy.Adaptive :
                 (OutputPolicy)Enum.Parse(typeof(OutputPolicy), text);
         }
 
         private void DrawOutput()
         {
-            TextBlock("Use Window Capture in OBS and select FLUXFORM Clean Output. OBS Virtual Camera is optional.", Theme.Ash);
+            TextBlock("In OBS, choose Window Capture → FLUXFORM Clean Output. OBS Virtual Camera is optional.", Theme.Ash);
             Add("Open clean output", OpenOutput).Kind = FluxButtonKind.Accent;
             Toggle("Mirror Studio preview", preview.Mirror, v => preview.Mirror = v);
             Toggle("Native-size Studio preview", preview.NativeSize, v => { preview.NativeSize = v; RefreshContextChips(); });
-            TextBlock("Output policy", Theme.Gold);
+            SectionBlock("Output policy");
             var policy = Combo("Output policy");
-            policy.Items.AddRange(new object[] { "Strict", "Balanced", "Continuity", "Persistent", "Live Camera" });
+            policy.Items.AddRange(new object[] { "Strict", "Balanced", "Continuity", "Persistent", "Adaptive Live", "Live Camera" });
             policy.SelectedItem = OutputPolicyText(outputPolicy);
             policy.SelectionChangeCommitted += (s, e) => {
+                CompleteTip("adaptive_live");
                 ApplyOutputPolicy(OutputPolicyFromText((string)policy.SelectedItem), continuityHoldMs);
                 Remember();
                 BeginInvoke(new Action(() => Navigate(page)));
             };
             TextBlock(
                 outputPolicy == OutputPolicy.Strict ?
-                    "Strict privacy: immediate blackout on any tracking loss — zero hold, absolute 300 ms maximum frame age." :
+                    "Strict privacy blacks out immediately on tracking loss. Maximum frame age is 300 ms." :
                 outputPolicy == OutputPolicy.Continuity ?
-                    "Continuity (explicit opt-in): holds the last verified transformed frame up to the configured hold. This intentionally relaxes the 300 ms freshness invariant for that frame only." :
+                    "Continuity holds the last verified frame during tracking loss or camera stalls for the set duration, even beyond 300 ms." :
                 outputPolicy == OutputPolicy.Persistent ?
-                    "Persistent hold (explicit opt-in): keeps the last verified transformed frame during tracking loss until tracking recovers or a hard privacy/error state clears it. Startup still requires a first verified frame." :
+                    "Persistent requires a verified first frame. On tracking loss or camera stalls, it holds the last verified frame indefinitely until recovery, a privacy cut or a hard error." :
+                outputPolicy == OutputPolicy.Adaptive ?
+                    "After the first verified frame, video stays live when no face is detected. An unverified face holds the last frame. Camera loss, worker errors and avatar failures turn output black.\n\nA missed face can expose the real camera image. Choose Persistent to prevent this." :
                 outputPolicy == OutputPolicy.Passthrough ?
                     "Live Camera (explicit opt-in): during tracking loss, shows the live unmodified camera image so the stream keeps acting normal. This can reveal your real camera image; stale frames, camera loss, worker errors and avatar failures still black out." :
-                    "Balanced (recommended): briefly holds the last verified transformed frame during transient tracking loss, strictly capped at 300 ms total frame age from capture.",
+                    "Balanced holds the last verified frame on tracking loss for up to 300 ms from capture.",
                 Theme.Ash);
             if (outputPolicy == OutputPolicy.Continuity)
             {
                 TextBlock("Continuity hold (0–1500 ms)", Theme.Ivory);
                 var hold = new PrecisionControl("continuity_hold", "Continuity hold (ms)",
                     0, 1500, continuityHoldMs, 750, 0,
-                    "Continuity policy only: how long the last verified frame may persist during tracking loss.") {
+                    "Continuity only. Set the hold duration for tracking loss and camera stalls.") {
                     Width = Math.Max(240, RowWidth - 12) };
                 hold.ValueCommitted += (key, number) => {
                     ApplyOutputPolicy(outputPolicy, (int)Math.Round(number));
@@ -344,25 +346,42 @@ namespace Fluxform
             }
             Toggle("Blackout during appearance edits (strict)", strictApplyBlackout,
                 v => strictApplyBlackout = v);
-            TextBlock("Double-click the clean window for fullscreen. Esc restores it.", Theme.Ash);
-            TextBlock("The clean window displays verified transformed frames or black unless Live Camera is explicitly selected; that policy can show the unmodified camera image during tracking loss. Disclose transformed video to viewers.", Theme.Ash);
+            SectionBlock("Virtual camera");
+            Toggle("FLUXFORM Camera device", virtualCameraEnabled, v => {
+                virtualCameraEnabled = v;
+                VirtualCameraProbe.PreferenceEnabled = v;
+                Remember();
+                ApplyVirtualCameraToggle();
+            });
+            string cameraDriverCopy = VirtualCameraProbe.DriverInstalled ?
+                "Driver installed. While FLUXFORM runs, camera apps can use the same video and privacy policy as clean output, including any live camera images.\n\nRepair the driver if the camera is missing or an update changes the driver." :
+                "The FLUXFORM Camera driver is not installed on this machine. The one-time elevated driver install is required before this device can appear; the toggle is remembered and takes effect once the driver exists.";
+            string cameraHostFailure = VirtualCameraProbe.Enabled && virtualCameraSink != null ? virtualCameraSink.Failure : null;
+            if (VirtualCameraProbe.DriverInstalled && !string.IsNullOrEmpty(cameraHostFailure))
+                cameraDriverCopy += "\nCurrent host status: " + cameraHostFailure + " — retrying automatically while the device is enabled.";
+            TextBlock(cameraDriverCopy, Theme.Ash);
+            if (!VirtualCameraProbe.DriverInstalled)
+                Add("Install camera driver (one-time, elevated)", InstallVirtualCameraDriver, true);
+            else
+                Add("Repair/update camera driver (elevated)", InstallVirtualCameraDriver, true);
         }
 
         private void Toggle(string title, bool value, Action<bool> change)
         {
-            var row = new Panel { Width = Math.Max(240, RowWidth - 8), Height = 38,
-                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, 4) };
+            var row = new FluxPanel { Width = Math.Max(Ui.S(240), RowWidth - Ui.S(8)), Height = Ui.S(38),
+                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, Ui.S(4)) };
             row.Paint += (s, e) => {
-                using (var pen = new Pen(Ui.StructureSoft, 1))
-                    e.Graphics.DrawLine(pen, 0, row.Height - 1, row.Width, row.Height - 1);
+                // Paint the divider in the same buffer as the row background.
+                using (var brush = new SolidBrush(Ui.StructureSoft))
+                    e.Graphics.FillRectangle(brush, 0, row.ClientSize.Height - 1, row.ClientSize.Width, 1);
             };
-            var label = new Label { Text = title, Left = 0, Top = 8, Width = row.Width - 52,
-                Height = 22, Font = Ui.Body, ForeColor = Ui.Spectral, UseMnemonic = false, AutoEllipsis = true };
-            var box = new FluxToggle { Left = row.Width - 44, Top = 8, Checked = value, AccessibleName = title };
+            var label = new Label { Text = title, Left = 0, Top = Ui.S(8), Width = row.Width - Ui.S(52),
+                Height = Ui.S(22), Font = Ui.Body, ForeColor = Ui.Spectral, UseMnemonic = false, AutoEllipsis = true };
+            var box = new FluxToggle { Left = row.Width - Ui.S(44), Top = (row.Height - Ui.S(20)) / 2, Checked = value, AccessibleName = title };
             box.CheckedChanged += (s, e) => { change(box.Checked); preview.Invalidate(); };
             row.Controls.Add(label);
             row.Controls.Add(box);
-            row.Resize += (s, e) => { label.Width = row.Width - 52; box.Left = row.Width - 44; };
+            row.Resize += (s, e) => { label.Width = row.Width - Ui.S(52); box.Left = row.Width - Ui.S(44); };
             right.Controls.Add(row);
         }
 
@@ -372,7 +391,7 @@ namespace Fluxform
             DrawDependencies();
             TextBlock("Portable runtime", Theme.Gold);
             TextBlock(validationHealthy ? "Validated. Global Python, Conda and development folders are not used." :
-                "Validation runs automatically at launch. Use validation again after repair or a manual override.", Theme.Ash);
+                "Checks run at launch. Run again after repairs or manual overrides.", Theme.Ash);
             Add("Validate portable runtime", ValidatePortableInteractive, idle);
             Add("Repair portable runtime", RepairPortable, idle);
             Add("Open diagnostics folder", OpenDiagnostics, true);
@@ -380,8 +399,8 @@ namespace Fluxform
             TextBlock("Development and troubleshooting overrides", Theme.Violet);
             Add("Override Python executable", () => Pick("Python executable|python.exe", value => python = value), idle);
             Add("Override DOT package folder", () => {
-                using (var dialog = new FolderBrowserDialog { Description = "Select a DOT src\\dot folder for development only",
-                    ShowNewFolderButton = false, SelectedPath = Directory.Exists(source) ? source : "" })
+                using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Folder) { Description = "Select a DOT src\\dot folder for development only",
+                    SelectedPath = Directory.Exists(source) ? source : "" })
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                     {
                         source = dialog.SelectedPath;
@@ -389,8 +408,8 @@ namespace Fluxform
                     }
             }, idle);
             Add("Override FLUXREFINE RC3 folder", () => {
-                using (var dialog = new FolderBrowserDialog { Description = "Select a FLUXREFINE RC3 folder for development only",
-                    ShowNewFolderButton = false, SelectedPath = Directory.Exists(rc3) ? rc3 : "" })
+                using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Folder) { Description = "Select a FLUXREFINE RC3 folder for development only",
+                    SelectedPath = Directory.Exists(rc3) ? rc3 : "" })
                     if (dialog.ShowDialog(this) == DialogResult.OK)
                     {
                         rc3 = dialog.SelectedPath;
@@ -405,7 +424,7 @@ namespace Fluxform
 
         private void Pick(string filter, Action<string> use)
         {
-            using (var dialog = new OpenFileDialog { Filter = filter, RestoreDirectory = true })
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) { Filter = filter })
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     use(dialog.FileName);
@@ -457,28 +476,25 @@ namespace Fluxform
             }
         }
 
+        private void DrawUpdateSettings()
+        {
+            Toggle("Check for updates on launch", updateCheckAutomatic, v => {
+                updateCheckAutomatic = v;
+                Remember();
+            });
+            TextBlock(updateStatusText + (updateCheckedUtc.HasValue ? "  Checked " + updateCheckedUtc.Value.ToString("yyyy-MM-dd HH:mm") + " UTC." : ""), updateAvailable == null ? Theme.Ash : Theme.Cyan);
+            TextBlock("The check downloads only the small release manifest from the GitHub Releases endpoint. No identity, settings, usage or machine data is sent. Payloads are never downloaded or installed automatically; an update starts only after explicit confirmation.", Theme.Ash);
+            Add("Check for updates", () => BeginUpdateCheck(true), !updateCheckInProgress && !updateLaunchInProgress);
+            if (updateAvailable != null)
+                Add("Update to FLUXFORM " + updateAvailable.Version, BeginUpdateInstall, !updateLaunchInProgress).Kind = FluxButtonKind.Accent;
+        }
+
         private void DrawAbout()
         {
-            var brandArt = new Panel { Width = Math.Max(180, RowWidth - 10), Height = 180,
-                Margin = new Padding(0, 2, 0, 10), BackColor = Ui.Carbon };
-            brandArt.Paint += (s, e) => {
-                using (var path = Ui.CutPanel(new Rectangle(0, 0, brandArt.Width - 1, brandArt.Height - 1), 13))
-                {
-                    var state = e.Graphics.Save();
-                    e.Graphics.SetClip(path);
-                    BrandAssets.DrawArtwork(e.Graphics, brandArt.ClientRectangle);
-                    e.Graphics.Restore(state);
-                    Ui.StrokePath(e.Graphics, path, Ui.Structure, 1);
-                }
-            };
-            right.Controls.Add(brandArt);
-            TextBlock("FLUXFORM", Theme.Gold, 17);
-            TextBlock("Real-Time Virtual Appearance Engine", Theme.Ivory);
-            TextBlock("PORTAL " + Version + "  •  Private RC3 integration", Theme.Ash);
+            SectionBlock("Credits and licenses");
             TextBlock("Created and maintained by Deffy Pyah Urz", Theme.Ivory);
-            Add("deffy.me", () => Process.Start(new ProcessStartInfo("https://deffy.me") { UseShellExecute = true }));
-            TextBlock("CORRUPTURE™ Design System", Theme.Violet);
-            TextBlock("Upstream DOT by Sensity B.V. The local runtime uses CAMTRIX, NEOTRIX, OpenCV, NumPy, PyYAML and MediaPipe.", Theme.Ash);
+            TextBlock("Upstream DOT by Sensity B.V. Includes OpenCV, NumPy, PyYAML and MediaPipe.", Theme.Ash);
+            Add("Third-party notices", () => OpenTextDocument("Third-party notices", Path.Combine(root, "THIRD-PARTY.txt")));
             TextBlock("See the included notices for licensing status. Use consented input and disclose synthetic media.", Theme.Ash);
         }
 
@@ -503,7 +519,7 @@ namespace Fluxform
         {
             if (metrics == null) return "Start a session to collect metrics.";
             var lines = new List<string>();
-            lines.Add("FLUXFORM HEARTLINK  •  session diagnostics");
+            lines.Add("FLUXFORM  •  session diagnostics");
             lines.Add("");
             lines.Add("THROUGHPUT");
             lines.Add("  Capture arrivals / interval / distinct   " + Metric("capture") + " / " +
@@ -529,9 +545,9 @@ namespace Fluxform
                 Metric("input_age_p95"));
             lines.Add("  Processing mean / P95                    " + Metric("mean") + " / " +
                 Metric("processing_p95"));
-            lines.Add("  SimSwap / GPEN / OCULATRIX               " + Metric("simswap_mean") + " / " +
+            lines.Add("  SimSwap / GPEN / Eye effects               " + Metric("simswap_mean") + " / " +
                 Metric("gpen_mean") + " / " + Metric("ocular_mean"));
-            lines.Add("  Composite / NEOTRIX geom / look / shadow " + Metric("composite_mean") + " / " +
+            lines.Add("  Composite / Face shape geom / look / shadow " + Metric("composite_mean") + " / " +
                 Metric("neotrix_geom_mean") + " / " + Metric("neotrix_look_mean") + " / " + Metric("shadow_mean"));
             lines.Add("  SHM write / copy / bitmap update         " + Metric("shm_write_mean_ms") + " / " +
                 Metric("shm_copy_mean_ms") + " / " + Metric("bitmap_update_mean_ms"));
@@ -554,6 +570,23 @@ namespace Fluxform
             lines.Add("  Residency audits / resident returns      " + Metric("residency_audit_calls") + " / " +
                 Metric("residency_resident_returned"));
             lines.Add("  Last rejected command                    " + DiagValue("last_rejected_command"));
+            lines.Add("");
+            lines.Add("INTEGRITY & EXPRESSION  (observe-only — these never gate or hold output)");
+            lines.Add("  Identity similarity last / EMA           " + MetricFine("witness_similarity") + " / " +
+                MetricFine("witness_similarity_ema") + "  (ArcFace vs. chosen identity, not a verdict)");
+            lines.Add("  Witness samples / errors / cost          " + DiagValue("witness_samples") + " / " +
+                DiagValue("witness_errors") + " / " + Metric("witness_mean") + " ms every " +
+                DiagValue("witness_cadence") + " frames");
+            lines.Add("  Mouth aperture in / out (EMA)            " + MetricFine("expr_input_open_ema") + " / " +
+                MetricFine("expr_output_open_ema") +
+                (metrics.ContainsKey("expr_output_open_ema") && metrics["expr_output_open_ema"] == null
+                    ? "  (output null while mouth/eye refinement is off)" : ""));
+            lines.Add("  Expression transfer ratio                " + MetricFine("expr_transfer_open") +
+                "  (1.0 = output mouth tracks input; lower = flattened)");
+            lines.Add("  Eye / brow input (EMA)                   " + MetricFine("expr_input_eye_ema") + " / " +
+                MetricFine("expr_input_brow_ema"));
+            lines.Add("  Stabilizer strain EMA / window max       " + MetricFine("stab_strain_t_ema") + " / " +
+                MetricFine("stab_strain_t_max") + "  crop px (legitimate fast motion also strains)");
             lines.Add("");
             lines.Add("RESOURCES & EXECUTION PROFILE");
             lines.Add("  GPU util / VRAM                          " + DiagValue("gpu_percent") + " % / " +
@@ -603,9 +636,9 @@ namespace Fluxform
 
         private void ExportDiagnostics()
         {
-            using (var dialog = new SaveFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) {
                 Title = "Export session metrics",
-                Filter = "JSON|*.json", FileName = "fluxform-metrics.json", RestoreDirectory = true })
+                Filter = "JSON|*.json", FileName = "fluxform-metrics.json" })
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     var payload = new Dictionary<string, object> {

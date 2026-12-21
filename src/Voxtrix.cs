@@ -30,6 +30,10 @@ namespace Fluxform
             public double RmsMix = 0.5;
             public double Threshold = -60.0;
             public int F0Method = 0;
+            // Operator opt-in session state (never identity-authored): blocks
+            // the host-side classifier proves voice-free may pass through
+            // unconverted. False = every block converts (fail-closed default).
+            public bool AmbientPassthrough = false;
         }
 
         internal sealed class Telemetry
@@ -66,8 +70,62 @@ namespace Fluxform
             public bool MonitorEnabled;
             public bool MonitorMuted;
             public double VoiceLatencyMs = -1.0; // -1 = unavailable (not ready)
+            public string PrewarmState = "none";      // none/loading/ready/failed/stopped
+            public int PrewarmLoadStep;
+            public string PrewarmLoadDetail = "";
+            public bool PrewarmAdopted;
             public long WorkerRestarts;
+            public bool AmbientEnabled;
+            public bool AmbientOpen;
+            public double AmbientProb;
+            public long AmbientPassedBlocks;
+            // SIGNALTRUTH pump measurements (null when the host predates the
+            // forwarding). Snapshots carry no PCM — levels, counts, timings.
+            public TruthSnapshot Truth;
+            // Calibration lifecycle: typed progress fields for the wizard
+            // chrome, raw result document for the details — the result is a
+            // diagnostic payload, not an interaction contract.
+            public string CalibState = "idle";
+            public double CalibCapturedS, CalibTargetS;
+            public int CalibStep;
+            public string CalibError;
+            public Dictionary<string, object> CalibResult;
+            // OPUSCOPE codec-preview health, monitor-path only.
+            public string CodecStatus = "disabled";
+            public long CodecInputDrops, CodecOutputDrops, CodecErrors;
+            public double CodecKbps = -1.0, CodecDelayMs = -1.0;
             public DateTime ReceivedUtc = DateTime.UtcNow;
+        }
+
+        // One metered point in the pump's signal chain. Counts are cumulative
+        // since the engine (re)started; levels describe the most recent block.
+        internal sealed class TruthStage
+        {
+            public double PeakDb = -120.0, PeakHoldDb = -120.0, RmsDb = -120.0;
+            public long Samples, OverRange, FullScale, Nonfinite, LongestFullScaleRun;
+        }
+
+        // One timed pipeline stage. Percentiles come from the host's bounded
+        // histogram, so they are quantized to bucket edges — honest for
+        // regression alarms, not a substitute for profiling.
+        internal sealed class TruthTiming
+        {
+            public long Samples, P50Us, P95Us, P99Us, MaxUs;
+        }
+
+        // Stage/timer ordering mirrors voxtrix native signaltruth.rs exactly.
+        // The two tables must stay in sync with the Rust constants.
+        internal sealed class TruthSnapshot
+        {
+            public static readonly string[] StageNames = {
+                "capture", "raw", "acoustic", "baseline", "mastered", "endpoint", "device", "monitor", "remote" };
+            public static readonly string[] TimerNames = {
+                "input", "acoustic dsp", "mastering", "environment", "mix protection", "output", "monitor", "total", "scheduling gap" };
+            public TruthStage[] Stages = new TruthStage[0];
+            public TruthTiming[] Timings = new TruthTiming[0];
+            public long MainStagingDrops, MonitorStagingDrops, CommandDrops, MainStaged, MonitorStaged;
+            public string InputFormat = "unknown", OutputFormat = "unknown", MonitorFormat = "unknown";
+            public double CompressorDb, DeesserDb, DetectorDb, GuardDb;
         }
 
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
@@ -85,7 +143,16 @@ namespace Fluxform
 
         public bool IsRunning
         {
-            get { return child != null && !child.HasExited; }
+            get
+            {
+                // child is field-assigned before Start() runs, and Dispose() can
+                // release the handle concurrently; HasExited throws in both
+                // states, and both truthfully mean "not running" here.
+                Process snapshot = child;
+                if (snapshot == null) return false;
+                try { return !snapshot.HasExited; }
+                catch (InvalidOperationException) { return false; }
+            }
         }
 
         public string[] Diagnostics
@@ -97,7 +164,7 @@ namespace Fluxform
         // hidden window, redirected stdio, stderr captured into a small tail.
         public void Start(string hostExePath)
         {
-            if (IsRunning) throw new InvalidOperationException("VOXTRIX host already running.");
+            if (IsRunning) throw new InvalidOperationException("Voice host already running.");
             if (!File.Exists(hostExePath)) throw new FileNotFoundException("voxtrix-host.exe not found.", hostExePath);
             stopping = false;
             ProcessStartInfo start = new ProcessStartInfo
@@ -114,7 +181,7 @@ namespace Fluxform
             try
             {
                 if (!child.Start())
-                    throw new InvalidOperationException("The VOXTRIX host process did not start.");
+                    throw new InvalidOperationException("The Voice host process did not start.");
                 child.ErrorDataReceived += ReadDiagnostic;
                 child.BeginErrorReadLine();
                 reader = Task.Run((Action)Read);
@@ -202,6 +269,18 @@ namespace Fluxform
                 if (n.ContainsKey("load_step")) t.NeuralLoadStep = Convert.ToInt32(n["load_step"]);
                 if (n.ContainsKey("load_steps")) t.NeuralLoadSteps = Math.Max(1, Convert.ToInt32(n["load_steps"]));
                 if (n.ContainsKey("load_detail") && n["load_detail"] != null) t.NeuralLoadDetail = Convert.ToString(n["load_detail"]);
+                if (n.ContainsKey("ambient_enabled")) t.AmbientEnabled = Convert.ToBoolean(n["ambient_enabled"]);
+                if (n.ContainsKey("ambient_open")) t.AmbientOpen = Convert.ToBoolean(n["ambient_open"]);
+                if (n.ContainsKey("ambient_prob")) t.AmbientProb = Convert.ToDouble(n["ambient_prob"]);
+                if (n.ContainsKey("ambient_passed_blocks")) t.AmbientPassedBlocks = Convert.ToInt64(n["ambient_passed_blocks"]);
+            }
+            if (m.ContainsKey("prewarm") && m["prewarm"] is Dictionary<string, object>)
+            {
+                Dictionary<string, object> pw = (Dictionary<string, object>)m["prewarm"];
+                if (pw.ContainsKey("state")) t.PrewarmState = Convert.ToString(pw["state"]);
+                if (pw.ContainsKey("load_step")) t.PrewarmLoadStep = Convert.ToInt32(pw["load_step"]);
+                if (pw.ContainsKey("load_detail") && pw["load_detail"] != null) t.PrewarmLoadDetail = Convert.ToString(pw["load_detail"]);
+                if (pw.ContainsKey("adopted")) t.PrewarmAdopted = Convert.ToBoolean(pw["adopted"]);
             }
             if (m.ContainsKey("input_rms_db")) t.InputRmsDb = Convert.ToDouble(m["input_rms_db"]);
             if (m.ContainsKey("output_rms_db")) t.OutputRmsDb = Convert.ToDouble(m["output_rms_db"]);
@@ -226,12 +305,88 @@ namespace Fluxform
                 if (mon.ContainsKey("enabled")) t.MonitorEnabled = Convert.ToBoolean(mon["enabled"]);
                 if (mon.ContainsKey("muted")) t.MonitorMuted = Convert.ToBoolean(mon["muted"]);
             }
+            if (m.ContainsKey("signaltruth") && m["signaltruth"] is Dictionary<string, object>)
+                t.Truth = ParseTruth((Dictionary<string, object>)m["signaltruth"]);
+            if (m.ContainsKey("opuscope") && m["opuscope"] is Dictionary<string, object>)
+            {
+                Dictionary<string, object> scope = (Dictionary<string, object>)m["opuscope"];
+                if (scope.ContainsKey("status")) t.CodecStatus = Convert.ToString(scope["status"]);
+                if (scope.ContainsKey("input_drops")) t.CodecInputDrops = Convert.ToInt64(scope["input_drops"]);
+                if (scope.ContainsKey("output_drops")) t.CodecOutputDrops = Convert.ToInt64(scope["output_drops"]);
+                if (scope.ContainsKey("errors")) t.CodecErrors = Convert.ToInt64(scope["errors"]);
+                if (scope.ContainsKey("actual_kbps") && scope["actual_kbps"] != null) t.CodecKbps = Convert.ToDouble(scope["actual_kbps"]);
+                if (scope.ContainsKey("codec_delay_ms") && scope["codec_delay_ms"] != null) t.CodecDelayMs = Convert.ToDouble(scope["codec_delay_ms"]);
+            }
+            if (m.ContainsKey("calibration") && m["calibration"] is Dictionary<string, object>)
+            {
+                Dictionary<string, object> cal = (Dictionary<string, object>)m["calibration"];
+                if (cal.ContainsKey("state")) t.CalibState = Convert.ToString(cal["state"]);
+                if (cal.ContainsKey("captured_s")) t.CalibCapturedS = Convert.ToDouble(cal["captured_s"]);
+                if (cal.ContainsKey("target_s")) t.CalibTargetS = Convert.ToDouble(cal["target_s"]);
+                if (cal.ContainsKey("step")) t.CalibStep = Convert.ToInt32(cal["step"]);
+                t.CalibError = cal.ContainsKey("error") && cal["error"] != null ? Convert.ToString(cal["error"]) : null;
+                t.CalibResult = cal.ContainsKey("result") && cal["result"] is Dictionary<string, object>
+                    ? (Dictionary<string, object>)cal["result"] : null;
+            }
             return t;
+        }
+
+        private static TruthSnapshot ParseTruth(Dictionary<string, object> s)
+        {
+            var truth = new TruthSnapshot();
+            if (s.ContainsKey("main_staging_drops")) truth.MainStagingDrops = Convert.ToInt64(s["main_staging_drops"]);
+            if (s.ContainsKey("monitor_staging_drops")) truth.MonitorStagingDrops = Convert.ToInt64(s["monitor_staging_drops"]);
+            if (s.ContainsKey("command_drops")) truth.CommandDrops = Convert.ToInt64(s["command_drops"]);
+            if (s.ContainsKey("main_staged")) truth.MainStaged = Convert.ToInt64(s["main_staged"]);
+            if (s.ContainsKey("monitor_staged")) truth.MonitorStaged = Convert.ToInt64(s["monitor_staged"]);
+            if (s.ContainsKey("input_format")) truth.InputFormat = Convert.ToString(s["input_format"]);
+            if (s.ContainsKey("output_format")) truth.OutputFormat = Convert.ToString(s["output_format"]);
+            if (s.ContainsKey("monitor_format")) truth.MonitorFormat = Convert.ToString(s["monitor_format"]);
+            if (s.ContainsKey("compressor_db")) truth.CompressorDb = Convert.ToDouble(s["compressor_db"]);
+            if (s.ContainsKey("deesser_db")) truth.DeesserDb = Convert.ToDouble(s["deesser_db"]);
+            if (s.ContainsKey("detector_db")) truth.DetectorDb = Convert.ToDouble(s["detector_db"]);
+            if (s.ContainsKey("guard_db")) truth.GuardDb = Convert.ToDouble(s["guard_db"]);
+            var stages = new System.Collections.Generic.List<TruthStage>();
+            System.Collections.IEnumerable signalRows = s.ContainsKey("signals") ? s["signals"] as System.Collections.IEnumerable : null;
+            if (signalRows != null)
+                foreach (object row in signalRows)
+                {
+                    Dictionary<string, object> d = row as Dictionary<string, object>;
+                    if (d == null) continue;
+                    var stage = new TruthStage();
+                    if (d.ContainsKey("peak_db")) stage.PeakDb = Convert.ToDouble(d["peak_db"]);
+                    if (d.ContainsKey("peak_hold_db")) stage.PeakHoldDb = Convert.ToDouble(d["peak_hold_db"]);
+                    if (d.ContainsKey("rms_db")) stage.RmsDb = Convert.ToDouble(d["rms_db"]);
+                    if (d.ContainsKey("samples")) stage.Samples = Convert.ToInt64(d["samples"]);
+                    if (d.ContainsKey("over_range")) stage.OverRange = Convert.ToInt64(d["over_range"]);
+                    if (d.ContainsKey("full_scale")) stage.FullScale = Convert.ToInt64(d["full_scale"]);
+                    if (d.ContainsKey("nonfinite")) stage.Nonfinite = Convert.ToInt64(d["nonfinite"]);
+                    if (d.ContainsKey("longest_full_scale_run")) stage.LongestFullScaleRun = Convert.ToInt64(d["longest_full_scale_run"]);
+                    stages.Add(stage);
+                }
+            truth.Stages = stages.ToArray();
+            var timings = new System.Collections.Generic.List<TruthTiming>();
+            System.Collections.IEnumerable timingRows = s.ContainsKey("timings") ? s["timings"] as System.Collections.IEnumerable : null;
+            if (timingRows != null)
+                foreach (object row in timingRows)
+                {
+                    Dictionary<string, object> d = row as Dictionary<string, object>;
+                    if (d == null) continue;
+                    var timing = new TruthTiming();
+                    if (d.ContainsKey("samples")) timing.Samples = Convert.ToInt64(d["samples"]);
+                    if (d.ContainsKey("p50_us")) timing.P50Us = Convert.ToInt64(d["p50_us"]);
+                    if (d.ContainsKey("p95_us")) timing.P95Us = Convert.ToInt64(d["p95_us"]);
+                    if (d.ContainsKey("p99_us")) timing.P99Us = Convert.ToInt64(d["p99_us"]);
+                    if (d.ContainsKey("max_us")) timing.MaxUs = Convert.ToInt64(d["max_us"]);
+                    timings.Add(timing);
+                }
+            truth.Timings = timings.ToArray();
+            return truth;
         }
 
         private void Send(Dictionary<string, object> message)
         {
-            if (!IsRunning) throw new InvalidOperationException("VOXTRIX host is not running.");
+            if (!IsRunning) throw new InvalidOperationException("Voice host is not running.");
             lock (writeLock)
             {
                 child.StandardInput.WriteLine(json.Serialize(message));
@@ -260,10 +415,10 @@ namespace Fluxform
             {
                 Send(message);
                 if (!done.Wait(timeoutMs))
-                    throw new TimeoutException("VOXTRIX host did not answer '" + cmd + "' within " + timeoutMs + " ms.");
+                    throw new TimeoutException("Voice host did not answer '" + cmd + "' within " + timeoutMs + " ms.");
                 string type = result.ContainsKey("type") ? Convert.ToString(result["type"]) : "";
                 if (type == "error")
-                    throw new InvalidOperationException("VOXTRIX host rejected '" + cmd + "': " +
+                    throw new InvalidOperationException("Voice host rejected '" + cmd + "': " +
                         (result.ContainsKey("message") ? Convert.ToString(result["message"]) : "unknown"));
                 return result;
             }
@@ -295,6 +450,9 @@ namespace Fluxform
         // Configure the neural conversion path. Paths must point at the isolated
         // Python 3.12 runtime, the vendored worker, the vendored rvc_core tree,
         // and the selected voice model (the reviewed bundled starter or a user file).
+        internal string ConfiguredModel { get; private set; }
+        internal string ConfiguredIndex { get; private set; }
+
         public void Configure(string python, string worker, string core, string model,
             string index, VoiceParams voice, double blockMs, double crossfadeMs, double extraMs, int seed,
             int latencyBlocks = 2)
@@ -316,7 +474,10 @@ namespace Fluxform
             m["extra_ms"] = extraMs;
             m["seed"] = seed;
             m["latency_blocks"] = latencyBlocks;
+            m["ambient_passthrough"] = voice.AmbientPassthrough;
             Command(m, 10000);
+            ConfiguredModel = model;
+            ConfiguredIndex = index;
         }
 
         // synthetic=true runs the production pump and neural conversion against a
@@ -339,6 +500,14 @@ namespace Fluxform
             Command(m, 30000);
         }
 
+        // Anticipatory prewarm: parks a neural link whose worker load pays its
+        // cost before session start. The first structurally matching start
+        // adopts it; the host evicts it after ten idle minutes.
+        public void Prewarm()
+        {
+            Command(NewCommand("prewarm"), 15000);
+        }
+
         public void StopAudio()
         {
             Command(NewCommand("stop"), 15000);
@@ -354,6 +523,7 @@ namespace Fluxform
             m["rms_mix"] = voice.RmsMix;
             m["threshold"] = voice.Threshold;
             m["f0_method"] = voice.F0Method;
+            m["ambient_passthrough"] = voice.AmbientPassthrough;
             Command(m, 5000);
         }
 
@@ -453,6 +623,49 @@ namespace Fluxform
             return Command(NewCommand("reset_acoustics"), 5000);
         }
 
+        // Offline A/B rehearsal: renders a reference WAV through the chain
+        // (current settings or a candidate preset), level-matched. Audio is
+        // written to files by the host; the wire carries only the report.
+        public Dictionary<string, object> RenderAb(string path, string outDir)
+        {
+            Dictionary<string, object> m = NewCommand("render_ab");
+            m["path"] = path;
+            m["out_dir"] = outDir;
+            return Command(m, 120000);
+        }
+
+        // Calibration lifecycle. Evaluation runs natively in seconds but is
+        // unbounded by contract, so the command timeouts only cover the
+        // handoff — progress and completion arrive through telemetry.
+        public void CalibrateStart(int seconds)
+        {
+            Dictionary<string, object> m = NewCommand("calibrate_start");
+            m["seconds"] = seconds;
+            Command(m, 10000);
+        }
+
+        public void CalibrateImport(string path)
+        {
+            Dictionary<string, object> m = NewCommand("calibrate_import");
+            m["path"] = path;
+            Command(m, 10000);
+        }
+
+        public void CalibrateCancel()
+        {
+            Command(NewCommand("calibrate_cancel"), 5000);
+        }
+
+        // Preview audio is written by the host to a file; the wire carries
+        // the path and byte count only, never sample data.
+        public Dictionary<string, object> CalibratePreview(int index, string path)
+        {
+            Dictionary<string, object> m = NewCommand("calibrate_preview");
+            m["index"] = index;
+            m["path"] = path;
+            return Command(m, 10000);
+        }
+
         // Isolated Opus audition. The host copies monitor PCM; transmit is unchanged.
         public void SetCodecPreview(bool enabled, int bitrate, bool mono)
         {
@@ -471,7 +684,10 @@ namespace Fluxform
         {
             Dictionary<string, object> m = NewCommand("set_monitor");
             m["enabled"] = enabled;
-            if (!string.IsNullOrEmpty(device)) m["device"] = device;
+            // The key is always sent: null means system default and explicitly
+            // clears any previously chosen device host-side. Omitting it would
+            // read as a patch-style "keep current selection" instead.
+            m["device"] = string.IsNullOrEmpty(device) ? null : device;
             m["gain_db"] = gainDb;
             m["muted"] = muted;
             Command(m, 5000);

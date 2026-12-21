@@ -19,6 +19,12 @@ namespace Fluxform
         [STAThread]
         static void Main(string[] args)
         {
+            if (args.Length == 3 && args[0] == "--chronotrix-identity")
+            {
+                try { RenderIdentity.Write(AppDomain.CurrentDomain.BaseDirectory, args[1], args[2]); }
+                catch (Exception) { Environment.ExitCode = 2; }
+                return;
+            }
             // Regression and evidence harnesses never write fixtures into the
             // consumer identity library: their identity state is redirected to a
             // fresh isolated tree, while bundled application assets stay in place.
@@ -93,21 +99,17 @@ namespace Fluxform
         private long lastPaintedSequence = -1;
         private int lastPaintedGeneration;
         private long lastUniquePaint;
-        private const int IdentityBlurFactor = 16;
-        private const int IdentityFadeLivingMs = 320;
-        private const int IdentityFadeReducedMs = 180;
         private Bitmap identityTransitionBlur;
         private bool identityTransitionWaiting;
         private bool identityTransitionFading;
+        private bool identityTransitionFadePainted;
         private long identityTransitionStarted;
-        // Standby ornamentation runs on its own light clock while the surface
-        // shows the empty state — never during live frames, and never outside
-        // Living motion (Reduced/Static render the same composition frozen).
-        private readonly Timer standbyClock = new Timer();
-        private const double StandbyPeriodMs = 7000.0;
-
         public bool IsIdentityTransitionActive { get { return identityTransitionBlur != null; } }
         public bool IsIdentityTransitionFading { get { return identityTransitionFading; } }
+        // Latched by the paint path itself: validation can prove a fast hot-swap
+        // really produced a blended frame even when the worker acknowledgement
+        // arrives only after the short fade has already completed.
+        public bool IdentityTransitionFadePainted { get { return identityTransitionFadePainted; } }
 
         // Fires on every unique, non-held paint so hosts can prove the surface
         // kept advancing while the owning UI thread was stalled.
@@ -118,11 +120,6 @@ namespace Fluxform
             DoubleBuffered = true;
             ResizeRedraw = true;
             BackColor = Color.Black;
-            standbyClock.Interval = 50;
-            standbyClock.Tick += (s, a) => {
-                if (ShowingStandby() && Motion.AtmosphereEnabled) Invalidate();
-                else standbyClock.Stop();
-            };
             splitFadeClock.Tick += (s, a) => {
                 long now = Stopwatch.GetTimestamp();
                 StepSplitFade((now - splitFadeStamp) / (double)Stopwatch.Frequency);
@@ -232,25 +229,6 @@ namespace Fluxform
             return splitCompareEnabled && HasSplitReference && identityTransitionBlur == null;
         }
 
-        private bool ShowingStandby()
-        {
-            return Studio && Height > 120 && Visible && !IsDisposed &&
-                (Frame == null || Stopwatch.GetTimestamp() >= FrameUntil);
-        }
-
-        private static double StandbyPhase()
-        {
-            if (!Motion.AtmosphereEnabled) return 0;
-            return ((Environment.TickCount & int.MaxValue) % StandbyPeriodMs) / StandbyPeriodMs;
-        }
-
-        private void SyncStandbyClock()
-        {
-            bool wanted = ShowingStandby() && Motion.AtmosphereEnabled;
-            if (wanted && !standbyClock.Enabled) standbyClock.Start();
-            else if (!wanted && standbyClock.Enabled) standbyClock.Stop();
-        }
-
         private void RecordPaint()
         {
             long finished = Stopwatch.GetTimestamp();
@@ -306,6 +284,7 @@ namespace Fluxform
             identityTransitionBlur = blurred;
             identityTransitionWaiting = true;
             identityTransitionFading = false;
+            identityTransitionFadePainted = false;
             Frame = blurred;
             bitmapCurrent = true;
             IsHeldFrame = true;
@@ -321,37 +300,9 @@ namespace Fluxform
 
         private static Bitmap CreateBlurredBitmap(Bitmap source)
         {
-            int smallWidth = Math.Max(1, source.Width / IdentityBlurFactor);
-            int smallHeight = Math.Max(1, source.Height / IdentityBlurFactor);
-            using (var small = new Bitmap(smallWidth, smallHeight, PixelFormat.Format24bppRgb))
-            {
-                using (var graphics = Graphics.FromImage(small))
-                {
-                    graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                    graphics.DrawImage(source, new Rectangle(0, 0, smallWidth, smallHeight),
-                        new Rectangle(0, 0, source.Width, source.Height), GraphicsUnit.Pixel);
-                }
-                var blurred = new Bitmap(source.Width, source.Height, PixelFormat.Format24bppRgb);
-                try
-                {
-                    using (var graphics = Graphics.FromImage(blurred))
-                    {
-                        graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        // The one-pixel overscan hides interpolation edges at the
-                        // outermost pixel row/column of the enlarged small image.
-                        graphics.DrawImage(small, new Rectangle(-1, -1, source.Width + 2, source.Height + 2),
-                            new Rectangle(0, 0, small.Width, small.Height), GraphicsUnit.Pixel);
-                    }
-                    return blurred;
-                }
-                catch
-                {
-                    blurred.Dispose();
-                    throw;
-                }
-            }
+            // Canonical composition lives in OutputComposition so the window
+            // veil and any program-output sink veil are the same pixels.
+            return OutputComposition.CreateBlurredBitmap(source);
         }
 
         private void ClearIdentityTransition()
@@ -376,8 +327,7 @@ namespace Fluxform
 
         private static int IdentityFadeMilliseconds()
         {
-            if (Motion.Mode == MotionMode.Static) return 0;
-            return Motion.Mode == MotionMode.Reduced ? IdentityFadeReducedMs : IdentityFadeLivingMs;
+            return OutputComposition.IdentityFadeMilliseconds();
         }
 
         // Two reusable Format24bppRgb surfaces: the caller fills the back
@@ -554,7 +504,6 @@ namespace Fluxform
         {
             if (disposing)
             {
-                standbyClock.Dispose();
                 ClearIdentityTransition();
                 foreach (var bitmap in pool) if (bitmap != null) bitmap.Dispose();
                 foreach (var bitmap in referencePool) if (bitmap != null) bitmap.Dispose();
@@ -766,6 +715,7 @@ namespace Fluxform
 
                 if (fading)
                 {
+                    identityTransitionFadePainted = true;
                     DrawFrameBitmap(e.Graphics, identityTransitionBlur, x, y, w, h, 1f);
                     DrawFrameBitmap(e.Graphics, Frame, x, y, w, h, newFrameAlpha);
                     // The fade is paint-driven so it advances even when the first
@@ -788,198 +738,51 @@ namespace Fluxform
 
             if (Studio && Height > 120)
                 DrawStudioEmptyState(e.Graphics);
-            SyncStandbyClock();
             base.OnPaint(e);
-        }
-
-        // Orbiting accents around the standby emblem: two chased arc segments
-        // on the inner ring plus three depth-shaded satellite dots.  Phase is
-        // wall-clock so Reduced/Static modes render the same composition frozen.
-        private void PaintStandbyOrbit(Graphics graphics, Rectangle emblem, Color accent, double phase, double breath)
-        {
-            int cx = emblem.X + emblem.Width / 2, cy = emblem.Y + emblem.Height / 2;
-            var ring = Rectangle.Inflate(emblem, Ui.S(12), Ui.S(12));
-            float start = (float)(phase * 360);
-            using (var pen = new Pen(Ui.WithAlpha(accent, 60 + (int)(70 * breath)),
-                Math.Max(1.2f, Ui.S(1.6f))) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            {
-                graphics.DrawArc(pen, ring, start, 62);
-                graphics.DrawArc(pen, ring, start + 180, 62);
-            }
-            int radius = emblem.Width / 2 + Ui.S(22);
-            for (int i = 0; i < 3; i++)
-            {
-                double a = phase * 2 * Math.PI + i * (2 * Math.PI / 3);
-                double depth = .5 + .5 * Math.Sin(a);
-                int x = cx + (int)Math.Round(Math.Cos(a) * radius);
-                int y = cy + (int)Math.Round(Math.Sin(a) * radius * .72);
-                int d = Ui.S(3) + (int)Math.Round(Ui.S(2) * depth);
-                using (var brush = new SolidBrush(Ui.WithAlpha(accent, 60 + (int)(120 * depth))))
-                    graphics.FillEllipse(brush, x - d / 2, y - d / 2, d, d);
-            }
         }
 
         private void DrawPresenterStandby(Graphics graphics)
         {
-            double phase = StandbyPhase();
-            double breath = .5 - .5 * Math.Cos(phase * 2 * Math.PI);
-            int cx = Width / 2, cy = Height / 2 - Ui.S(34);
+            int cx = Width / 2, cy = Height / 2 - Ui.S(44);
             int size = Ui.S(64);
             var emblem = new Rectangle(cx - size / 2, cy - size / 2, size, size);
-            using (var glow = new System.Drawing.Drawing2D.GraphicsPath())
+            using (var plate = Ui.Rounded(emblem, Ui.S(13)))
             {
-                var halo = Rectangle.Inflate(emblem, Ui.S(70), Ui.S(46));
-                glow.AddEllipse(halo);
-                using (var brush = new System.Drawing.Drawing2D.PathGradientBrush(glow))
-                {
-                    brush.CenterColor = Color.FromArgb(36 + (int)(26 * breath), Ui.Corruption);
-                    brush.SurroundColors = new[] { Color.FromArgb(0, Ui.Corruption) };
-                    graphics.FillEllipse(brush, halo);
-                }
-            }
-            using (var ring = new Pen(Ui.WithAlpha(Ui.Structure, 110 + (int)(60 * breath)), Math.Max(1f, Ui.S(1f))))
-                graphics.DrawEllipse(ring, Rectangle.Inflate(emblem, Ui.S(12), Ui.S(12)));
-            using (var ring = new Pen(Ui.WithAlpha(Ui.Corruption, 40 + (int)(28 * breath)), Math.Max(1f, Ui.S(1f))))
-                graphics.DrawEllipse(ring, Rectangle.Inflate(emblem, Ui.S(20), Ui.S(20)));
-            using (var ring = new Pen(Ui.WithAlpha(Ui.Structure, 30 + (int)(24 * breath)), Math.Max(1f, Ui.S(1f))))
-                graphics.DrawEllipse(ring, Rectangle.Inflate(emblem, Ui.S(28), Ui.S(28)));
-            PaintStandbyOrbit(graphics, emblem, StandbyAccent, phase, breath);
-            // Soft accent bloom behind the emblem so the icon or logo reads
-            // as luminous hardware rather than a flat glyph.
-            using (var glow = new System.Drawing.Drawing2D.GraphicsPath())
-            {
-                glow.AddEllipse(emblem);
-                using (var brush = new System.Drawing.Drawing2D.PathGradientBrush(glow))
-                {
-                    brush.CenterColor = Color.FromArgb(20 + (int)(18 * breath), StandbyAccent);
-                    brush.SurroundColors = new[] { Color.FromArgb(0, StandbyAccent) };
-                    graphics.FillEllipse(brush, emblem);
-                }
+                Ui.FillPath(graphics, plate, Ui.Blend(Ui.Carbon, StandbyAccent, .055));
+                Ui.StrokePath(graphics, plate, Ui.Blend(Ui.Structure, StandbyAccent, .32), 1f);
             }
             if (StandbyIcon == FluxIcon.Studio)
-                BrandAssets.DrawLogo(graphics, Rectangle.Inflate(emblem, -Ui.S(4), -Ui.S(4)));
+                BrandAssets.DrawLogo(graphics, Rectangle.Inflate(emblem, -Ui.S(9), -Ui.S(9)));
             else
             {
-                using (var path = Ui.Rounded(emblem, Ui.S(14)))
-                {
-                    Ui.FillPath(graphics, path, Ui.Blend(Color.Black, StandbyAccent, .06));
-                    Ui.StrokePath(graphics, path, Ui.Blend(Ui.Structure, StandbyAccent, .35), 1);
-                }
                 int icon = Ui.S(28);
-                FluxIcons.Draw(graphics, StandbyIcon, new Rectangle(cx - icon / 2, cy - icon / 2, icon, icon), StandbyAccent, Math.Max(1.8f, Ui.S(1.8f)));
+                FluxIcons.Draw(graphics, StandbyIcon, new Rectangle(cx - icon / 2, cy - icon / 2, icon, icon), StandbyAccent, Math.Max(1.7f, Ui.S(1.7f)));
             }
             TextRenderer.DrawText(graphics, StandbyTitle, Ui.Heading,
-                new Rectangle(Ui.S(24), emblem.Bottom + Ui.S(14), Width - Ui.S(48), Ui.S(30)), Prism.Text,
+                new Rectangle(Ui.S(24), emblem.Bottom + Ui.S(18), Width - Ui.S(48), Ui.S(32)), Prism.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            int detailTop = emblem.Bottom + Ui.S(46);
+            int detailTop = emblem.Bottom + Ui.S(54);
             if (!string.IsNullOrEmpty(StandbyContext))
             {
-                // Session readout: mono technical line with the capture device
-                // in operational cyan and the identity in champagne metal.
-                int sep = StandbyContext.IndexOf("  ·  ", StringComparison.Ordinal);
-                string left = sep < 0 ? StandbyContext : StandbyContext.Substring(0, sep);
-                string right = sep < 0 ? "" : StandbyContext.Substring(sep + 5);
-                int contextW = Width - Ui.S(80);
-                var leftSize = TextRenderer.MeasureText(graphics, left, Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
-                var sepSize = TextRenderer.MeasureText(graphics, "  ·  ", Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
-                var rightSize = right.Length == 0 ? Size.Empty :
-                    TextRenderer.MeasureText(graphics, right, Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding);
-                int total = leftSize.Width + (right.Length == 0 ? 0 : sepSize.Width + rightSize.Width);
-                int lineY = emblem.Bottom + Ui.S(46);
-                if (total <= contextW && right.Length != 0)
-                {
-                    int x = (Width - total) / 2;
-                    TextRenderer.DrawText(graphics, left, Ui.Mono, new Rectangle(x, lineY, leftSize.Width + 1, leftSize.Height), Ui.Cyan,
-                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                    x += leftSize.Width + sepSize.Width;
-                    TextRenderer.DrawText(graphics, right, Ui.Mono, new Rectangle(x, lineY, rightSize.Width + 1, rightSize.Height), Ui.Gold,
-                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                    int dotSize = TextRenderer.MeasureText(graphics, "·", Ui.Mono, new Size(contextW, 0), TextFormatFlags.NoPadding).Width;
-                    TextRenderer.DrawText(graphics, "·", Ui.Mono,
-                        new Rectangle(x - sepSize.Width + (sepSize.Width - dotSize) / 2, lineY, dotSize + 1, sepSize.Height), Ui.Faint,
-                        TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-                }
-                else
-                    TextRenderer.DrawText(graphics, StandbyContext, Ui.Mono,
-                        new Rectangle(Ui.S(40), lineY, contextW, Ui.S(18)), Ui.Muted,
-                        TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                detailTop = emblem.Bottom + Ui.S(66);
+                TextRenderer.DrawText(graphics, StandbyContext, Ui.Mono,
+                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(18)), Ui.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                detailTop += Ui.S(22);
             }
             if (!string.IsNullOrEmpty(StandbyDetail))
                 TextRenderer.DrawText(graphics, StandbyDetail, Ui.Body,
-                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(44)), Ui.Muted,
+                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(46)), Ui.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
         private void DrawStudioEmptyState(Graphics graphics)
         {
-            double phase = StandbyPhase();
-            double breath = .5 - .5 * Math.Cos(phase * 2 * Math.PI);
             graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using (var brush = new SolidBrush(Ui.Ink))
                 graphics.FillRectangle(brush, ClientRectangle);
             using (var brush = new LinearGradientBrush(ClientRectangle,
-                Ui.Blend(Ui.Ink, Ui.Carbon, .26), Ui.Ink, 90f))
+                Ui.Blend(Ui.Ink, Ui.Carbon, .18), Ui.Ink, 90f))
                 graphics.FillRectangle(brush, ClientRectangle);
-            Materials.PaintGlow(graphics, ClientRectangle, Ui.Corruption, 18 + (int)(10 * breath), .82, .08, .48, .58);
-            Materials.PaintGlow(graphics, ClientRectangle, Ui.Cyan, 5 + (int)(4 * breath), .12, .92, .38, .42);
-            using (var pen = new Pen(Ui.WithAlpha(Ui.Corruption, 18), 1))
-            {
-                int mid = Height / 2;
-                int gap = Ui.S(150);
-                graphics.DrawLine(pen, Width / 4, mid, Width / 2 - gap, mid);
-                graphics.DrawLine(pen, Width / 2 + gap, mid, Width * 3 / 4, mid);
-                graphics.DrawLine(pen, Width / 2, mid - Ui.S(96), Width / 2, mid - Ui.S(70));
-                graphics.DrawLine(pen, Width / 2, mid + Ui.S(70), Width / 2, mid + Ui.S(96));
-            }
-            // Calibration reticle: inexpensive instrument geometry that makes
-            // the dormant optical path legible without touching live media.
-            // A low-alpha comet sweep circles it while the surface waits.
-            int reticleX = Width / 2, reticleY = Height / 2;
-            int rw = Math.Min(Width / 3, Ui.S(460)), rh = Math.Min(Height / 3, Ui.S(260));
-            using (var pen = new Pen(Ui.WithAlpha(Ui.Structure, 74), 1))
-            {
-                graphics.DrawEllipse(pen, reticleX - rw / 2, reticleY - rh / 2, rw, rh);
-                for (int i = -2; i <= 2; i++)
-                {
-                    int tx = reticleX + i * rw / 10;
-                    graphics.DrawLine(pen, tx, reticleY - rh / 2, tx, reticleY - rh / 2 + Ui.S(8));
-                    graphics.DrawLine(pen, tx, reticleY + rh / 2 - Ui.S(8), tx, reticleY + rh / 2);
-                }
-            }
-            if (Motion.AtmosphereEnabled)
-            {
-                using (var clip = new System.Drawing.Drawing2D.GraphicsPath())
-                {
-                    clip.AddEllipse(reticleX - rw / 2, reticleY - rh / 2, rw, rh);
-                    var sweepState = graphics.Save();
-                    graphics.SetClip(clip, CombineMode.Intersect);
-                    double sweep = phase * 2 * Math.PI - Math.PI / 2;
-                    for (int i = 0; i < 26; i++)
-                    {
-                        double a = sweep - i * .02;
-                        int alpha = (int)(34 * (1 - i / 26.0));
-                        using (var pen = new Pen(Ui.WithAlpha(Ui.Cyan, alpha), Math.Max(1f, Ui.S(1f))))
-                            graphics.DrawLine(pen, reticleX, reticleY,
-                                reticleX + (float)(Math.Cos(a) * rw), reticleY + (float)(Math.Sin(a) * rh));
-                    }
-                    graphics.Restore(sweepState);
-                }
-            }
-
-            // Precision-instrument frame marks: restrained structure, not a
-            // decorative overlay on live imagery.
-            using (var pen = new Pen(Ui.WithAlpha(Ui.Structure, 150), 1))
-            {
-                graphics.DrawLine(pen, 18, 18, 62, 18);
-                graphics.DrawLine(pen, 18, 18, 18, 62);
-                graphics.DrawLine(pen, Width - 62, 18, Width - 18, 18);
-                graphics.DrawLine(pen, Width - 18, 18, Width - 18, 62);
-                graphics.DrawLine(pen, 18, Height - 62, 18, Height - 18);
-                graphics.DrawLine(pen, 18, Height - 18, 62, Height - 18);
-                graphics.DrawLine(pen, Width - 18, Height - 62, Width - 18, Height - 18);
-                graphics.DrawLine(pen, Width - 62, Height - 18, Width - 18, Height - 18);
-            }
 
             if (StandbyTitle != null)
             {
@@ -989,11 +792,6 @@ namespace Fluxform
             int cx = Width / 2;
             int cy = Height / 2 - 30;
             var emblem = new Rectangle(cx - 30, cy - 30, 60, 60);
-            using (var path = Ui.CutPanel(emblem, 10))
-            {
-                Ui.FillPath(graphics, path, Ui.WithAlpha(Ui.Carbon, 180));
-                Ui.StrokePath(graphics, path, Ui.Structure, 1);
-            }
             string title = Caption == null || Caption.Length == 0 ? "Camera standby" : Caption;
             string state = title.ToLowerInvariant();
             string detail = "FLUXFORM is ready when a verified source and identity are available.";
@@ -1028,9 +826,11 @@ namespace Fluxform
                 accent = Ui.Error;
                 icon = FluxIcon.Error;
             }
-            using (var emblemPath = Ui.CutPanel(emblem, 10))
-                Ui.StrokePath(graphics, emblemPath, Ui.Blend(Ui.Structure, accent, .20 + .18 * breath), 1);
-            PaintStandbyOrbit(graphics, emblem, accent, phase, breath);
+            using (var emblemPath = Ui.Rounded(emblem, Ui.S(12)))
+            {
+                Ui.FillPath(graphics, emblemPath, Ui.Blend(Ui.Carbon, accent, .055));
+                Ui.StrokePath(graphics, emblemPath, Ui.Blend(Ui.Structure, accent, .34), 1);
+            }
             if (icon == FluxIcon.Studio)
                 BrandAssets.DrawLogo(graphics, new Rectangle(cx - 23, cy - 23, 46, 46));
             else
@@ -1047,7 +847,7 @@ namespace Fluxform
 
     internal sealed partial class Portal : Form
     {
-        private const string Version = "1.0.5";
+        private const string Version = "2.0.0-rc.1";
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
         // Shell regions (PRISMATIX IV).  right remains a FlowLayoutPanel because
@@ -1104,7 +904,7 @@ namespace Fluxform
             }
         }
         private bool strictApplyBlackout, applyBarrier;
-        private OutputPolicy outputPolicy = OutputPolicy.Balanced;
+        private OutputPolicy outputPolicy = OutputPolicy.Adaptive;
         private int continuityHoldMs = 750;
         private string schedulerProfile = "Balanced";
         private string schedulerPriority = "normal";
@@ -1112,6 +912,65 @@ namespace Fluxform
         private string compositorMode = "full";
         private Engine engine, probe;
         private CleanOutputHost output;
+        private VirtualCameraOutputSink virtualCameraSink;
+
+        private void InstallVirtualCameraDriver()
+        {
+            // The one-time elevated step.  Elevation is explicit (runas verb —
+            // the user consents at the UAC prompt), the script performs the
+            // Frame Server copy-window restart proven necessary for a loaded
+            // DLL, and the settings surface refreshes detection afterwards.
+            string script = Path.Combine(root, "vcam", "Install-Vcam.ps1");
+            if (!File.Exists(script))
+            {
+                FluxDialog.Inform(this, "FLUXFORM", "The virtual camera add-on is not present in this tree.", FluxIcon.Info);
+                return;
+            }
+            try
+            {
+                var start = new ProcessStartInfo("powershell.exe",
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"");
+                start.Verb = "runas";
+                start.UseShellExecute = true;
+                var process = Process.Start(start);
+                if (process == null) return;
+                process.WaitForExit();
+                BeginInvoke(new Action(() => Navigate(page)));
+            }
+            catch (System.ComponentModel.Win32Exception) { /* user canceled the UAC prompt */ }
+        }
+
+        private void ApplyVirtualCameraToggle()
+        {
+            if (VirtualCameraProbe.Enabled && output == null) OpenOutput(false);
+            var host = output;
+            if (host == null) return;
+            if (VirtualCameraProbe.Enabled)
+            {
+                if (virtualCameraSink == null) virtualCameraSink = new VirtualCameraOutputSink();
+                host.AddProgramOutputSink(virtualCameraSink);
+            }
+            else if (virtualCameraSink != null)
+            {
+                var sink = virtualCameraSink;
+                virtualCameraSink = null;
+                host.RemoveProgramOutputSink(sink);
+                // Disposing the sink writes black and removes the session
+                // camera.  Merely detaching it would leave the last frame
+                // frozen in receiver applications even though the operator
+                // turned the device off.
+                sink.Dispose();
+                if (!host.IsOpen && !host.HasProgramOutputSinks)
+                {
+                    // Once the hidden window has no remaining byte-oriented
+                    // consumer it has no reason to keep its STA thread and
+                    // deadline timer alive.
+                    if (ReferenceEquals(output, host)) output = null;
+                    if (engine != null) engine.AttachCleanOutput(null);
+                    host.Dispose();
+                }
+            }
+        }
         private readonly List<CameraChoice> cameras = new List<CameraChoice>();
         private CameraChoice camera;
         private int inspectorWidth = 392;
@@ -1121,6 +980,8 @@ namespace Fluxform
         private const string TipCameraBackend = "camera_backend";
         private const string TipSliderReset = "slider_reset";
         private FluxTipBubble activeTip;
+        private string activeTipId;
+        private readonly HashSet<string> pendingTips = new HashSet<string>(StringComparer.Ordinal);
 
         private sealed class CameraChoice
         {
@@ -1131,7 +992,7 @@ namespace Fluxform
         public Portal(string[] args)
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
-            Text = "FLUXFORM  /  PORTAL";
+            Text = "FLUXFORM";
             Font = Ui.Body;
             BrandAssets.Apply(this);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -1156,6 +1017,7 @@ namespace Fluxform
                 Motion.ApplyMode(requestedMotion);
             python = Path.Combine(root, "runtime", "python.exe");
             source = Path.Combine(root, "vendor", "dot", "src", "dot");
+            VoiceAudit.Configure(root, Version);
 
             BuildShell();
 
@@ -1169,25 +1031,38 @@ namespace Fluxform
                     // Changed().  Extend the bounded continuity hold at the
                     // actual dispatch instant, not merely when the debounced
                     // edit was first made.
-                    if (!applyBarrier) HoldSoftRevisionOutput();
-                    engine.Apply(geometry, applyBarrier, gpen);
-                    if (applyBarrier) engine.SetCleanOutputSuppressed(false);
+                    bool barrierDispatch = applyBarrier;
+                    if (!barrierDispatch) HoldSoftRevisionOutput();
+                    engine.Apply(geometry, barrierDispatch, gpen);
                     applyBarrier = false;
+                    // Suppression is recomputed from its owners (barrier
+                    // debounce, privacy cut) rather than cleared outright, so
+                    // a cut held across this dispatch stays dark.
+                    RefreshCleanOutputSuppression();
                 }
                 applying = false;
             };
             queryDotsClock.Tick += (s, e) => TickQueryDots();
-            testRun = args.Length == 4 && (args[0] == "--test" || args[0] == "--alpha1-test") ||
+            testRun = args.Length == 4 && (args[0] == "--test" || args[0] == "--alpha1-test" || args[0] == "--render-test") ||
                       args.Length == 8 && (args[0] == "--heartlink-test" || args[0] == "--alpha2-test" ||
                       args[0] == "--alpha3-test" || args[0] == "--beta-test" ||
                       args[0] == "--identity-transition-test" ||
                       args[0] == "--blemish-ui-test" || args[0] == "--benchmark-run" || args[0] == "--studio-tour") ||
-                      args.Length == 3 && (args[0] == "--visual-audit" || args[0] == "--voice-test" || args[0] == "--spectrix-audit") ||
-                      args.Length == 2 && (args[0] == "--authoring-test" || args[0] == "--resonance-test");
+                      args.Length == 3 && (args[0] == "--visual-audit" || args[0] == "--voice-test" || args[0] == "--spectrix-audit" ||
+                      args[0] == "--voice-model-bench") ||
+                      args.Length == 2 && (args[0] == "--authoring-test" || args[0] == "--resonance-test" ||
+                      args[0] == "--voice-device-matrix" || args[0] == "--voice-soak" || args[0] == "--voice-loopback" || args[0] == "--voice-audit-stress" ||
+                      args[0] == "--voice-wizard-test" ||
+                      args[0] == "--voice-prepare-test" ||
+                      args[0] == "--voice-prewarm-test" ||
+                      args[0] == "--studio-resource-test" ||
+                      args[0] == "--calibration-test");
             rc3 = Path.Combine(root, "vendor", "fluxrefine", "rc3");
             if (testRun)
             {
                 var primary = Screen.PrimaryScreen.WorkingArea;
+                foreach (var screen in Screen.AllScreens)
+                    if (screen.WorkingArea.Width > primary.Width) primary = screen.WorkingArea;
                 StartPosition = FormStartPosition.Manual;
                 Location = new Point(primary.Left + 48, primary.Top + 48);
             }
@@ -1209,6 +1084,7 @@ namespace Fluxform
             }
             clock.Start();
             Navigate("Studio");
+            if (VirtualCameraProbe.Enabled) OpenOutput(false);
             Buttons();
             FormClosing += ClosePortal;
             if (args.Length == 4 && args[0] == "--test")
@@ -1235,6 +1111,8 @@ namespace Fluxform
                 Shown += async (s, e) => await StudioTour(args);
             else if (testRun && args[0] == "--benchmark-run")
                 Shown += async (s, e) => await BenchmarkRun(args);
+            else if (testRun && args[0] == "--render-test")
+                Shown += async (s, e) => await RenderStudioTest(args[1], args[2], args[3]);
             else if (args.Length == 3 && args[0] == "--visual-audit")
                 Shown += async (s, e) => await VisualAudit(args[1], args[2]);
             else if (args.Length == 3 && args[0] == "--spectrix-audit")
@@ -1245,6 +1123,26 @@ namespace Fluxform
                 Shown += async (s, e) => await ResonanceTest(args[1]);
             else if (args.Length == 3 && args[0] == "--voice-test")
                 Shown += async (s, e) => await VoiceTest(args[1], args[2]);
+            else if (args.Length == 2 && args[0] == "--voice-device-matrix")
+                Shown += async (s, e) => await VoiceDeviceMatrixTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--voice-soak")
+                Shown += async (s, e) => await VoiceSoakTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--voice-loopback")
+                Shown += async (s, e) => await VoiceLoopbackTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--voice-audit-stress")
+                Shown += async (s, e) => await VoiceAuditStressTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--studio-resource-test")
+                Shown += async (s, e) => await StudioResourceTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--calibration-test")
+                Shown += async (s, e) => await CalibrationTest(args[1]);
+            else if (args.Length == 2 && args[0] == "--voice-wizard-test")
+                Shown += async (s, e) => await VoiceWizardTest(args[1]);
+            else if (args.Length == 3 && args[0] == "--voice-prepare-test")
+                Shown += async (s, e) => await VoicePrepareTest(args[1], args[2]);
+            else if (args.Length == 3 && args[0] == "--voice-prewarm-test")
+                Shown += async (s, e) => await VoicePrewarmTest(args[1], args[2]);
+            else if (args.Length == 3 && args[0] == "--voice-model-bench")
+                Shown += async (s, e) => await VoiceModelBenchTest(args[1], args[2]);
             else if (testRun)
                 Shown += async (s, e) => await TestHeartlink(args);
             ResumeLayout(true);
@@ -1295,6 +1193,13 @@ namespace Fluxform
         {
             var button = ActionButton(text, action, Math.Max(180, RowWidth - 10));
             button.Enabled = enabled;
+            if (destination == DestSettings)
+            {
+                button.Width = Math.Min(RowWidth - Ui.S(10), Math.Max(Ui.S(148), TextRenderer.MeasureText(text, Ui.Button).Width + Ui.S(52)));
+                button.MaximumSize = new Size(button.Width, 0);
+                button.Height = Ui.S(36);
+                button.MarqueeEnabled = false;
+            }
             right.Controls.Add(button);
             return button;
         }

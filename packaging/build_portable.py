@@ -2,6 +2,11 @@
 import argparse, datetime, hashlib, importlib.util, json, os, shutil, stat, subprocess, sys, zipfile
 from pathlib import Path
 
+# Isolated interpreter mode (`py -I`) removes even the script directory from
+# sys.path. The packaging scripts are deliberately sibling-library based, so
+# restore exactly this directory rather than relying on machine PYTHONPATH.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 import build_voxtrix_addon
 import split_release_asset
 
@@ -82,11 +87,13 @@ def clean_inherited_app_payload(dest):
     development-run directory. A release candidate may therefore contain only
     the explicit application staging contract, never incidental test binaries,
     a locally installed VOXTRIX add-on, a symlink-followed vendor tree, stale
-    repair payloads, an inherited runtime, or Python cache files.  Runtime,
-    vendor and repair content are repopulated from explicit audited inputs
-    later in the build; VOXTRIX is packaged only as its separate add-on.
+    repair payloads, an inherited runtime, development Render Studio payloads,
+    or Python cache files.  Runtime, vendor and repair content are repopulated
+    from explicit audited inputs later in the build; VOXTRIX is packaged only
+    as its separate add-on.  CHRONOTRIX remains a development/optional-runtime
+    surface until its dependency inventory has a distribution decision.
     """
-    for rel in ('vendor', 'voxtrix', 'runtime', 'repair'):
+    for rel in ('vendor', 'voxtrix', 'runtime', 'repair', 'chronotrix'):
         shutil.rmtree(str(dest / rel), ignore_errors=True)
     for path in dest.glob('FLUXFORM*.exe'):
         if path.name != 'FLUXFORM.exe' and path.is_file():
@@ -110,6 +117,15 @@ def digest(path):
 
 # ---------------- build-input provenance ----------------
 
+def load_portable_runtime_module():
+    """Import engine/portable_runtime.py for its audited pin constants."""
+    module_path=ROOT/'engine'/'portable_runtime.py'
+    spec=importlib.util.spec_from_file_location('fluxform_portable_runtime_pins',str(module_path))
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_model_pins():
     """Import engine/portable_runtime.py for the pinned model hashes.
 
@@ -118,9 +134,7 @@ def load_model_pins():
     standard-library only, so this is safe even without the inference stack.
     """
     module_path=ROOT/'engine'/'portable_runtime.py'
-    spec=importlib.util.spec_from_file_location('fluxform_portable_runtime_pins',str(module_path))
-    module=importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module=load_portable_runtime_module()
     return list(module.MODELS),digest(module_path)
 
 def walk_payload_files(root,skip_cache=True):
@@ -224,6 +238,22 @@ def verify_source_pins(dot_dir,rc3_dir,include_restoration):
                        (restricted_manifest,'restricted GPEN source manifest')):
         if not path.is_file():
             errors.append('rc3: required file missing: %s (%s)' % (path,label))
+    if errors:
+        return errors
+    # The manifest files are themselves audited inputs.  The 2026-12-10 draft
+    # candidate demonstrated the failure mode when this was missing: the input
+    # tree's update_hashes.json drifted from the runtime pin, the build copied
+    # it anyway, and the first structural validation of the finished artifact
+    # failed closed.  Catch that before paying for a multi-GiB copy.
+    runtime_pins=load_portable_runtime_module()
+    for path,label,constant in (
+            (source_manifest,'RC3 source manifest','SOURCE_MANIFEST'),
+            (update_manifest,'RC3 overlay manifest','UPDATE_MANIFEST'),
+            (restricted_manifest,'restricted GPEN source manifest','GPEN_SOURCE_MANIFEST')):
+        expected=getattr(runtime_pins,constant)
+        actual=digest(path)
+        if actual!=expected:
+            errors.append('rc3: %s sha256 %s does not match runtime audited pin %s; regenerate or audit the input manifest before building' % (label,actual,expected))
     if errors:
         return errors
     baseline=json.loads(source_manifest.read_text(encoding='utf-8'))

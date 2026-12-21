@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -26,7 +26,7 @@ namespace Fluxform.Acquisition
         internal const int ExitUsage = 64;
 
         [STAThread]
-        private static int Main(string[] args)
+        internal static int Main(string[] args)
         {
             ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)3072;
             ServicePointManager.DefaultConnectionLimit = 8;
@@ -236,6 +236,10 @@ namespace Fluxform.Acquisition
     {
         public string ManifestSource;
         public string InstallRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FLUXFORM");
+        public string TargetAppRoot;
+        public int WaitForExitPid;
+        public bool SkipRegistration;
+        public bool SkipDriverRegistration;
         public string ResultJson;
         public string ProgressJson;
         public string CancelFile;
@@ -253,6 +257,8 @@ namespace Fluxform.Acquisition
         public string SharingLogonPolicy = "";
         public string SharingUploadKiBps = "";
         public string VoicePolicy = "";
+        public string RenderPolicy = "";
+        public string VcamPolicy = "";
         public readonly HashSet<string> SelectedComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<string> SkippedComponents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -274,6 +280,14 @@ namespace Fluxform.Acquisition
                 {
                     case "--manifest": result.ManifestSource = RequiredValue(args, ref index, arg); break;
                     case "--install-root": result.InstallRoot = RequiredValue(args, ref index, arg); break;
+                    case "--target-app-root": result.TargetAppRoot = RequiredValue(args, ref index, arg); break;
+                    case "--wait-for-exit-pid":
+                        value = RequiredValue(args, ref index, arg);
+                        if (!int.TryParse(value, out result.WaitForExitPid) || result.WaitForExitPid <= 0)
+                            throw new ArgumentException("--wait-for-exit-pid must be a positive process id");
+                        break;
+                    case "--skip-registration": result.SkipRegistration = true; break;
+                    case "--skip-driver-registration": result.SkipDriverRegistration = true; break;
                     case "--result-json": result.ResultJson = RequiredValue(args, ref index, arg); break;
                     case "--progress-json": result.ProgressJson = RequiredValue(args, ref index, arg); break;
                     case "--cancel-file": result.CancelFile = RequiredValue(args, ref index, arg); break;
@@ -295,6 +309,8 @@ namespace Fluxform.Acquisition
                     case "--sharing-logon": result.SharingLogonPolicy = PolicyValue(args, ref index, arg); break;
                     case "--sharing-upload-kbps": result.SharingUploadKiBps = RequiredValue(args, ref index, arg); break;
                     case "--voice-policy": result.VoicePolicy = PolicyValue(args, ref index, arg); break;
+                    case "--render-policy": result.RenderPolicy = PolicyValue(args, ref index, arg); break;
+                    case "--vcam-policy": result.VcamPolicy = PolicyValue(args, ref index, arg); break;
                     case "--help":
                     case "-h":
                     case "/?": result.ShowHelp = true; break;
@@ -302,6 +318,7 @@ namespace Fluxform.Acquisition
                 }
             }
             if (!string.IsNullOrWhiteSpace(result.InstallRoot)) result.InstallRoot = Path.GetFullPath(Environment.ExpandEnvironmentVariables(result.InstallRoot));
+            if (!string.IsNullOrWhiteSpace(result.TargetAppRoot)) result.TargetAppRoot = Path.GetFullPath(Environment.ExpandEnvironmentVariables(result.TargetAppRoot));
             return result;
         }
 
@@ -339,6 +356,10 @@ namespace Fluxform.Acquisition
                 "  --exclude-voice          shorthand for --skip voice",
                 "  --keep-cache             retain verified payload parts after installation",
                 "  --keep-backup            retain the replaced application tree after upgrade",
+                "  --target-app-root <dir>  exact payload root for in-place portable updates",
+                "  --wait-for-exit-pid <n>  wait for the owning application process to exit",
+                "  --skip-registration      omit registry/shortcut recording for portable updates",
+                "  --skip-driver-registration  do not rerun optional camera-driver registration",
                 "  --result-json <path>     write a machine-readable completion report",
                 "  --progress-json <path>   write live machine-readable progress records",
                 "  --cancel-file <path>     cancel cooperatively when this file appears",
@@ -456,7 +477,11 @@ namespace Fluxform.Acquisition
 
         public static AcquisitionManifest Load(string source, InstallOptions options, Action<string> log)
         {
+            #if LOCAL_OFFLINE
+            string text = Offline.Manifest();
+#else
             string text = ManifestTransport.ReadManifestText(source, options, log);
+#endif
             var result = Parse(text);
             result.SourceJson = text;
             return result;
@@ -593,6 +618,8 @@ namespace Fluxform.Acquisition
                 bool include = component.Required || component.DefaultSelected;
                 if (component.Id == "voice" && options.VoicePolicy == "on") include = true;
                 if (component.Id == "voice" && options.VoicePolicy == "off") include = false;
+                if (component.Id == "vcam" && options.VcamPolicy == "on") include = true;
+                if (component.Id == "vcam" && options.VcamPolicy == "off") include = false;
                 if (options.SelectedComponents.Contains(component.Id)) include = true;
                 if (options.SkippedComponents.Contains(component.Id)) include = false;
                 if (component.Required && options.SkippedComponents.Contains(component.Id))
@@ -883,6 +910,12 @@ namespace Fluxform.Acquisition
             this.cancellation = cancellation ?? new CancellationFlag();
         }
 
+        private static string TargetApp(InstallOptions options)
+        {
+            return string.IsNullOrWhiteSpace(options.TargetAppRoot) ?
+                Path.Combine(options.InstallRoot, "app") : options.TargetAppRoot;
+        }
+
         public Action<string> LogWriter()
         {
             return WriteLog;
@@ -896,14 +929,18 @@ namespace Fluxform.Acquisition
         public void Install(AcquisitionManifest manifest, InstallOptions options)
         {
             ValidateInstallRoot(options.InstallRoot);
+            string targetAppRoot = TargetApp(options);
+            ValidateInstallRoot(targetAppRoot);
             if (!StringComparer.OrdinalIgnoreCase.Equals(manifest.ArchiveRoot, "FLUXFORM/"))
                 throw new InvalidDataException("Unsupported acquisition archive root: " + manifest.ArchiveRoot);
             logPath = string.IsNullOrWhiteSpace(options.LogPath) ? Path.Combine(options.InstallRoot, "install.log") : options.LogPath;
             Directory.CreateDirectory(options.InstallRoot);
             WriteLog("FLUXFORM acquisition started");
             WriteLog("Install root: " + options.InstallRoot);
-            RecoverInterruptedSwap(options.InstallRoot);
+            WriteLog("Target application root: " + targetAppRoot);
+            RecoverInterruptedSwap(targetAppRoot);
             StopSharingHelper(options.InstallRoot);
+            WaitForOwningProcess(options.WaitForExitPid);
             var sharing = TorrentSharingState.Resolve(options.InstallRoot, options);
             bool useTorrent = options.TorrentTransportPolicy == "on" || (options.TorrentTransportPolicy == "" && sharing.Enabled);
             if (options.TorrentTransportPolicy == "off") useTorrent = false;
@@ -920,13 +957,15 @@ namespace Fluxform.Acquisition
                 selectedNames.Add(component.Id);
             }
             WriteLog("Selected components: " + string.Join(", ", selectedNames.ToArray()));
-            long upgradeBytes = 0;
-            string existingApp = Path.Combine(options.InstallRoot, "app");
+            bool installRender = options.RenderPolicy == "on" ||
+                (options.RenderPolicy == "" && File.Exists(Path.Combine(targetAppRoot,"chronotrix","managed.version")));
+            long upgradeBytes = installRender ? 300L * 1024 * 1024 : 0;
+            string existingApp = targetAppRoot;
             if (Directory.Exists(existingApp))
             {
                 long existingBytes = DirectorySize(existingApp);
                 long preservedBytes = EstimatePreservedUserBytes(existingApp);
-                upgradeBytes = preservedBytes;
+                upgradeBytes += preservedBytes;
                 WriteLog("Upgrade space estimate: existing tree " + FormatBytes(existingBytes) + ", preserved state copy " + FormatBytes(preservedBytes));
             }
             CheckDiskSpace(options.InstallRoot, compressedTotal + uncompressedTotal + upgradeBytes + 256L * 1024 * 1024);
@@ -975,7 +1014,14 @@ namespace Fluxform.Acquisition
                     completedComponents.Add(component.Id);
                 }
 
-                string targetApp = Path.Combine(options.InstallRoot, "app");
+                if (installRender && !completedComponents.Contains("render"))
+                {
+                    RenderDelivery.Stage(Path.Combine(stagingApp,"chronotrix"),Path.Combine(cacheRoot,"render"),
+                        delegate(string message) { WriteLog(message); Report("Render Studio",message,0.96,compressedTotal,compressedTotal); },
+                        cancellation.ThrowIfCancellationRequested);
+                    completedComponents.Add("render");
+                }
+                string targetApp = targetAppRoot;
                 if (Directory.Exists(targetApp))
                 {
                     WriteLog("Preserving user-controlled state from the existing installation");
@@ -986,14 +1032,20 @@ namespace Fluxform.Acquisition
                 Report("Finalizing installation", "Replacing the application tree", 0.97, compressedTotal, compressedTotal);
                 EnsureApplicationClosed(targetApp);
                 MoveInstallationIntoPlace(stagingApp, targetApp, options);
+                if (!options.SkipDriverRegistration && completedComponents.Contains("vcam"))
+                    TryRegisterVcamDriver(targetApp);
                 GrantUserStateAccess(targetApp);
-                CopySharingRuntime(options.InstallRoot);
-                PersistAcquisitionManifest(manifest, options.InstallRoot);
-                sharing.Save(options.InstallRoot);
-                SyncSharingFirewallRule(options.InstallRoot, sharing.Enabled);
-                TryDeleteFile(Path.Combine(torrentStateRoot, "stop.request"));
-                WriteInstallState(manifest, selected, options);
-                CreateStartMenuShortcut(targetApp);
+                if (!options.SkipRegistration)
+                {
+                    CopySharingRuntime(options.InstallRoot);
+                    PersistAcquisitionManifest(manifest, options.InstallRoot);
+                    sharing.Save(options.InstallRoot);
+                    SyncSharingFirewallRule(options.InstallRoot, sharing.Enabled);
+                    TryDeleteFile(Path.Combine(torrentStateRoot, "stop.request"));
+                    WriteInstallState(manifest, selected, options);
+                    InstallStandaloneAcquisitionCopy(options.InstallRoot);
+                    CreateStartMenuShortcut(targetApp);
+                }
                 Report("Installation complete", "FLUXFORM is ready", 1.0, compressedTotal, compressedTotal);
                 WriteLog("FLUXFORM acquisition completed successfully");
                 installCompleted = true;
@@ -1084,6 +1136,7 @@ namespace Fluxform.Acquisition
                 catch (UnauthorizedAccessException) { }
             }
             TryDeleteFile(Path.Combine(options.InstallRoot, "install-state.json"));
+            TryDeleteFile(Path.Combine(options.InstallRoot, "FLUXFORM.Acquisition.exe"));
             RemoveStartMenuShortcut();
             DeleteInstallStateValues(Registry.LocalMachine);
             DeleteInstallStateValues(Registry.CurrentUser);
@@ -1481,6 +1534,27 @@ namespace Fluxform.Acquisition
             WriteLog("Verified assembled archive proof for " + component.ArchiveName);
         }
 
+        private void TryRegisterVcamDriver(string targetApp)
+        {
+            try
+            {
+                string script = Path.Combine(targetApp, "vcam", "Install-Vcam.ps1");
+                if (!File.Exists(script)) { WriteLog("vcam payload present but Install-Vcam.ps1 missing; skipping driver registration"); return; }
+                WriteLog("Registering FLUXFORM Camera driver (one-time elevated step)");
+                var start = new System.Diagnostics.ProcessStartInfo("powershell.exe",
+                    "-NoProfile -ExecutionPolicy Bypass -File \"" + script + "\"");
+                start.UseShellExecute = false;
+                start.CreateNoWindow = true;
+                var process = System.Diagnostics.Process.Start(start);
+                if (process == null) { WriteLog("driver registration did not start"); return; }
+                process.WaitForExit(120000);
+                WriteLog(process.ExitCode == 0 ?
+                    "FLUXFORM Camera driver registered" :
+                    "driver registration returned " + process.ExitCode + " — the camera can be installed later from FLUXFORM Settings");
+            }
+            catch (Exception error) { WriteLog("driver registration skipped: " + error.Message); }
+        }
+
         private void ExtractComponent(ReleaseComponent component, List<string> partPaths, string stagingApp, HashSet<string> extractedNames, long extractBase, long extractTotal)
         {
             using (var input = new ConcatenatedReadStream(partPaths))
@@ -1592,7 +1666,7 @@ namespace Fluxform.Acquisition
         private static long EstimatePreservedUserBytes(string app)
         {
             long total = 0;
-            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics" })
+            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "voxtrix/voices", "chronotrix/jobs" })
             {
                 total += DirectorySize(Path.Combine(app, name));
             }
@@ -1636,7 +1710,7 @@ namespace Fluxform.Acquisition
 
         private void PreserveUserState(string oldApp, string stagingApp)
         {
-            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics" })
+            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "voxtrix/voices", "chronotrix/jobs" })
             {
                 string source = Path.Combine(oldApp, name);
                 if (Directory.Exists(source)) CopyDirectory(source, Path.Combine(stagingApp, name));
@@ -1722,7 +1796,9 @@ namespace Fluxform.Acquisition
             if (File.Exists(targetApp)) throw new IOException("Installation target is a file, not a directory: " + targetApp);
             if (Directory.Exists(targetApp))
             {
-                backup = Path.Combine(options.InstallRoot, "app.backup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                string normalizedTarget = targetApp.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string targetParent = Directory.GetParent(normalizedTarget).FullName;
+                backup = Path.Combine(targetParent, Path.GetFileName(normalizedTarget) + ".backup-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 WriteLog("Moving existing application tree aside");
                 Directory.Move(targetApp, backup);
             }
@@ -1766,13 +1842,17 @@ namespace Fluxform.Acquisition
             }
         }
 
-        private void RecoverInterruptedSwap(string root)
+        private void RecoverInterruptedSwap(string targetApp)
         {
-            string app = Path.Combine(root, "app");
-            if (Directory.Exists(app) || !Directory.Exists(root)) return;
+            string normalized = targetApp.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (Directory.Exists(normalized)) return;
+            var parentInfo = Directory.GetParent(normalized);
+            if (parentInfo == null || !parentInfo.Exists) return;
+            string parent = parentInfo.FullName;
+            string prefix = Path.GetFileName(normalized) + ".backup-";
             string newest = null;
             DateTime stamp = DateTime.MinValue;
-            foreach (string candidate in Directory.GetDirectories(root, "app.backup-*"))
+            foreach (string candidate in Directory.GetDirectories(parent, prefix + "*"))
             {
                 DateTime write = Directory.GetLastWriteTimeUtc(candidate);
                 if (write >= stamp)
@@ -1784,7 +1864,46 @@ namespace Fluxform.Acquisition
             if (newest != null)
             {
                 WriteLog("Recovering interrupted installation swap");
-                Directory.Move(newest, app);
+                Directory.Move(newest, normalized);
+            }
+        }
+
+        private void WaitForOwningProcess(int pid)
+        {
+            if (pid <= 0) return;
+            Report("Preparing verified acquisition", "Waiting for FLUXFORM to close", 0, 0, 0);
+            WriteLog("Waiting for owning FLUXFORM process " + pid + " to exit");
+            var deadline = DateTime.UtcNow.AddMinutes(2);
+            while (DateTime.UtcNow < deadline)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                try
+                {
+                    using (var process = Process.GetProcessById(pid))
+                    {
+                        if (process.WaitForExit(1000)) return;
+                    }
+                }
+                catch (ArgumentException) { return; }
+                catch (InvalidOperationException) { return; }
+            }
+            throw new InvalidOperationException("FLUXFORM did not close within two minutes; update was not applied.");
+        }
+
+        private void InstallStandaloneAcquisitionCopy(string installRoot)
+        {
+            try
+            {
+                string packaged = Path.Combine(installRoot, "app", "updater", "FLUXFORM.Updater.exe");
+                string source = File.Exists(packaged) ? packaged : typeof(Program).Assembly.Location;
+                string target = Path.Combine(installRoot, "FLUXFORM.Acquisition.exe");
+                if (string.Equals(Path.GetFullPath(source), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) return;
+                File.Copy(source, target, true);
+                WriteLog("Installed standalone acquisition update helper");
+            }
+            catch (Exception error)
+            {
+                WriteLog("standalone update helper copy skipped: " + error.Message);
             }
         }
 
@@ -1832,7 +1951,7 @@ namespace Fluxform.Acquisition
             string programFiles = Path.GetFullPath(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
             if (!fullApp.StartsWith(programFiles, StringComparison.OrdinalIgnoreCase)) return;
             var users = new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null);
-            foreach (string relative in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "profiles", Path.Combine("voxtrix", "voices") })
+            foreach (string relative in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "profiles", Path.Combine("voxtrix", "voices"), Path.Combine("chronotrix", "jobs") })
             {
                 string path = Path.Combine(appRoot, relative);
                 Directory.CreateDirectory(path);
@@ -2009,7 +2128,7 @@ namespace Fluxform.Acquisition
         private static bool IsFullyPreservedDirectory(string rel)
         {
             string value = rel.Replace('\\', '/').TrimEnd('/');
-            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics" })
+            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "voxtrix/voices", "chronotrix/jobs" })
             {
                 if (StringComparer.OrdinalIgnoreCase.Equals(value, name) || value.StartsWith(name + "/", StringComparison.OrdinalIgnoreCase)) return true;
             }
@@ -2025,7 +2144,7 @@ namespace Fluxform.Acquisition
 
         private static bool StartsWithTopStateDirectory(string rel)
         {
-            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics" })
+            foreach (string name in new[] { "settings", "identities", "faces", "recordings", "diagnostics", "voxtrix/voices", "chronotrix/jobs" })
             {
                 if (rel.StartsWith(name + "/", StringComparison.OrdinalIgnoreCase)) return true;
             }

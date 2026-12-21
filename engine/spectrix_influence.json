@@ -1561,6 +1561,34 @@
       "subsystem": "restoration",
       "tab": "Skin"
     },
+    "hybratrix_face_harmony": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Adapt face exposure and color to the camera using stable skin averages. Requires a tracked replacement and lighting enabled.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "HYBRATRIX",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
+    "hybratrix_natural_detail": {
+      "accuracy": "approximation",
+      "bilateral": true,
+      "classification": "photometric",
+      "construction": "canonical-region",
+      "explanation": "Soften fine texture to the left or enhance existing texture to the right. Adapts to local contrast on tracked replacement skin with lighting enabled.",
+      "group": "HYBRATRIX Lighting",
+      "provider": "HYBRATRIX",
+      "regions": [
+        "complexion"
+      ],
+      "subsystem": "hybratrix",
+      "tab": "Appearance"
+    },
     "hybratrix_brightness": {
       "accuracy": "non-spatial",
       "bilateral": true,

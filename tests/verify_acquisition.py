@@ -147,7 +147,14 @@ def make_fixture(work):
     write_zip(voice, [
         ("FLUXFORM/voxtrix/voice.bin", deterministic_bytes("voice", 40 * 1024)),
     ])
-    for archive, part_bytes in ((core, 17000), (voice, 9000)):
+    vcam = payload / "FLUXFORM-VCam-Addon-Win64.zip"
+    write_zip(vcam, [
+        ("FLUXFORM/vcam/native/FluxformVcamSource.dll", deterministic_bytes("vcam-dll", 20 * 1024)),
+        ("FLUXFORM/vcam/native/FluxformVcamCtl.exe", deterministic_bytes("vcam-ctl", 8 * 1024)),
+        ("FLUXFORM/vcam/Install-Vcam.ps1", b"exit 0" + bytes([10])),
+        ("FLUXFORM/vcam/Uninstall-Vcam.ps1", b"exit 0" + bytes([10])),
+    ])
+    for archive, part_bytes in ((core, 17000), (voice, 9000), (vcam, 7000)):
         result = run_command([
             sys.executable, "-B", str(PACKAGING / "split_release_asset.py"), str(archive),
             "--part-bytes", str(part_bytes),
@@ -216,6 +223,7 @@ def acquisition_args(exe, manifest, install_root, result_json):
         "--manifest", str(manifest),
         "--install-root", str(install_root),
         "--result-json", str(result_json),
+        "--log", str(install_root / "install.log"),
     ]
 
 
@@ -266,16 +274,24 @@ def main():
         assert_file(install / "app" / "FLUXFORM.exe", b"FLUXFORM-TEST-EXECUTABLE")
         assert_file(install / "app" / "assets" / "core.bin", deterministic_bytes("core", 160 * 1024))
         assert_file(install / "app" / "voxtrix" / "voice.bin", deterministic_bytes("voice", 40 * 1024))
+        assert_file(install / "app" / "vcam" / "native" / "FluxformVcamSource.dll", deterministic_bytes("vcam-dll", 20 * 1024))
+        assert_file(install / "app" / "vcam" / "Install-Vcam.ps1", b"exit 0" + bytes([10]))
+        install_log = (install / "install.log").read_text(encoding="utf-8", errors="replace")
+        if "FLUXFORM Camera driver registered" not in install_log:
+            tail = chr(10).join(install_log.splitlines()[-14:])
+            raise AssertionError("vcam registration pin failed; log tail:" + chr(10) + tail)
         if not server.range_requests:
             raise AssertionError("resumable download never used an HTTP Range request")
         state = read_json_no_bom(install / "install-state.json")
-        if state.get("components") and len(state["components"]) != 2:
+        if state.get("components") and len(state["components"]) != 3:
             raise AssertionError("install state does not record both components")
         outcome = read_json_no_bom(result_json)
         if not outcome.get("Success"):
             raise AssertionError("result JSON does not report success")
         if (install / "download-cache").exists():
             raise AssertionError("download cache was not cleaned after a successful default install")
+        if not (install / "FLUXFORM.Acquisition.exe").exists():
+            raise AssertionError("installed update helper was not copied beside the machine installation")
         check("split multipart install, concatenated ZIP extraction, resume, hashes, optional voice")
 
         install_core = work / "install-core"
@@ -394,6 +410,31 @@ def main():
         if not (stale_install / "app" / "FLUXFORM.exe").exists():
             raise AssertionError("stale-operation validation did not complete installation")
         check("stale operation cancellation requests are ignored")
+
+        portable_target = work / "PortableFlux"
+        shutil.copytree(str(app), str(portable_target))
+        (portable_target / "settings" / "portable-secret.json").write_bytes(b"portable-secret")
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(1.2)"])
+        portable_workspace = work / "PortableFlux.update-work"
+        try:
+            result = run_command(acquisition_args(exe, "http://127.0.0.1:%d/manifest.json" % port, portable_workspace, work / "result-portable-update.json") + [
+                "--target-app-root", str(portable_target), "--wait-for-exit-pid", str(sleeper.pid),
+                "--skip-registration", "--skip-driver-registration", "--sharing", "off", "--torrent-transport", "off",
+                "--voice-policy", "off", "--vcam-policy", "off",
+            ])
+        finally:
+            if sleeper.poll() is None:
+                sleeper.kill()
+                sleeper.wait(5)
+        if result.returncode:
+            raise AssertionError("portable in-place update failed:\n" + result.stdout)
+        assert_file(portable_target / "settings" / "portable-secret.json", b"portable-secret")
+        assert_file(portable_target / "profiles" / "Neutral.json", b'{"neutral":true}\n')
+        if (portable_workspace / "install-state.json").exists() or (portable_workspace / "FLUXFORM.Acquisition.exe").exists():
+            raise AssertionError("portable update mode wrote machine installation registration state")
+        if not (portable_workspace / "install.log").exists():
+            raise AssertionError("portable update did not write the requested update log")
+        check("portable target-root update waits for owner exit, preserves state, and skips machine registration")
 
         result = run_command([
             str(exe), "--quiet", "--uninstall", "--install-root", str(install),

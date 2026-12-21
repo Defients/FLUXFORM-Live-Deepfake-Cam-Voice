@@ -21,7 +21,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "eye_height",
@@ -43,7 +45,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "eye_roundness",
@@ -65,7 +69,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "iris_scale",
@@ -87,7 +93,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "eye_spacing",
@@ -109,7 +117,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "eyebrow_geometry",
@@ -131,7 +141,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "nose_width",
@@ -153,7 +165,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "nose_length",
@@ -175,7 +189,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "midface_compression",
@@ -197,7 +213,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "cheek_volume",
@@ -219,7 +237,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "cheek_contour",
@@ -241,7 +261,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "jaw_width",
@@ -263,7 +285,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "jaw_taper",
@@ -285,7 +309,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "chin_length",
@@ -307,7 +333,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "chin_width",
@@ -329,7 +357,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "chin_curvature",
@@ -351,7 +381,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "lower_face_compression",
@@ -373,7 +405,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "forehead",
@@ -395,7 +429,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "temples",
@@ -417,7 +453,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "always",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "neotrix_enabled",
@@ -1763,7 +1801,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_uniformity",
@@ -1785,7 +1825,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_contrast",
@@ -1807,7 +1849,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_texture_preservation",
@@ -1829,7 +1873,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_contour_softness",
@@ -1851,7 +1897,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_under_eye",
@@ -1873,7 +1921,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_warmth",
@@ -1895,7 +1945,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "look_redness",
@@ -1917,7 +1969,9 @@
    "reset_class": "none",
    "persist": "profile",
    "availability": "replace_only",
-   "notes": ""
+   "notes": "",
+   "entry_min": -200,
+   "entry_max": 200
   },
   {
    "id": "fluxshadow_strength",
@@ -3579,6 +3633,50 @@
    "notes": "Bypass is identity-persisted; Compare is a separate momentary state."
   },
   {
+   "id": "hybratrix_face_harmony",
+   "label": "Face Harmony",
+   "subsystem": "hybratrix",
+   "tab": "Appearance",
+   "group": "HYBRATRIX Lighting",
+   "description": "Adapt face exposure and color to the camera using stable skin averages. Requires a tracked replacement and lighting enabled.",
+   "type": "int",
+   "min": 0,
+   "max": 100,
+   "neutral": 0,
+   "default": 0,
+   "precision": 0,
+   "scale": 1,
+   "unit": "%",
+   "engine_field": "hybratrix.hybratrix_face_harmony",
+   "hot_reload": true,
+   "reset_class": "none",
+   "persist": "profile",
+   "availability": "replace_only",
+   "notes": ""
+  },
+  {
+   "id": "hybratrix_natural_detail",
+   "label": "Natural Detail",
+   "subsystem": "hybratrix",
+   "tab": "Appearance",
+   "group": "HYBRATRIX Lighting",
+   "description": "Soften fine texture to the left or enhance existing texture to the right. Adapts to local contrast on tracked replacement skin with lighting enabled.",
+   "type": "int",
+   "min": -100,
+   "max": 100,
+   "neutral": 0,
+   "default": 0,
+   "precision": 0,
+   "scale": 1,
+   "unit": "%",
+   "engine_field": "hybratrix.hybratrix_natural_detail",
+   "hot_reload": true,
+   "reset_class": "none",
+   "persist": "profile",
+   "availability": "replace_only",
+   "notes": ""
+  },
+  {
    "id": "hybratrix_brightness",
    "label": "Lighting brightness",
    "subsystem": "hybratrix",
@@ -4477,19 +4575,167 @@
     "hybratrix_lighting_enabled": true,
     "hybratrix_brightness": 0,
     "hybratrix_warmth": 0,
+    "hybratrix_face_harmony": 0,
+    "hybratrix_natural_detail": 0,
     "hybratrix_contrast": 0
    },
    "Soft Studio": {
     "hybratrix_lighting_enabled": true,
     "hybratrix_brightness": 10,
     "hybratrix_warmth": 8,
+    "hybratrix_face_harmony": 0,
+    "hybratrix_natural_detail": 0,
     "hybratrix_contrast": 12
    },
    "Warm Studio": {
     "hybratrix_lighting_enabled": true,
     "hybratrix_brightness": 8,
     "hybratrix_warmth": 35,
+    "hybratrix_face_harmony": 0,
+    "hybratrix_natural_detail": 0,
     "hybratrix_contrast": 8
+   }
+  },
+  "neotrix_face": {
+   "order": [
+    "neutral",
+    "conservative",
+    "experimental",
+    "sculpted_contour",
+    "soft_oval",
+    "bold_angular",
+    "extreme_sculpted",
+    "extreme_angular"
+   ],
+   "neutral": {},
+   "conservative": {
+    "eye_width": 9,
+    "eye_height": 13,
+    "nose_width": -7,
+    "jaw_width": -10,
+    "chin_length": -9
+   },
+   "experimental": {
+    "eye_width": 18,
+    "eye_height": 24,
+    "eye_roundness": 12,
+    "eye_spacing": 5,
+    "nose_width": -14,
+    "nose_length": -7,
+    "cheek_volume": 9,
+    "jaw_width": -18,
+    "jaw_taper": 7,
+    "chin_length": -16,
+    "lower_face_compression": 8,
+    "look_brightness": 8,
+    "look_under_eye": 8
+   },
+   "sculpted_contour": {
+    "jaw_width": -34,
+    "jaw_taper": 18,
+    "chin_length": 10,
+    "chin_width": -8,
+    "cheek_contour": 22,
+    "temples": -6
+   },
+   "soft_oval": {
+    "jaw_width": -18,
+    "jaw_taper": -8,
+    "chin_length": -6,
+    "chin_curvature": 10,
+    "cheek_volume": 10,
+    "forehead": -5
+   },
+   "bold_angular": {
+    "jaw_width": 24,
+    "jaw_taper": 28,
+    "chin_width": 14,
+    "chin_length": -4,
+    "cheek_contour": 30
+   },
+   "extreme_sculpted": {
+    "jaw_width": -85,
+    "jaw_taper": 55,
+    "chin_length": 34,
+    "chin_width": -32,
+    "cheek_contour": 65,
+    "lower_face_compression": 20,
+    "temples": -18
+   },
+   "extreme_angular": {
+    "jaw_width": 72,
+    "jaw_taper": 82,
+    "chin_width": 48,
+    "chin_length": -24,
+    "cheek_contour": 78,
+    "forehead": 16,
+    "temples": 20
+   }
+  },
+  "neotrix_nose": {
+   "order": [
+    "neutral",
+    "conservative",
+    "experimental",
+    "refined_nose",
+    "sculpted_nose",
+    "broad_strong",
+    "extreme_narrow",
+    "extreme_strong"
+   ],
+   "neutral": {},
+   "conservative": {
+    "eye_width": 9,
+    "eye_height": 13,
+    "nose_width": -7,
+    "jaw_width": -10,
+    "chin_length": -9
+   },
+   "experimental": {
+    "eye_width": 18,
+    "eye_height": 24,
+    "eye_roundness": 12,
+    "eye_spacing": 5,
+    "nose_width": -14,
+    "nose_length": -7,
+    "cheek_volume": 9,
+    "jaw_width": -18,
+    "jaw_taper": 7,
+    "chin_length": -16,
+    "lower_face_compression": 8,
+    "look_brightness": 8,
+    "look_under_eye": 8
+   },
+   "refined_nose": {
+    "nose_width": -18,
+    "nose_length": -8,
+    "midface_compression": 6,
+    "cheek_volume": 5
+   },
+   "sculpted_nose": {
+    "nose_width": -34,
+    "nose_length": -16,
+    "midface_compression": 14,
+    "cheek_contour": 18
+   },
+   "broad_strong": {
+    "nose_width": 24,
+    "nose_length": 10,
+    "midface_compression": -8,
+    "cheek_volume": 12
+   },
+   "extreme_narrow": {
+    "nose_width": -120,
+    "nose_length": -42,
+    "midface_compression": 36,
+    "cheek_volume": -18,
+    "cheek_contour": 40
+   },
+   "extreme_strong": {
+    "nose_width": 96,
+    "nose_length": 38,
+    "midface_compression": -28,
+    "cheek_volume": 28
    }
   }
  }

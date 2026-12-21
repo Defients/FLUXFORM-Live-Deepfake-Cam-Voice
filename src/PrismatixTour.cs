@@ -173,10 +173,25 @@ namespace Fluxform
                 long startAt = tourClock.ElapsedMilliseconds;
                 sessionButton.PerformClick();
                 TourAssert(engine != null, "Start camera starts the engine");
-                await Task.Delay(700);
-                await TourShot("05-starting", "Delayed first frame: models loading, output black");
-                TourAssert(previewChip.Text.StartsWith("Starting", StringComparison.Ordinal), "starting state shown before first frame");
-                TourCase("delayed first frame presented as Starting (not Transforming)");
+                // The starting presentation must never claim transformation
+                // before a verified frame exists.  How long the Starting state
+                // is visible depends on machine speed (warm CUDA caches can
+                // produce the first frame in well under a second), so observe
+                // continuously instead of asserting at a fixed delay.
+                bool startingObserved = false;
+                bool prematureTransforming = false;
+                var startupWatch = Stopwatch.StartNew();
+                while (preview.Frame == null && startupWatch.ElapsedMilliseconds < 90000)
+                {
+                    if (previewChip.Text.StartsWith("Starting", StringComparison.Ordinal)) startingObserved = true;
+                    if (previewChip.Text.StartsWith("Transforming", StringComparison.Ordinal)) prematureTransforming = true;
+                    await Task.Delay(25);
+                }
+                if (startingObserved)
+                    await TourShot("05-starting", "Delayed first frame: models loading, output black");
+                TourAssert(!prematureTransforming, "chip never claims Transforming before the first verified frame");
+                TourCase(startingObserved ? "delayed first frame presented as Starting (not Transforming)" :
+                    "fast startup: no premature Transforming claim (Starting state too brief to sample)");
                 await Until(() => preview.Frame != null, 90000, "first verified transformed frame");
                 long firstFrame = tourClock.ElapsedMilliseconds - startAt;
                 long cameraOpenedAt = tourClock.ElapsedMilliseconds;
@@ -195,6 +210,7 @@ namespace Fluxform
                 splitCompareButton.PerformClick();
                 TourAssert(!preview.SplitCompareEnabled, "split comparison toggle disarms the preview split");
 
+                if (compactLayout && !sheetOpen) lookButton.PerformClick();
                 editLookButton.PerformClick();
                 TourAssert(editor != null, "Edit look opens");
                 Navigate("Refinement");
@@ -284,14 +300,37 @@ namespace Fluxform
                 await Until(() => preview.Frame != null && !preview.IsIdentityTransitionActive, 30000, "live after rejection recovery");
 
                 // Face loss, reconnecting and recovery from the replay plan.
-                await UntilStable(() => previewChip.Text.StartsWith("No face", StringComparison.Ordinal) || previewChip.Text.StartsWith("Face lost", StringComparison.Ordinal),
-                    2500, 150000, "face loss state");
-                await TourShot("14-face-lost", "Face loss in replay input");
-                TourCase("face loss presented (no face / hold per policy)");
-                await UntilStable(() => previewChip.Text.StartsWith("Waiting for", StringComparison.Ordinal), 1500, 60000, "reconnecting state");
-                await TourShot("15-reconnecting", "Camera stopped sending frames: Waiting for camera");
+                // Adaptive Live is the product default and has a deliberately
+                // different zero-face contract: the detector-proven empty frame
+                // stays live as camera-only passthrough instead of entering a
+                // held/black face-loss state.  The tour validates whichever
+                // persisted policy it is running under, but the shipped portable
+                // tree exercises the adaptive default.
+                bool adaptiveZeroFace = outputPolicy == OutputPolicy.Adaptive;
+                await UntilStable(() => adaptiveZeroFace
+                        ? previewChip.Text.StartsWith("Camera only · no face found", StringComparison.Ordinal)
+                        : previewChip.Text.StartsWith("No face", StringComparison.Ordinal) || previewChip.Text.StartsWith("Face lost", StringComparison.Ordinal),
+                    2500, 150000, adaptiveZeroFace ? "adaptive zero-face passthrough state" : "face loss state");
+                await TourShot("14-face-lost", adaptiveZeroFace
+                    ? "Adaptive Live: detector-proven zero-face input stays camera-only live"
+                    : "Face loss in replay input");
+                if (adaptiveZeroFace)
+                {
+                    TourAssert(preview.IsPassthroughFrame && !preview.IsHeldFrame,
+                        "adaptive zero-face frame is live passthrough, not a held transformation");
+                    TourAssert(output != null && output.HasFrame,
+                        "adaptive zero-face passthrough reaches the clean output");
+                    int passthroughNonBlack;
+                    if (output.IsEntirelyBlack(out passthroughNonBlack))
+                        throw new InvalidOperationException("Adaptive zero-face passthrough output was black.");
+                    TourCase("adaptive zero-face detector verdict presented honestly as camera-only live passthrough");
+                }
+                else TourCase("face loss presented (no face / hold per policy)");
+                await UntilStable(() => previewChip.Text.StartsWith("Camera stalled", StringComparison.Ordinal), 1500, 60000, "capture-stall state");
+                await TourShot("15-reconnecting", "Camera stopped sending frames: stalled, output holds");
                 TourAssert(activeIdentity != null && activeIdentity.Id == recordB.Id, "identity preserved across capture gap");
-                TourCase("reconnecting presented as Waiting for <camera>; identity preserved");
+                TourAssert(output != null && output.HasFrame, "clean output holds the last verified frame across the capture gap");
+                TourCase("capture gap presented as Camera stalled; output holds last verified frame; identity preserved");
                 await Until(() => previewChip.Text.StartsWith("Transforming", StringComparison.Ordinal), 40000, "recovery");
                 await Task.Delay(600);
                 await TourShot("16-recovered", "Frames resumed: Transforming");
@@ -313,24 +352,50 @@ namespace Fluxform
                 Environment.SetEnvironmentVariable("FLUXFORM_REPLAY_PLAN", "{\"windows\":[],\"duration\":14}");
                 sessionButton.PerformClick();
                 await Until(() => preview.Frame != null, 90000, "second session first frame");
-                await Until(() => engine == null || previewChip.Text.StartsWith("Waiting", StringComparison.Ordinal), 60000, "camera loss");
+                await Until(() => engine == null || previewChip.Text.StartsWith("Camera stalled", StringComparison.Ordinal) ||
+                    previewChip.Text.Contains("disconnected"), 60000, "camera loss");
                 await Task.Delay(1500);
-                await TourShot("18-camera-lost", "Replay camera ended mid-session");
+                await TourShot("18-camera-lost", "Replay camera ended mid-session: output holds");
                 result["camera_loss_state"] = TourState("camera-loss");
-                await Until(() => output == null || !output.HasFrame, 8000, "clean output black after camera loss");
+                if (engine != null)
+                {
+                    // Persistent is the default policy: receiver-facing output must
+                    // survive the camera loss with the last verified transformation
+                    // rather than cutting to black.  The operator surface still
+                    // names the stall honestly through the chip above.
+                    int heldNonBlack;
+                    TourAssert(output != null && output.HasFrame, "clean output retained the last verified frame after camera loss");
+                    if (output.IsEntirelyBlack(out heldNonBlack))
+                        throw new InvalidOperationException("Camera-loss held output was black.");
+                    TourCase("camera loss: output holds last verified frame, stall presented, recovery actions offered");
+                }
+                else TourCase("camera loss: engine exited, output black");
+                // A hidden Button ignores PerformClick. Re-establish the transport
+                // destination before driving Stop, and verify the actual outcome
+                // before attempting to focus the offline anatomy surface.
+                result["post_loss_destination"] = destination;
+                if (destination != DestStudio || editor != null) GoDestination(DestStudio);
+                if (engine != null)
+                {
+                    TourAssert(sessionButton.Visible && sessionButton.Enabled, "Stop is available after camera loss");
+                    sessionButton.PerformClick();
+                }
+                await Until(() => engine == null && preview.Frame == null && (output == null || !output.HasFrame),
+                    8000, "camera loss stop clears preview and clean output");
                 AssertBlackOutput();
-                TourCase("camera loss: output black, recovery actions offered");
-                if (engine != null) sessionButton.PerformClick();
                 output.CloseWindow();
                 await Until(() => output == null || !output.IsOpen, 4000, "output closed");
 
                 // Anatomy → live → stopped → anatomy.
+                // In compact layout the editor replaces its preview. The focus
+                // assertion below needs both surfaces displayed together.
+                if (compactLayout) { PlaceOnPrimary(Ui.S(1440), Ui.S(860)); await Task.Delay(400); }
                 for (int cycle = 0; cycle < 2; cycle++)
                 {
                     Navigate("Refinement");
                     refinementRegion = "Face shape";
                     Navigate("Refinement");
-                    var jaw = right.Controls.OfType<PrecisionControl>().FirstOrDefault(c => c.ParameterKey == "jaw_width");
+                    var jaw = DescendantControls<PrecisionControl>(right).FirstOrDefault(c => c.ParameterKey == "jaw_width");
                     TourAssert(jaw != null, "jaw width control present in Face shape region");
                     jaw.Focus();
                     await Task.Delay(300);
@@ -350,7 +415,7 @@ namespace Fluxform
                 TourCase("anatomy → live → stopped → anatomy ×2");
                 refinementRegion = "Lips";
                 Navigate("Refinement");
-                var lips = right.Controls.OfType<PrecisionControl>().FirstOrDefault(c => c.ParameterKey == "lip_upper_fullness");
+                var lips = DescendantControls<PrecisionControl>(right).FirstOrDefault(c => c.ParameterKey == "lip_upper_fullness");
                 if (lips != null) { lips.Focus(); await Task.Delay(300); }
                 await TourShot("20-anatomy-focus-lips", "Lips region, keyboard focus on Upper lip fullness");
 

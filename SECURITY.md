@@ -4,7 +4,7 @@
 
 | Version | Status |
 |---|---|
-| 1.0.1 | stable — security fixes land on `main` |
+| 1.1.0 | stable — security fixes land on `main` |
 | 1.0.0 | superseded — upgrade recommended |
 
 Older snapshot builds are unsupported.
@@ -40,8 +40,13 @@ do **not** open a public issue for security defects.
   split armed under a persistent warning. Output otherwise clears on
   errors, stale frames, disconnects, avatar-generation changes and worker
   death.
-- **No network surface**: FLUXFORM performs no telemetry and no cloud
-  inference. Any unexpected network behavior is a bug — please report it.
+- **No telemetry or cloud inference**: FLUXFORM performs no telemetry and no
+  cloud inference. Expected network activity is limited to explicit
+  user-initiated artifact downloads, explicitly consented sharing/update
+  payload acquisition, and the optional release-manifest update check (a small
+  fixed GitHub Releases HTTPS request that can be disabled in Settings →
+  About). Update payloads are never downloaded automatically. Any other
+  unexpected network behavior is a bug — please report it.
 - **Local user data**: `faces/`, `identities/`, `recordings/`, `settings/`
   and `diagnostics/` are private local state and are excluded from the
   repository and release archives by construction

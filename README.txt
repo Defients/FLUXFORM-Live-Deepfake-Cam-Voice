@@ -1,4 +1,4 @@
-FLUXFORM PORTAL 1.0.5 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 2.0.0-rc.1 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
@@ -19,7 +19,7 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v1.0.5)
+PUBLIC-CORE STATUS (v2.0.0-rc.1)
 This portable tree is the checkpoint-free public core. Visual inference
 checkpoints and the restoration provider are user-acquired and never bundled.
 On first use FLUXFORM downloads the official SimSwap release artifacts plus
@@ -47,6 +47,18 @@ INSTALL / PORTABLE EXECUTION
    repair\ must remain beside it.
 4. User data is local: identities\, profiles\, settings\, faces\ and
    diagnostics\. Treat these as private.
+
+UPDATES
+Settings > About can check for updates manually, and update checking on launch
+is enabled by default. The check downloads only the small release manifest;
+it sends no identity, settings, usage or machine data. New payloads are never
+downloaded or installed automatically. Choosing Update closes FLUXFORM and
+starts the separate hash-verifying acquisition helper, which replaces the
+application in place while preserving user-controlled state. Portable copies
+must remain user-writable; machine-wide installer copies require one UAC
+consent. Portable updates use a sibling <FLUXFORM>.update-work folder for
+resumable payload evidence and logs. If an update cannot start or complete,
+the full release installer remains the recovery path.
 
 FIRST TRANSFORMATION
 On a genuine first run, FLUXFORM offers the First Transformation wizard. It is
@@ -144,6 +156,15 @@ raw microphone passthrough. The checkpoint-free FLUXFORM core does not bundle
 voice models. Any optional VOXTRIX add-on is separately packaged and separately
 licensed; user voice models remain external private data.
 
+Ambient sound passthrough is an optional session-only voice feature and remains
+off by default. When explicitly enabled, sounds the local classifier proves are
+not voice (typing, clicks and room noise) can pass unconverted so the output
+sounds natural; speech still converts and output mute/privacy cut silence it.
+The classifier boundary is documented in RESPONSIBLE-USE.md: very brief
+whispered fragments and perfectly steady monotone humming can be misclassified,
+so leave the feature off if that trade is unacceptable. It is never stored in
+an identity and no identity apply can enable it silently.
+
 This development-validated feature requires the VOXTRIX host, isolated Python
 audio runtime, worker and vendored RVC core to be present. Those components are
 not part of the checkpoint-free core archive. When authorized, the optional
@@ -161,13 +182,22 @@ pipeline window into a cost atlas and reversible operator advice; it never
 changes appearance values automatically.
 
 Black output is a privacy-safe fallback, not a successful transformation. It is
-used for startup, invalid/stale frames, tracking loss after the configured hold,
-hard appearance barriers, missing output and shutdown. Balanced/Continuity
-policies can hold the last verified frame only within explicit bounded policy.
-The separate Live Camera output policy is an explicit opt-in: during non-fatal
-tracking loss it shows the live unmodified camera image, which can reveal your
-real appearance. Stale frames, camera loss, worker errors, avatar failures and
-shutdown still black out. Ctrl+B is a different deliberate operator comparison:
+used for startup before the first verified frame, hard appearance barriers,
+worker errors, avatar failures, missing output and shutdown. The Persistent
+output policy keeps the last verified transformation on air through tracking
+loss, stale frames and camera stalls until tracking recovers; Strict, Balanced
+and Continuity offer immediate or bounded blackout behavior instead. Adaptive
+Live is the default for new installations and keeps the stream moving whenever
+no face is detected in frame: stepping away never freezes or cuts, a face
+visible but not yet verified holds the last verified frame instead, and rare
+detector misses can briefly reveal the real camera image. Use Persistent if
+that residual detector-miss risk is unacceptable. The separate Live Camera
+output policy is a stronger explicit opt-in: during non-fatal tracking loss it
+shows the live unmodified camera image, which can reveal your real appearance.
+Stale frames, camera loss, worker errors, avatar failures and shutdown still
+black out. Ctrl+M is the panic/privacy cut: it immediately blacks clean output
+and silences program voice together for the rest of the session. Ctrl+B is a
+different deliberate operator comparison:
 while enabled it sends fresh unmodified camera video with explicit provenance
 and a visible comparison state, then Ctrl+B or Restore transformed output
 returns to the verified transformation boundary. The output menu's split
@@ -175,21 +205,30 @@ comparison is a third deliberate mode: while it is armed, the Studio preview
 and the clean output both show raw input beside the transformation so
 receivers can audit the difference, and the Studio warns until it is disarmed.
 
-DISCORD AND OBS
-FLUXFORM does not secretly register a system camera or claim automatic receiver
-integration. To connect output:
+DISCORD, OBS AND FLUXFORM CAMERA
+FLUXFORM does not secretly register a system camera. The optional FLUXFORM
+Camera add-on is a separate Windows 11 virtual-camera component; installer
+builds offer it as a disclosed default-selected component that you can uncheck,
+and portable users install it only through the explicit elevated action in
+Settings. When enabled, select FLUXFORM Camera as the video input in a
+camera-aware receiver. The device carries the same verified-or-black canonical
+program output as Clean Output and blacks or invalidates when FLUXFORM stops
+writing. It is a preview feature: Discord and DirectShow/ffmpeg receiver proof
+exists on the development machine, but the full receiver matrix is not yet
+claimed. Validate routing and privacy before relying on it with other people.
 
-OBS:
+OBS remains useful for scenes, compositing, recording and streaming:
 1. Open FLUXFORM Clean Output.
 2. In OBS, add Window Capture.
 3. Select the FLUXFORM Clean Output window.
 4. Crop/resize in OBS as required. Use OBS Virtual Camera if you need a virtual
-   camera device.
+   camera device through OBS.
 
 Discord:
-Select the virtual camera exposed by OBS (or another receiver) in Discord's
-camera settings. If the receiver shows black, verify that FLUXFORM is actively
-transforming and that the correct clean-output window is captured.
+Select FLUXFORM Camera directly when the optional add-on is installed and
+enabled, or select the virtual camera exposed by OBS. If the receiver shows
+black, verify that FLUXFORM is actively transforming, that no privacy cut or
+hold state is active, and that the correct clean-output path is being captured.
 
 TROUBLESHOOTING
 • Camera cannot open: close other camera applications, check Windows camera
@@ -199,8 +238,9 @@ TROUBLESHOOTING
   original package. If user-acquired model checkpoints are corrupt or missing,
   import them again from their upstream sources.
 • No face / tracking loss: improve lighting, center the face and reduce
-  occlusion. Black output after the hold is deliberate unless Live Camera was
-  explicitly selected and unmodified camera passthrough is acceptable.
+  occlusion. Under the default output policy the last verified transformation
+  holds until tracking recovers; black output during tracking loss means a
+  stricter output policy is selected or a hard failure occurred.
 • Identity missing assets: open Edit → Relink source image, restore the file,
   or import a portable copy with embedded assets.
 • Receiver shows black: confirm that the preview is live, open the clean-output

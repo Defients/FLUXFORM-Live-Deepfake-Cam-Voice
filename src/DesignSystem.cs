@@ -139,11 +139,18 @@ namespace Fluxform
             return new Font(family, points * SimulatedScale, style, GraphicsUnit.Point);
         }
 
-        // Display typography factory.  Creature Display ships only in Regular;
-        // it is already a display-weight face, so strong hierarchy is carried
-        // by size/color/state rather than synthesized bold.  If loading fails,
-        // callers receive their prior Segoe family and requested style.
+        // BLACK AMETHYST typography boundary: display roles outside the
+        // wordmark use the legible existing UI families.  Creature Display is
+        // reserved for the official FLUXFORM wordmark treatment only.
         public static Font DisplayFont(string fallbackFamily, float points, FontStyle fallbackStyle)
+        {
+            return F(fallbackFamily, points, fallbackStyle);
+        }
+
+        // Official wordmark factory.  Creature Display ships only in Regular;
+        // it is already a display-weight face.  If loading fails, the prior
+        // Segoe fallback preserves a usable header rather than failing chrome.
+        public static Font BrandDisplayFont(string fallbackFamily, float points, FontStyle fallbackStyle)
         {
             FontFamily creature = CreatureFonts.Family;
             if (creature != null)
@@ -151,67 +158,70 @@ namespace Fluxform
             return F(fallbackFamily, points, fallbackStyle);
         }
 
-        // CORRUPTURE — Lustrous Obsidian semantic foundation.  PRISMATIX VI
-        // keeps the neutral axis in warm graphite mineral tones: obsidian,
-        // blackened alloy, smoked glass, champagne metal, restrained identity
-        // violet and operational cyan.  Elevation levels:
+        // PRISMATIX IX — BLACK AMETHYST semantic foundation.  The neutral axis
+        // is deep violet-black mineral rather than warm graphite: controlled
+        // panel elevation, amethyst action accents, operational teal, retained
+        // amber/error semantics and no champagne-metal control vocabulary.
+        // Legacy token names such as Gold remain only to avoid a disruptive
+        // cross-tree rename; their values are the Black Amethyst tokens.
+        // Elevation levels:
         //   L0 Void       — foundational shell
         //   L1 Obsidian   — primary workspace surfaces
         //   L2 Alloy/Carbon — structural surfaces and standard interactive areas
         //   L3 ScarGlass  — elevated inspectors, selected objects, dialogs
         //   L4            — floating overlays (rendered as deepest scar glass)
-        public static readonly Color Void = Color.FromArgb(12, 12, 18);        // #0C0C12 foundational obsidian
-        public static readonly Color Obsidian = Color.FromArgb(16, 16, 23);   // #101017 primary workspace surface
-        public static readonly Color Alloy = Color.FromArgb(25, 24, 33);      // blackened alloy structure
-        public static readonly Color Carbon = Color.FromArgb(33, 31, 43);     // #211F2B graphite content surface
-        public static readonly Color CarbonRaised = Color.FromArgb(43, 40, 54);
-        public static readonly Color ScarGlass = Color.FromArgb(47, 43, 60);  // smoked graphite-violet glass
-        public static readonly Color ScarDeep = Color.FromArgb(34, 31, 43);   // scar glass recessed depth
+        public static readonly Color Void = Color.FromArgb(12, 9, 18);          // #0C0912 Black Amethyst window foundation
+        public static readonly Color Obsidian = Color.FromArgb(21, 16, 30);    // #15101E primary panel surface
+        public static readonly Color Alloy = Color.FromArgb(24, 18, 34);       // quiet blackened plum structure
+        public static readonly Color Carbon = Color.FromArgb(33, 24, 45);      // #21182D raised interactive surface
+        public static readonly Color CarbonRaised = Color.FromArgb(45, 33, 62);
+        public static readonly Color ScarGlass = Color.FromArgb(42, 31, 58);   // elevated black-amethyst glass
+        public static readonly Color ScarDeep = Color.FromArgb(28, 21, 40);    // scar glass recessed depth
         // Structure is a panel seam, not the sole boundary of an interactive
         // control.  Interactive edges (slider wells, focus, buttons) carry
         // their own higher-contrast strokes.  Measured 2026-12-07 against
         // Carbon #211F2B: Structure ≈ 2.4:1, recorded as a seam exception.
-        public static readonly Color Structure = Color.FromArgb(92, 86, 104);
-        public static readonly Color StructureSoft = Color.FromArgb(72, 66, 84);
-        public static readonly Color Gold = Color.FromArgb(184, 155, 106);    // #B89B6A champagne metal
-        // GoldDim is meaningful text and focus metal.  #B09266 is ≥4.5:1 on
-        // Scar Glass, the lightest common surface it is drawn on.
-        public static readonly Color GoldDim = Color.FromArgb(176, 146, 102);
+        public static readonly Color Structure = Color.FromArgb(57, 43, 77);   // #392B4D decorative panel separation
+        public static readonly Color StructureSoft = Color.FromArgb(43, 32, 60);
+        public static readonly Color Gold = Color.FromArgb(148, 86, 232);      // #9456E8 amethyst action accent (legacy token name)
+        // GoldDim is meaningful highlight text and focus emphasis.  #C6A0FF is
+        // high-contrast on Scar Glass, the lightest common surface it is drawn on.
+        public static readonly Color GoldDim = Color.FromArgb(198, 160, 255);  // #C6A0FF fine highlight (legacy token name)
         public static readonly Color Cyan = Color.FromArgb(104, 201, 211);    // #68C9D3 operational cyan
         public static readonly Color CyanDim = Color.FromArgb(44, 100, 108);
-        public static readonly Color Corruption = Color.FromArgb(121, 80, 201); // #7950C9 restrained identity violet
-        public static readonly Color Rupture = Color.FromArgb(176, 148, 220); // violet text, ≥4.5:1 on Scar Glass
-        public static readonly Color FluxViolet = Color.FromArgb(168, 85, 247);
-        public static readonly Color FluxHighlight = Color.FromArgb(226, 181, 255);
-        public static readonly Color FluxDepth = Color.FromArgb(121, 40, 216);
-        public static readonly Color FluxBloom = Color.FromArgb(147, 51, 234);
-        public static readonly Color Spectral = Color.FromArgb(232, 228, 224); // #E8E4E0 platinum foreground
-        public static readonly Color Muted = Color.FromArgb(172, 166, 184);    // supporting text, ≥5.8:1 on Scar Glass
+        public static readonly Color Corruption = Color.FromArgb(148, 86, 232);  // #9456E8 amethyst identity accent
+        public static readonly Color Rupture = Color.FromArgb(198, 160, 255);  // #C6A0FF violet text
+        public static readonly Color FluxViolet = Color.FromArgb(148, 86, 232);
+        public static readonly Color FluxHighlight = Color.FromArgb(198, 160, 255);
+        public static readonly Color FluxDepth = Color.FromArgb(91, 42, 174);
+        public static readonly Color FluxBloom = Color.FromArgb(148, 86, 232);
+        public static readonly Color Spectral = Color.FromArgb(240, 234, 248); // #F0EAF8 primary text
+        public static readonly Color Muted = Color.FromArgb(163, 154, 175);    // #A39AAF secondary text
         // Faint is the quietest color still allowed for meaningful text.
         // #9E96AA is ≥4.5:1 on Scar Glass.  Do not use it for disabled-only
         // decoration; Decor is the resting non-text chrome color.
         public static readonly Color Faint = Color.FromArgb(158, 150, 170);
         public static readonly Color Decor = Color.FromArgb(132, 124, 148);
         public static readonly Color Success = Color.FromArgb(84, 214, 176);
-        public static readonly Color Warning = Color.FromArgb(233, 174, 98);   // #E9AE62 amber — pending/warning, distinct from gold primary
+        public static readonly Color Warning = Color.FromArgb(233, 174, 98);   // #E9AE62 amber — pending/warning, distinct from the amethyst primary
         public static readonly Color Error = Color.FromArgb(239, 113, 136);
         // SPECTRIX anatomical influence crimson — a semantic editor-inspection
         // accent distinct from destructive/error chrome while remaining inside
-        // the CORRUPTURE red-violet family.
+        // the violet-red semantic family.
         public static readonly Color SpectrixCrimson = Color.FromArgb(224, 91, 121);  // #E05B79 spectral crimson
         public static readonly Color Ink = Color.FromArgb(7, 7, 11);
 
-        // Typography scale.  Creature Display carries titles, tabs and action
-        // captions; Segoe UI remains the body/input face. Consolas is reserved
-        // for genuinely technical readouts (hex masks, telemetry numerics).
-        // Role scale.  Display faces carry brand and headings.  Segoe carries
-        // anything a user must read to operate the instrument.  Consolas is
-        // technical metadata only.  Supporting text stays within one step of
-        // body so density never drops back to an 8 pt engineering label.
+        // Typography scale.  Creature Display is reserved for the official
+        // wordmark/subtitle only; headings, tabs, actions and inputs use the
+        // legible UI faces below.  Consolas is reserved for genuinely technical
+        // readouts (hex masks, telemetry numerics).  Supporting text stays
+        // within one step of body so density never drops back to an 8 pt
+        // engineering label.
         public static readonly Font Brand = DisplayFont("Segoe UI", 17f, FontStyle.Bold);          // product wordmark
         public static readonly Font BrandSub = DisplayFont("Segoe UI", 8.2f, FontStyle.Bold);      // decorative signature
         public static readonly Font Heading = DisplayFont("Segoe UI Semibold", 15f, FontStyle.Regular); // destination title
-        public static readonly Font Section = DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular); // section heading
+        public static readonly Font Section = DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular); // legacy compact section heading
+        public static readonly Font SectionLarge = DisplayFont("Segoe UI Semibold", 11.6f, FontStyle.Regular); // centered inspector section heading
         public static readonly Font Subhead = DisplayFont("Segoe UI Semibold", 11f, FontStyle.Regular);   // subsection
         public static readonly Font DialogTitle = DisplayFont("Segoe UI Semibold", 12f, FontStyle.Regular);
         public static readonly Font Button = F("Segoe UI", 9.5f, FontStyle.Regular);
@@ -221,6 +231,7 @@ namespace Fluxform
         public static readonly Font InputLarge = F("Segoe UI", 15f, FontStyle.Regular);
         public static readonly Font Body = F("Segoe UI", 9.75f, FontStyle.Regular);                 // primary body
         public static readonly Font BodyStrong = F("Segoe UI Semibold", 9.75f, FontStyle.Regular);
+        public static readonly Font SettingsNavText = F("Bahnschrift SemiCondensed", 12f, FontStyle.Bold);
         public static readonly Font NavText = DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
         public static readonly Font Small = F("Segoe UI", 9.15f, FontStyle.Regular);                // supporting text
         public static readonly Font SmallStrong = F("Segoe UI Semibold", 9.15f, FontStyle.Regular); // control label
@@ -271,6 +282,7 @@ namespace Fluxform
         public static void FillPath(Graphics graphics, GraphicsPath path, Color color)
         {
             using (var brush = new SolidBrush(color)) graphics.FillPath(brush, path);
+            Materials.PaintBasicFillTexture(graphics, path, color);
         }
 
         public static void StrokePath(Graphics graphics, GraphicsPath path, Color color, float width)
@@ -328,18 +340,51 @@ namespace Fluxform
             public override Color OverflowButtonGradientEnd { get { return Ui.Carbon; } }
         }
 
+        private sealed class AmethystMenuRenderer : ToolStripProfessionalRenderer
+        {
+            private readonly Dictionary<ToolStripItem, MotionChannel> highlights = new Dictionary<ToolStripItem, MotionChannel>();
+            public AmethystMenuRenderer() : base(new MenuColors()) { RoundedEdges = false; }
+
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                MotionChannel glow;
+                if (!highlights.TryGetValue(e.Item, out glow))
+                    highlights[e.Item] = glow = new MotionChannel(e.ToolStrip);
+                double target = e.Item.Enabled && e.Item.Selected ? 1 : 0;
+                if (glow.Target != target) glow.To(target, Motion.HoverMs);
+                var rect = new Rectangle(1, 1, e.Item.Width - 2, e.Item.Height - 2);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var path = Rounded(rect, S(6)))
+                    FillPath(e.Graphics, path, Blend(Carbon, CarbonRaised, glow.Value));
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                e.TextColor = !e.Item.Enabled ? Muted : e.Item.Selected ? GoldDim : e.Item.ForeColor;
+                base.OnRenderItemText(e);
+            }
+        }
+
         public static void StyleMenu(ToolStrip strip)
         {
-            strip.Renderer = new ToolStripProfessionalRenderer(new MenuColors());
+            strip.Renderer = new AmethystMenuRenderer();
+            var popup = strip as ToolStripDropDownMenu;
+            if (popup != null)
+            {
+                popup.ShowImageMargin = strip.Items.Cast<ToolStripItem>().Any(i => i.Image != null);
+                popup.ShowCheckMargin = strip.Items.OfType<ToolStripMenuItem>().Any(i => i.Checked || i.CheckOnClick);
+            }
             strip.BackColor = Ui.Carbon;
             strip.ForeColor = Ui.Spectral;
             strip.Font = Ui.Body;
             strip.Padding = new Padding(3);
             foreach (ToolStripItem item in strip.Items)
             {
-                item.ForeColor = Ui.Spectral;
+                item.ForeColor = Regex.IsMatch(item.Text ?? "", @"^&?(Delete|Remove|Clear|Reset|Stop|Discard|Forget|Cancel job)\b", RegexOptions.IgnoreCase) ? GoldDim : Spectral;
+                var menuItem = item as ToolStripMenuItem;
+                if (menuItem != null && menuItem.HasDropDownItems) StyleMenu(menuItem.DropDown);
                 item.Font = Ui.Body;
-                item.Padding = new Padding(6, 4, 6, 4);
+                item.Padding = new Padding(S(7), S(5), S(7), S(5));
             }
         }
 
@@ -359,6 +404,14 @@ namespace Fluxform
         private static readonly string[] TooltipCautionTerms = {
             "black", "cannot", "fail", "failed", "missing", "never", "required", "silence",
             "silent", "unavailable", "without" };
+
+        internal static string ParameterCopy(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return text;
+            return text.Replace("COSMETRIX", "Makeup").Replace("NEOTRIX", "Face shape").Replace("HYBRATRIX", "Lighting")
+                .Replace("DERMATRIX", "Blemish").Replace("OCULATRIX", "Eyes").Replace("PHILTRIX", "Philtrum")
+                .Replace("LIPTRIX", "Lip shape").Replace("SPECTRIX", "Anatomy");
+        }
 
         private static string NormalizeTooltipText(string text)
         {
@@ -426,7 +479,33 @@ namespace Fluxform
 
         // Popup sizes the tooltip and Draw paints it; both must wrap at the
         // same width or the paint pass re-breaks lines the box cannot hold.
-        private const int TooltipWrapWidth = 270;
+        private static int HelpWidth(string text)
+        {
+            int cap = text != null && text.Length > 280 ? 560 : text != null && text.Length > 85 ? 500 : 410;
+            return Math.Max(40, Math.Min(Ui.S(cap), Screen.FromPoint(Cursor.Position).WorkingArea.Width - Ui.S(48)));
+        }
+
+        private static IEnumerable<string> TooltipPieces(string paragraph, int maxWidth)
+        {
+            foreach (var token in paragraph.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string rest = token;
+                while (rest.Length > 1 && MeasureTooltipWord(rest) > maxWidth)
+                {
+                    int lo = 1, hi = rest.Length;
+                    while (hi > lo + 1)
+                    {
+                        int mid = (lo + hi) / 2;
+                        if (MeasureTooltipWord(rest.Substring(0, mid)) > maxWidth) hi = mid;
+                        else lo = mid;
+                    }
+                    if (char.IsHighSurrogate(rest[lo-1])) lo++;
+                    yield return rest.Substring(0, lo);
+                    rest = rest.Substring(lo);
+                }
+                if (rest.Length > 0) yield return rest;
+            }
+        }
 
         private static List<List<TooltipWord>> LayoutTooltip(string text, int maxWidth, out int width, out int lineHeight)
         {
@@ -439,7 +518,7 @@ namespace Fluxform
             {
                 var line = new List<TooltipWord>();
                 int used = 0;
-                foreach (string piece in paragraph.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+                foreach (string piece in TooltipPieces(paragraph, maxWidth))
                 {
                     var item = new TooltipWord { Text = piece, Color = TooltipWordColor(piece),
                         Width = MeasureTooltipWord(piece), LeadingSpace = line.Count != 0 };
@@ -459,6 +538,16 @@ namespace Fluxform
             }
             foreach (var line in lines) width = Math.Max(width, MeasureTooltipLine(line));
             return lines;
+        }
+
+        // Exact owner-drawn tooltip dimensions, using the same wrapping pass as
+        // the Popup/Draw pair.  Manual placement needs this measurement before
+        // the native tooltip window exists.
+        internal static Size MeasureTooltipSize(string text)
+        {
+            int width, lineHeight;
+            var lines = LayoutTooltip(text, HelpWidth(text), out width, out lineHeight);
+            return new Size(width + Ui.S(25), lines.Count * lineHeight + Ui.S(15));
         }
 
         // Owner-drawn tooltip chrome: the native yellow balloon has no place in
@@ -483,7 +572,7 @@ namespace Fluxform
             tip.Popup += (s, e) => {
                 string text = tip.GetToolTip(e.AssociatedControl);
                 int width, lineHeight;
-                var lines = LayoutTooltip(text, Ui.S(TooltipWrapWidth), out width, out lineHeight);
+                var lines = LayoutTooltip(text, HelpWidth(text), out width, out lineHeight);
                 e.ToolTipSize = new Size(width + Ui.S(25), lines.Count * lineHeight + Ui.S(15));
             };
             tip.Draw += (s, e) => {
@@ -499,7 +588,7 @@ namespace Fluxform
                     Ui.GoldDim, Ui.Corruption, 90f))
                     e.Graphics.FillRectangle(accent, e.Bounds.X + 4, e.Bounds.Y + 5, 2, e.Bounds.Height - 10);
                 int width, lineHeight;
-                var lines = LayoutTooltip(e.ToolTipText, Ui.S(TooltipWrapWidth), out width, out lineHeight);
+                var lines = LayoutTooltip(e.ToolTipText, HelpWidth(e.ToolTipText), out width, out lineHeight);
                 int y = e.Bounds.Y + Ui.S(7);
                 foreach (var line in lines)
                 {
@@ -525,6 +614,140 @@ namespace Fluxform
                 }
             };
             return tip;
+        }
+    }
+
+    // Manually positioned themed tooltip for very small affordances such as
+    // toggle switches.  Native automatic placement can throw a wide tooltip far
+    // from its owner near a screen edge; this keeps the same themed tooltip
+    // visually adjacent above/below the switch, with side placement as fallback.
+    internal static class AdjacentTip
+    {
+        private sealed class Attachment
+        {
+            public Control Control;
+            public string Text;
+            public bool Hovering;
+            public bool Pending;
+            public int EnteredTick;
+        }
+
+        private static readonly object Sync = new object();
+        private static readonly List<Attachment> Attachments = new List<Attachment>();
+        private static Timer clock;
+
+        public static void Attach(Control control, string text)
+        {
+            if (control == null || string.IsNullOrEmpty(text)) return;
+            var attachment = new Attachment { Control = control, Text = text };
+            lock (Sync) Attachments.Add(attachment);
+            control.MouseEnter += delegate
+            {
+                attachment.Hovering = true;
+                attachment.Pending = true;
+                attachment.EnteredTick = Environment.TickCount;
+                EnsureClock();
+            };
+            control.MouseLeave += delegate
+            {
+                attachment.Hovering = false;
+                attachment.Pending = false;
+                Hide(attachment);
+            };
+            control.MouseDown += delegate { attachment.Pending = false; Hide(attachment); };
+            control.VisibleChanged += delegate
+            {
+                if (!control.Visible) { attachment.Pending = false; Hide(attachment); }
+            };
+            control.Disposed += delegate
+            {
+                attachment.Pending = false;
+                Hide(attachment);
+                lock (Sync) Attachments.Remove(attachment);
+            };
+        }
+
+        private static void EnsureClock()
+        {
+            lock (Sync)
+            {
+                if (clock == null)
+                {
+                    clock = new Timer { Interval = 80 };
+                    clock.Tick += Tick;
+                }
+                if (!clock.Enabled) clock.Start();
+            }
+        }
+
+        private static void Tick(object sender, EventArgs e)
+        {
+            List<Attachment> snapshot;
+            lock (Sync) snapshot = new List<Attachment>(Attachments);
+            bool pending = false;
+            foreach (var attachment in snapshot)
+            {
+                var control = attachment.Control;
+                if (control == null || control.IsDisposed)
+                {
+                    lock (Sync) Attachments.Remove(attachment);
+                    continue;
+                }
+                if (!attachment.Pending) continue;
+                if (!attachment.Hovering || !control.Visible) { attachment.Pending = false; continue; }
+                if (Environment.TickCount - attachment.EnteredTick < 420) { pending = true; continue; }
+                attachment.Pending = false;
+                Show(attachment);
+            }
+            lock (Sync)
+            {
+                foreach (var attachment in Attachments)
+                    if (attachment.Pending) pending = true;
+                if (!pending && clock != null) clock.Stop();
+            }
+        }
+
+        private static int Clamp(int value, int minimum, int maximum)
+        {
+            if (maximum < minimum) return minimum;
+            return Math.Max(minimum, Math.Min(maximum, value));
+        }
+
+        private static void Show(Attachment attachment)
+        {
+            var control = attachment.Control;
+            if (control == null || control.IsDisposed || !control.Visible || !control.IsHandleCreated) return;
+            Size size = Ui.MeasureTooltipSize(attachment.Text);
+            Point origin;
+            try { origin = control.PointToScreen(Point.Empty); }
+            catch (InvalidOperationException) { return; }
+            Rectangle area = Screen.FromControl(control).WorkingArea;
+            int gap = Ui.S(8);
+            int x = origin.X + control.Width - size.Width;
+            int aboveY = origin.Y - size.Height - gap;
+            int belowY = origin.Y + control.Height + gap;
+            int y;
+            if (aboveY >= area.Y + 4) y = aboveY;
+            else if (belowY + size.Height <= area.Bottom - 4) y = belowY;
+            else
+            {
+                int leftX = origin.X - size.Width - gap;
+                int rightX = origin.X + control.Width + gap;
+                if (leftX >= area.X + 4) x = leftX;
+                else if (rightX + size.Width <= area.Right - 4) x = rightX;
+                y = origin.Y + (control.Height - size.Height) / 2;
+            }
+            x = Clamp(x, area.X + 4, area.Right - size.Width - 4);
+            y = Clamp(y, area.Y + 4, area.Bottom - size.Height - 4);
+            try { Ui.SharedTooltip().Show(attachment.Text, control, x - origin.X, y - origin.Y, 8000); }
+            catch (Exception) { }
+        }
+
+        private static void Hide(Attachment attachment)
+        {
+            if (attachment == null || attachment.Control == null) return;
+            try { Ui.SharedTooltip().Hide(attachment.Control); }
+            catch (Exception) { }
         }
     }
 
@@ -741,13 +964,87 @@ namespace Fluxform
         }
     }
 
+    // Owner-drawn static text.  A WinForms Label with a transparent BackColor
+    // samples the parent's flat background color rather than the pixels a
+    // custom-painted parent actually produced, so text over material panels
+    // or rounded header plates sat on a mismatched rectangle.  This control
+    // instead fills its client rectangle from the real backdrop — the parent
+    // PrismPanel's material when there is one, otherwise its own opaque
+    // BackColor — and then draws the text itself.
+    internal class FluxLabel : Control
+    {
+        internal bool UseLocalFill;
+        private ContentAlignment textAlign = ContentAlignment.MiddleLeft;
+
+        public FluxLabel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AccessibleRole = AccessibleRole.StaticText;
+            TabStop = false;
+        }
+
+        public ContentAlignment TextAlign
+        {
+            get { return textAlign; }
+            set { textAlign = value; Invalidate(); }
+        }
+
+        public override string Text
+        {
+            get { return base.Text; }
+            set { base.Text = value; Invalidate(); }
+        }
+
+        private TextFormatFlags FormatFlags()
+        {
+            var flags = TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+            switch (textAlign)
+            {
+                case ContentAlignment.TopCenter:
+                case ContentAlignment.MiddleCenter:
+                case ContentAlignment.BottomCenter:
+                    flags |= TextFormatFlags.HorizontalCenter; break;
+                case ContentAlignment.TopRight:
+                case ContentAlignment.MiddleRight:
+                case ContentAlignment.BottomRight:
+                    flags |= TextFormatFlags.Right; break;
+            }
+            switch (textAlign)
+            {
+                case ContentAlignment.TopLeft:
+                case ContentAlignment.TopCenter:
+                case ContentAlignment.TopRight:
+                    flags |= TextFormatFlags.Top; break;
+                case ContentAlignment.BottomLeft:
+                case ContentAlignment.BottomCenter:
+                case ContentAlignment.BottomRight:
+                    flags |= TextFormatFlags.Bottom; break;
+                default:
+                    flags |= TextFormatFlags.VerticalCenter; break;
+            }
+            return flags;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (UseLocalFill || !PrismPanel.PaintAncestorBackdrop(g, this))
+                using (var brush = new SolidBrush(BackColor.A == 255 ? BackColor : Ui.Obsidian))
+                    g.FillRectangle(brush, ClientRectangle);
+            if (string.IsNullOrEmpty(Text)) return;
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle,
+                Enabled ? ForeColor : SystemColors.GrayText, FormatFlags());
+        }
+    }
+
     internal enum FluxIcon
     {
         None, Studio, Avatars, Refinement, Makeup, Capture, Profiles, Performance, Output,
         Settings, ChevronDown, ChevronUp, ChevronRight, Collapse, Expand, Play, Stop, Demo,
         Clean, Save, Search, Star, Reset, Info, Warning, Error, Check, Camera,
         External, Close, Command, Maximize, Minimize, Restore, Voice,
-        Pencil, Undo, Redo, More, Plus, Back, Help, Fullscreen, Person, Microphone, Wave, Route, Split
+        Pencil, Undo, Redo, More, Plus, Back, Help, Fullscreen, Person, Microphone, Wave, Route, Split, Shield, Sun, Pause
     }
 
     internal static class FluxIcons
@@ -778,18 +1075,35 @@ namespace Fluxform
                         graphics.DrawArc(pen, x + 3, y + 11, w - 6, h - 4, 200, 140);
                         break;
                     case FluxIcon.Refinement:
-                        for (int row = 0; row < 3; row++)
+                    {
+                        // Sculpted concave four-point star with a crisp secondary
+                        // sparkle — scales proportionally at every row-icon size.
+                        float s = Math.Min(w, h);
+                        float ox = x + (w - s) * .5f, oy = y + (h - s) * .5f;
+                        float sx = ox + s * .42f, sy = oy + s * .53f, r = s * .36f, k = s * .075f;
+                        using (var star = new GraphicsPath())
                         {
-                            int yy = y + 4 + row * 5;
-                            graphics.DrawLine(pen, x + 2, yy, x + w - 2, yy);
-                            int knob = row == 0 ? x + w / 3 : row == 1 ? x + 2 * w / 3 : cx;
-                            graphics.FillEllipse(brush, knob - 2, yy - 2, 5, 5);
+                            star.AddBezier(sx, sy - r, sx + k, sy - k, sx + k, sy - k, sx + r, sy);
+                            star.AddBezier(sx + r, sy, sx + k, sy + k, sx + k, sy + k, sx, sy + r);
+                            star.AddBezier(sx, sy + r, sx - k, sy + k, sx - k, sy + k, sx - r, sy);
+                            star.AddBezier(sx - r, sy, sx - k, sy - k, sx - k, sy - k, sx, sy - r);
+                            star.CloseFigure();
+                            graphics.DrawPath(pen, star);
                         }
+                        float mx = ox + s * .78f, my = oy + s * .24f, mr = s * .14f;
+                        graphics.DrawLine(pen, mx, my - mr, mx, my + mr);
+                        graphics.DrawLine(pen, mx - mr, my, mx + mr, my);
                         break;
+                    }
                     case FluxIcon.Makeup:
-                        graphics.DrawArc(pen, x + 3, y + 4, w - 6, h - 5, 20, 140);
-                        graphics.DrawArc(pen, x + 3, y + 4, w - 6, h - 5, 200, 140);
-                        graphics.DrawLine(pen, x + 4, cy + 1, x + w - 4, cy + 1);
+                        // Lips: a cupid-bow upper contour, a fuller lower
+                        // contour and the center seam.  At row-icon size this
+                        // remains recognizable where the retired two-arc mark
+                        // collapsed into a circle with a minus sign.
+                        graphics.DrawBezier(pen, new Point(x + 3, cy), new Point(x + w / 4, y + 3), new Point(x + w / 3, y + 3), new Point(cx, cy - 1));
+                        graphics.DrawBezier(pen, new Point(cx, cy - 1), new Point(x + w - w / 3, y + 3), new Point(x + w - w / 4, y + 3), new Point(x + w - 3, cy));
+                        graphics.DrawBezier(pen, new Point(x + 3, cy), new Point(x + w / 3, y + h - 2), new Point(x + w - w / 3, y + h - 2), new Point(x + w - 3, cy));
+                        graphics.DrawBezier(pen, new Point(x + 4, cy + 1), new Point(cx - 3, cy + 3), new Point(cx + 3, cy + 3), new Point(x + w - 4, cy + 1));
                         break;
                     case FluxIcon.Voice:
                         graphics.DrawRectangle(pen, cx - 3, inset.Top + 1, 6, 8);
@@ -836,20 +1150,71 @@ namespace Fluxform
                             graphics.DrawLine(pen, x1, y1, x2, y2);
                         }
                         break;
+                    case FluxIcon.Sun:
+                    {
+                        float s = Math.Min(w, h);
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float inner = s * .21f;
+                        graphics.DrawEllipse(pen, fcx - inner, fcy - inner, inner * 2f, inner * 2f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double angle = i * Math.PI / 4;
+                            float r1 = s * .33f, r2 = s * .46f;
+                            graphics.DrawLine(pen,
+                                fcx + (float)(Math.Cos(angle) * r1), fcy + (float)(Math.Sin(angle) * r1),
+                                fcx + (float)(Math.Cos(angle) * r2), fcy + (float)(Math.Sin(angle) * r2));
+                        }
+                        break;
+                    }
+                    case FluxIcon.Shield:
+                    {
+                        var shield = new[] {
+                            new PointF(cx, y + h * .08f), new PointF(x + w * .82f, y + h * .22f),
+                            new PointF(x + w * .78f, y + h * .58f), new PointF(cx, y + h * .92f),
+                            new PointF(x + w * .22f, y + h * .58f), new PointF(x + w * .18f, y + h * .22f) };
+                        graphics.DrawPolygon(pen, shield);
+                        graphics.DrawLine(pen, x + w * .37f, y + h * .48f, x + w * .47f, y + h * .60f);
+                        graphics.DrawLine(pen, x + w * .47f, y + h * .60f, x + w * .66f, y + h * .36f);
+                        break;
+                    }
                     case FluxIcon.ChevronDown:
-                        graphics.DrawLines(pen, new[] { new Point(x + 4, y + 6), new Point(cx, y + h - 5), new Point(x + w - 4, y + 6) });
+                    {
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float dx = w * .28f, dy = h * .16f;
+                        graphics.DrawLines(pen, new[] { new PointF(fcx - dx, fcy - dy), new PointF(fcx, fcy + dy), new PointF(fcx + dx, fcy - dy) });
                         break;
+                    }
                     case FluxIcon.ChevronUp:
-                        graphics.DrawLines(pen, new[] { new Point(x + 4, y + h - 5), new Point(cx, y + 5), new Point(x + w - 4, y + h - 5) });
+                    {
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float dx = w * .28f, dy = h * .16f;
+                        graphics.DrawLines(pen, new[] { new PointF(fcx - dx, fcy + dy), new PointF(fcx, fcy - dy), new PointF(fcx + dx, fcy + dy) });
                         break;
+                    }
                     case FluxIcon.ChevronRight:
-                        graphics.DrawLines(pen, new[] { new Point(x + 6, y + 4), new Point(x + w - 5, cy), new Point(x + 6, y + h - 4) });
+                    {
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float dx = w * .16f, dy = h * .28f;
+                        graphics.DrawLines(pen, new[] { new PointF(fcx - dx, fcy - dy), new PointF(fcx + dx, fcy), new PointF(fcx - dx, fcy + dy) });
                         break;
+                    }
                     case FluxIcon.Collapse:
-                        graphics.DrawLines(pen, new[] { new Point(x + w - 5, y + 3), new Point(x + 4, cy), new Point(x + w - 5, y + h - 3) });
+                    {
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float dx = w * .18f, dy = h * .30f;
+                        graphics.DrawLines(pen, new[] { new PointF(fcx + dx, fcy - dy), new PointF(fcx - dx, fcy), new PointF(fcx + dx, fcy + dy) });
                         break;
+                    }
                     case FluxIcon.Expand:
-                        graphics.DrawLines(pen, new[] { new Point(x + 5, y + 3), new Point(x + w - 4, cy), new Point(x + 5, y + h - 3) });
+                    {
+                        float fcx = x + w * .5f, fcy = y + h * .5f;
+                        float dx = w * .18f, dy = h * .30f;
+                        graphics.DrawLines(pen, new[] { new PointF(fcx - dx, fcy - dy), new PointF(fcx + dx, fcy), new PointF(fcx - dx, fcy + dy) });
+                        break;
+                    }
+                    case FluxIcon.Pause:
+                        graphics.DrawLine(pen, cx - w / 6, y + h / 6, cx - w / 6, y + h - h / 6);
+                        graphics.DrawLine(pen, cx + w / 6, y + h / 6, cx + w / 6, y + h - h / 6);
                         break;
                     case FluxIcon.Play:
                         using (var fill = new SolidBrush(color))
@@ -1030,6 +1395,7 @@ namespace Fluxform
 
     internal class FluxButton : Button
     {
+        public bool Pill;
         private bool hover, pressed;
         private readonly MotionChannels motion;
         // Slow caption marquee: while hovered or focused, a caption wider than
@@ -1039,16 +1405,46 @@ namespace Fluxform
         private int marqueeOrigin = -1;
         private bool marqueeActive;
         private const double MarqueePixelsPerSecond = 30.0;
+        internal bool MarqueeEnabled;
+        internal bool ReturnGlow;
+        private Timer attentionClock;
+        private int attentionOrigin = -1;
+        private bool attentionPulse;
+        public const int AttentionPulsePeriodMilliseconds = 2500;
         private FluxButtonKind kind = FluxButtonKind.Secondary;
         public FluxButtonKind Kind { get { return kind; } set { if (kind == value) return; kind = value; Invalidate(); } }
         private FluxIcon icon = FluxIcon.None;
         public FluxIcon Icon { get { return icon; } set { if (icon == value) return; icon = value; Invalidate(); } }
+        internal Color? IconTint { get; set; }
+        internal bool UppercaseCaption { get; set; }
+        private FluxIcon trailingIcon = FluxIcon.None;
+        public FluxIcon TrailingIcon { get { return trailingIcon; } set { if (trailingIcon == value) return; trailingIcon = value; Invalidate(); } }
         private bool iconOnly;
         public bool IconOnly { get { return iconOnly; } set { if (iconOnly == value) return; iconOnly = value; Invalidate(); } }
         private bool selected;
         public bool Selected { get { return selected; } set { if (selected == value) return; selected = value; Invalidate(); } }
+        private bool restingPlate;
+        // Quiet icon buttons can opt into a permanent instrument plate. The
+        // shape is therefore stable between rest and hover; hover only relights it.
+        internal bool InheritBackdrop;
+        public bool RestingPlate { get { return restingPlate; } set { if (restingPlate == value) return; restingPlate = value; Invalidate(); } }
         private Color? hoverFore;
         public Color? HoverForeColor { get { return hoverFore; } set { if (hoverFore == value) return; hoverFore = value; Invalidate(); } }
+        // Rare continuous attention pulse for operator actions that must remain
+        // discoverable.  The clock exists only while the pulse is active and
+        // clearing the property stops it immediately rather than completing a cycle.
+        public bool AttentionPulse
+        {
+            get { return attentionPulse; }
+            set
+            {
+                if (attentionPulse == value) return;
+                attentionPulse = value;
+                attentionOrigin = value ? Environment.TickCount : -1;
+                SyncAttentionClock();
+                Invalidate();
+            }
+        }
         // PRISMATIX IV actions center icon and caption together; legacy
         // buttons keep their left-anchored icon unless they opt in.
         private bool centerWithIcon;
@@ -1092,11 +1488,39 @@ namespace Fluxform
         protected override void OnMouseUp(MouseEventArgs e) { pressed = false; motion.Press.To(0, Motion.PressMs); Invalidate(); base.OnMouseUp(e); }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { StopMarquee(); Invalidate(); base.OnLostFocus(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnEnabledChanged(EventArgs e) { SyncAttentionClock(); Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnVisibleChanged(EventArgs e) { SyncAttentionClock(); Invalidate(); base.OnVisibleChanged(e); }
+
+        private void SyncAttentionClock()
+        {
+            bool run = attentionPulse && Visible && Enabled && Motion.InteractionEnabled && !IsDisposed;
+            if (run && attentionClock == null)
+            {
+                attentionClock = new Timer { Interval = 40 };
+                attentionClock.Tick += (sender, args) => {
+                    if (!attentionPulse || !Visible || !Enabled || !Motion.InteractionEnabled || IsDisposed)
+                    {
+                        attentionClock.Stop();
+                        Invalidate();
+                        return;
+                    }
+                    Invalidate();
+                };
+            }
+            if (attentionClock != null)
+            {
+                if (run && !attentionClock.Enabled) attentionClock.Start();
+                else if (!run && attentionClock.Enabled) attentionClock.Stop();
+            }
+        }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing && marqueeClock != null) marqueeClock.Dispose();
+            if (disposing)
+            {
+                if (marqueeClock != null) marqueeClock.Dispose();
+                if (attentionClock != null) attentionClock.Dispose();
+            }
             base.Dispose(disposing);
         }
 
@@ -1130,7 +1554,7 @@ namespace Fluxform
             int full = TextRenderer.MeasureText(g, text ?? "", font,
                 new Size(int.MaxValue, box.Height),
                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine).Width;
-            bool rolling = full > box.Width && (hover || Focused) && Enabled && Motion.InteractionEnabled;
+            bool rolling = MarqueeEnabled && full > box.Width && (hover || Focused) && Enabled && Motion.InteractionEnabled;
             if (!rolling)
             {
                 StopMarquee();
@@ -1164,7 +1588,7 @@ namespace Fluxform
             border = Ui.Blend(Ui.Structure, Ui.Cyan, .35);
             if (Kind == FluxButtonKind.Primary)
             {
-                back = Ui.Gold; fore = Ui.Ink; border = Ui.Gold;
+                back = Ui.Gold; fore = Color.White; border = Ui.Blend(Ui.Gold, Ui.FluxHighlight, .28);
             }
             else if (Kind == FluxButtonKind.Accent)
             {
@@ -1177,10 +1601,12 @@ namespace Fluxform
             else if (Kind == FluxButtonKind.Ghost)
             {
                 // Honor an explicitly assigned ForeColor (favorite stars tint
-                // gold when active); untouched ghosts stay subdued.
-                back = BackColor;
+                // gold when active); untouched ghosts stay subdued. Resting-plate
+                // ghosts receive a very quiet elevation so their silhouette is
+                // present before the pointer arrives.
+                back = RestingPlate ? Ui.Blend(BackColor, Ui.CarbonRaised, .72) : BackColor;
                 fore = ForeColor == Ui.Spectral ? Ui.Muted : ForeColor;
-                border = back;
+                border = RestingPlate ? Ui.Blend(BackColor, Ui.StructureSoft, .72) : back;
             }
             else if (Kind == FluxButtonKind.Nav)
             {
@@ -1255,10 +1681,16 @@ namespace Fluxform
             var backdrop = Parent as PrismPanel;
             if (backdrop != null)
                 backdrop.PaintBackdrop(g, this);
-            else
+            else if (!InheritBackdrop || !PrismPanel.PaintAncestorBackdrop(g, this))
                 using (var brush = new SolidBrush(baseSurface))
                     g.FillRectangle(brush, ClientRectangle);
 
+            if (ReturnGlow && Motion.AtmosphereEnabled && !Prism.HighContrast && Visible)
+            {
+                Motion.RegisterAtmosphere(this);
+                Materials.PaintGlow(g, ClientRectangle, Ui.Gold, (int)(36 + 18 * Math.Sin(Motion.AtmospherePhase * Math.PI * 2)), .42, .5, .62, .84);
+            }
+            int buttonRadius = Pill ? Math.Min(bounds.Width, bounds.Height) / 2 : Ui.Radius;
             if (Kind == FluxButtonKind.Nav)
             {
                 // Hover is driven by the eased motion channel so the plate,
@@ -1304,19 +1736,36 @@ namespace Fluxform
             }
             else if (Kind == FluxButtonKind.Ghost)
             {
-                if (hover && Enabled)
-                    using (var path = Ui.Rounded(bounds, Ui.Radius))
+                if ((hover || RestingPlate) && Enabled)
+                    using (var path = Ui.Rounded(bounds, buttonRadius))
+                    {
                         Ui.FillPath(g, path, back);
+                        if (RestingPlate)
+                        {
+                            Color plateEdge = hover ? Ui.Blend(border, Ui.GoldDim, .34) : border;
+                            Ui.StrokePath(g, path, plateEdge, hover ? 1.15f : .8f);
+                            if (!SystemInformation.HighContrast)
+                                Materials.PaintGlow(g, bounds, Ui.Gold, hover ? 13 : 5, .28, .12, .58, .62);
+                        }
+                    }
             }
             else
             {
-                using (var path = Ui.Rounded(bounds, Ui.Radius))
+                bool metal = !Pill && backdrop != null && backdrop.Material == MaterialKind.BrushedPanel && !SystemInformation.HighContrast;
+                using (var path = metal ? Materials.MachinedEdge(bounds, Ui.S(9)) : Ui.Rounded(bounds, buttonRadius))
                 {
                     if (Kind == FluxButtonKind.Primary && Enabled && !SystemInformation.HighContrast)
                     {
                         // Surgical gold: a specular metallic ramp keyed off the
                         // interpolated interaction color so press/hover still read.
-                        using (var brush = Materials.GoldSpecular(ClientRectangle, true))
+                        if (metal)
+                        {
+                            var state = g.Save();
+                            g.SetClip(path, CombineMode.Intersect);
+                            Materials.PaintSatinButton(g, ClientRectangle, true);
+                            g.Restore(state);
+                        }
+                        else using (var brush = Materials.GoldSpecular(ClientRectangle, true))
                             g.FillPath(brush, path);
                         double darken = motion.PressValue;
                         double lift = motion.HoverValue * (1 - darken);
@@ -1337,13 +1786,29 @@ namespace Fluxform
                     Color edge = hover && Enabled && border != back ?
                         Ui.Blend(border, Kind == FluxButtonKind.Primary ? Color.White : fore, .16) : border;
                     if (edge != back) Ui.StrokePath(g, path, edge, 1);
-                    if (Enabled && !pressed && Height > 8)
+                    if (!Pill && !metal && Enabled && !pressed && Height > 8)
                         using (var pen = new Pen(Ui.Blend(back, Color.White,
                             Kind == FluxButtonKind.Primary ? .12 : .055), 1))
-                            g.DrawLine(pen, Ui.Radius + 2, 1, Math.Max(Ui.Radius + 2, Width - Ui.Radius - 3), 1);
+                            g.DrawLine(pen, buttonRadius + 2, 1, Math.Max(buttonRadius + 2, Width - buttonRadius - 3), 1);
                 }
             }
 
+            if (attentionPulse && Enabled)
+            {
+                int origin = attentionOrigin < 0 ? Environment.TickCount : attentionOrigin;
+                int elapsed = Environment.TickCount - origin;
+                double phase = (elapsed % AttentionPulsePeriodMilliseconds) / (double)AttentionPulsePeriodMilliseconds;
+                double wave = .5 - .5 * Math.Cos(phase * Math.PI * 2);
+                using (var pulsePath = Ui.Rounded(bounds, buttonRadius))
+                {
+                    using (var wash = new SolidBrush(Ui.WithAlpha(Ui.Gold, 3 + (int)(7 * wave))))
+                        g.FillPath(wash, pulsePath);
+                    using (var pen = new Pen(Ui.WithAlpha(Ui.Gold, 15 + (int)(30 * wave)), Math.Max(1.1f, Ui.S(1.2f))))
+                        g.DrawPath(pen, pulsePath);
+                }
+            }
+
+            string caption = UppercaseCaption ? Text.ToUpperInvariant() : Text;
             int x = Ui.S(Kind == FluxButtonKind.Nav ? 16 : 11);
             if (Icon != FluxIcon.None)
             {
@@ -1353,13 +1818,15 @@ namespace Fluxform
                 {
                     // Icon + caption are centered as one group, matching the
                     // reference action buttons.
-                    int textWidth = TextRenderer.MeasureText(Text ?? "", Font).Width;
+                    int textWidth = TextRenderer.MeasureText(caption ?? "", Font).Width;
                     int group = iconSize + Ui.S(6) + textWidth;
                     int start = Math.Max(Ui.S(8), (Width - group) / 2);
                     iconRect.X = start;
                     x = start;
                 }
-                FluxIcons.Draw(g, Icon, iconRect, fore, Math.Max(1.6f, 1.6f * Ui.Scale));
+                Color iconColor = Enabled && !SystemInformation.HighContrast && IconTint.HasValue
+                    ? Ui.Blend(fore, IconTint.Value, .65) : fore;
+                FluxIcons.Draw(g, Icon, iconRect, iconColor, Math.Max(1.6f, 1.6f * Ui.Scale));
                 x += iconSize + Ui.S(6);
             }
             if (!IconOnly)
@@ -1371,13 +1838,20 @@ namespace Fluxform
                 // the previous 15 px allowance ellipsized even the word "Reset"
                 // at the widths the rows assign.
                 int textLeft = Icon == FluxIcon.None ? 4 : x;
-                int textRight = Width - 5;
+                int textRight = TrailingIcon != FluxIcon.None ? Width - Ui.S(28) : Width - 5;
                 if (Icon != FluxIcon.None && TextAlignCenteredWithIcon && Kind != FluxButtonKind.Nav)
                 {
                     flags = (flags & ~TextFormatFlags.HorizontalCenter) | TextFormatFlags.Left;
                 }
-                DrawMarqueeText(g, Text, Font, new Rectangle(textLeft, 0,
+                DrawMarqueeText(g, caption, Font, new Rectangle(textLeft, 0,
                     Math.Max(1, textRight - textLeft), Height), fore, flags);
+            }
+            if (!IconOnly && TrailingIcon != FluxIcon.None)
+            {
+                int tSize = Math.Max(Ui.S(12), Math.Min(Ui.S(15), Height / 3));
+                var tRect = new Rectangle(Width - Ui.S(14) - tSize, (Height - tSize) / 2, tSize, tSize);
+                Color tColor = Enabled ? Ui.WithAlpha(fore, 215) : fore;
+                FluxIcons.Draw(g, TrailingIcon, tRect, tColor, Math.Max(1.5f, 1.5f * Ui.Scale));
             }
             if (Focused && Enabled)
                 Prism.FocusRing(g, IconOnly
@@ -1410,7 +1884,7 @@ namespace Fluxform
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
-            Size = new Size(36, 20);
+            Size = new Size(Ui.S(36), Ui.S(20));
             BackColor = Ui.Obsidian;
             TabStop = true;
             Cursor = Cursors.Hand;
@@ -1441,32 +1915,46 @@ namespace Fluxform
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(BackColor))
-                g.FillRectangle(brush, ClientRectangle);
-            var track = new Rectangle(1, 2, Width - 2, Height - 4);
+            var host = Parent as LookPillar;
+            if (host != null)
+                host.PaintChildBackdrop(g, this);
+            else
+                using (var brush = new SolidBrush(BackColor))
+                    g.FillRectangle(brush, ClientRectangle);
+            var track = new Rectangle(1, 1, Width - 3, Height - 3);
             double posT = position.Value;
             double hoverT = hoverGlow.Value;
             Color fill;
             if (!Enabled) fill = Ui.Carbon;
             else
             {
-                Color off = Ui.Blend(Ui.StructureSoft, Ui.Structure, hoverT);
-                Color on = Ui.On(BackColor, Ui.Cyan, .38 + .12 * hoverT);
+                Color off = Ui.Blend(Ui.StructureSoft, Ui.Structure, .28 + .42 * hoverT);
+                Color on = Ui.Blend(Ui.Gold, Ui.FluxHighlight, .06 + .10 * hoverT);
                 fill = Ui.Blend(off, on, posT);
             }
-            Color edgeOff = Ui.Structure, edgeOn = Ui.Cyan;
+            Color edgeOff = Ui.Blend(Ui.Structure, Ui.Spectral, .08 + .10 * hoverT);
+            Color edgeOn = Ui.Blend(Ui.FluxHighlight, Ui.Gold, .20);
             Color edge = !Enabled ? Ui.StructureSoft : Ui.Blend(edgeOff, edgeOn, posT);
             using (var path = Ui.Rounded(track, track.Height / 2))
             {
                 Ui.FillPath(g, path, fill);
-                Ui.StrokePath(g, path, edge, 1);
+                if (Enabled && posT > .05 && !Prism.HighContrast)
+                    using (var sheen = new LinearGradientBrush(track,
+                        Color.FromArgb((int)(42 * posT), Color.White),
+                        Color.FromArgb((int)(28 * posT), Ui.Ink), 90f))
+                        g.FillPath(sheen, path);
+                Ui.StrokePath(g, path, edge, 1f);
             }
-            int knob = track.Height - 5;
-            int xOff = track.Left + 3, xOn = track.Right - knob - 3;
+            int knob = track.Height - 4;
+            int xOff = track.Left + 2, xOn = track.Right - knob - 2;
             int x = xOff + (int)Math.Round((xOn - xOff) * posT);
-            Color knobColor = !Enabled ? Ui.Faint : Ui.Blend(Ui.Spectral, Ui.Cyan, .24 * posT);
+            int y = track.Top + 2;
+            if (Enabled && !Prism.HighContrast)
+                using (var shadow = new SolidBrush(Color.FromArgb(62, Ui.Ink)))
+                    g.FillEllipse(shadow, x, y + 1, knob, knob);
+            Color knobColor = !Enabled ? Ui.Faint : Ui.Blend(Color.FromArgb(245, 242, 250), Color.White, posT);
             using (var brush = new SolidBrush(knobColor))
-                g.FillEllipse(brush, x, track.Top + 2, knob + 1, knob + 1);
+                g.FillEllipse(brush, x, y, knob, knob);
             if (Focused) Prism.FocusRing(g, new Rectangle(0, 0, Width - 1, Height - 1));
         }
     }
@@ -1475,6 +1963,8 @@ namespace Fluxform
     {
         private double minimum, maximum = 100, value;
         private bool dragging;
+        public bool WholeFrames;
+        private readonly MotionChannel press;
         private readonly MotionChannel hoverGlow;
         public event EventHandler ValueChanged;
         // Fired when the user double-clicks the slider surface.  Hosts with a
@@ -1507,7 +1997,7 @@ namespace Fluxform
             get { return value; }
             set
             {
-                double coerced = Math.Max(minimum, Math.Min(maximum, value));
+                double coerced = Math.Max(minimum, Math.Min(maximum, WholeFrames ? Math.Round(value) : value));
                 if (Math.Abs(this.value - coerced) < .0000001) return;
                 this.value = coerced;
                 Invalidate();
@@ -1524,6 +2014,7 @@ namespace Fluxform
             BackColor = Ui.Obsidian;
             TabStop = true;
             AccessibleRole = AccessibleRole.Slider;
+            press = new MotionChannel(this);
             Step = 1;
             Accent = Ui.Gold;
             Cursor = Cursors.Hand;
@@ -1535,6 +2026,7 @@ namespace Fluxform
             return new SliderAccessibleObject(this);
         }
 
+        internal bool RestorationFlare;
         private sealed class SliderAccessibleObject : ControlAccessibleObject
         {
             private readonly FluxSlider slider;
@@ -1566,7 +2058,7 @@ namespace Fluxform
         {
             if (e.Button == MouseButtons.Left && Enabled)
             {
-                if (e.Clicks >= 2)
+                if (e.Clicks >= 2 && !WholeFrames)
                 {
                     // The second click of a double-click must not re-jump the
                     // value to the pointer position; it resets instead.
@@ -1580,6 +2072,7 @@ namespace Fluxform
                 }
                 Focus();
                 dragging = true;
+                press.To(1, Motion.PressMs);
                 Capture = true;
                 var started = AdjustmentStarted;
                 if (started != null) started(this, EventArgs.Empty);
@@ -1599,6 +2092,7 @@ namespace Fluxform
             if (e.Button == MouseButtons.Left)
             {
                 bool wasDragging = dragging;
+                press.To(0, Motion.PressMs);
                 dragging = false;
                 Capture = false;
                 if (wasDragging)
@@ -1623,9 +2117,19 @@ namespace Fluxform
             base.OnMouseWheel(e);
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            return (WholeFrames && key >= Keys.PageUp && key <= Keys.Down) || base.IsInputKey(keyData);
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture && dragging) { dragging = false; press.To(0, Motion.PressMs); }
+            base.OnMouseCaptureChanged(e);
+        }
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            double step = e.Shift ? Step / 10.0 : Step;
+            double step = e.Shift && !WholeFrames ? Step / 10.0 : Step;
             bool adjusting = e.KeyCode == Keys.Left || e.KeyCode == Keys.Down || e.KeyCode == Keys.Right || e.KeyCode == Keys.Up ||
                 e.KeyCode == Keys.PageDown || e.KeyCode == Keys.PageUp || e.KeyCode == Keys.Home || e.KeyCode == Keys.End;
             if (adjusting)
@@ -1661,6 +2165,21 @@ namespace Fluxform
             int rail = Math.Max(5, Ui.S(6));
             bool contrast = Prism.HighContrast;
 
+            if (RestorationFlare && Enabled && !contrast && span > 2)
+            {
+                // A soft violet halo follows the restoration amount.
+                float focus = left + span * (float)((Value - Minimum) / Math.Max(.001, Maximum - Minimum));
+                using (var halo = new GraphicsPath())
+                {
+                    halo.AddEllipse(focus - span * .48f, cy - Height * .52f, span * .96f, Height * 1.04f);
+                    using (var glow = new PathGradientBrush(halo))
+                    {
+                        glow.CenterColor = Color.FromArgb(170, 159, 96, 255);
+                        glow.SurroundColors = new[] { Color.FromArgb(0, 112, 65, 212) };
+                        g.FillPath(glow, halo);
+                    }
+                }
+            }
             // Recessed well versus a filled selection.  The resting track is
             // darker than the surface so the control reads as something you
             // can grab, not as a progress decoration.
@@ -1707,9 +2226,9 @@ namespace Fluxform
             // Instrument thumb: a metal rim, an accent body, and a center
             // mark.  Hover and drag enlarge it; keyboard focus keeps the
             // shared focus ring.  Disabled thumbs stay drawn, not hollow.
-            double glowT = Math.Max(hoverGlow.Value, dragging ? 1 : 0);
+            double glowT = Math.Max(hoverGlow.Value, press.Value);
             int hx = left + (int)Math.Round(span * valueFraction);
-            int radius = (int)Math.Round(Ui.S(8) + glowT * Ui.S(1.5f));
+            int radius = (int)Math.Round(Ui.S(8) + glowT * Ui.S(1.5f) - press.Value * Ui.S(1));
             if (glowT > .01 && Enabled && !contrast)
                 using (var glow = new SolidBrush(Ui.WithAlpha(Accent, (int)(48 * glowT))))
                     g.FillEllipse(glow, hx - radius - 4, cy - radius - 4, (radius + 4) * 2, (radius + 4) * 2);
@@ -1729,60 +2248,386 @@ namespace Fluxform
         }
     }
 
-    internal class FluxTextBox : TextBox
+    internal class FluxInputWell : FluxPanel
     {
-        private const int EM_SETCUEBANNER = 0x1501;
-        private string cueBanner = "";
-
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int message, IntPtr wParam, string lParam);
-
-        public string CueBanner
+        internal readonly FluxTextBox Input;
+        private readonly MotionChannel focus;
+        protected virtual int Reserve { get { return Input != null && Input.Multiline ? Ui.S(10) : 0; } }
+        private bool movingThumb;
+        private int wheelDelta;
+        internal bool ScrollDocument(int delta)
         {
-            get { return cueBanner; }
-            set
+            if (!Input.Multiline || !Input.ReadOnly || !Input.IsHandleCreated) return false;
+            wheelDelta += delta;
+            int ticks = wheelDelta / 120;
+            wheelDelta %= 120;
+            int step = SystemInformation.MouseWheelScrollLines;
+            if (step < 0) step = Math.Max(1, Input.ClientSize.Height / LinePitch - 1);
+            if (ticks != 0 && step != 0)
             {
-                cueBanner = value ?? "";
-                if (IsHandleCreated) ApplyCueBanner();
+                SendMessage(Input.Handle, 0xB6, IntPtr.Zero, new IntPtr(-ticks * step));
+                Invalidate();
+            }
+            return true;
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x20A && Input != null && ScrollDocument((short)(m.WParam.ToInt64() >> 16))) return;
+            base.WndProc(ref m);
+        }
+
+        // EDIT retains text selection, keyboard navigation and IME handling.
+        // Its wrapped display lines drive the thin, draggable scroll indicator.
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+
+        // Use the GDI line pitch so the well ends at a full line and
+        // thumb travel accounts for exactly the visible rows.
+        private int LinePitch
+        {
+            get
+            {
+                return Math.Max(1, TextRenderer.MeasureText("Ag", Input.Font, Size.Empty,
+                    TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Height);
             }
         }
-
-        protected override void OnHandleCreated(EventArgs e)
+        private int Lines(int message)
         {
-            base.OnHandleCreated(e);
-            ApplyCueBanner();
+            return SendMessage(Input.Handle, message, IntPtr.Zero, IntPtr.Zero).ToInt32();
         }
-
-        private void ApplyCueBanner()
+        private void ScrollIndicator(Graphics g, int pointerY)
         {
-            if (!string.IsNullOrEmpty(cueBanner))
-                SendMessage(Handle, EM_SETCUEBANNER, new IntPtr(1), cueBanner);
+            if (!Input.Multiline || !Input.IsHandleCreated || Input.Height <= 0) return;
+            int visible = Math.Max(1, Input.ClientSize.Height / LinePitch);
+            int lines = Lines(0xBA); // EM_GETLINECOUNT, including word wrap
+            if (lines <= visible) return;
+            int first = Lines(0xCE); // EM_GETFIRSTVISIBLELINE
+            int size = Math.Min(Input.Height, Math.Max(Ui.S(14), Input.Height * visible / lines));
+            int travel = Input.Height - size;
+            if (g == null)
+            {
+                double fraction = Math.Max(0, Math.Min(1, (pointerY - Input.Top - size / 2.0) / Math.Max(1, travel)));
+                int delta = (int)Math.Round(fraction * (lines - visible)) - first;
+                SendMessage(Input.Handle, 0xB6, IntPtr.Zero, new IntPtr(delta)); // EM_LINESCROLL
+                return;
+            }
+            int y = Input.Top + Math.Min(travel, (int)Math.Round(travel * (double)first / (lines - visible)));
+            using (var path = Ui.Rounded(new Rectangle(Width - Ui.S(11), y, Ui.S(4), size), Ui.S(2)))
+                Ui.FillPath(g, path, Ui.Blend(Ui.Structure, Ui.Muted, movingThumb ? .65 : .36));
+        }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            movingThumb = Input.Multiline && e.X > Input.Right && e.Button == MouseButtons.Left;
+            if (movingThumb) { Input.Focus(); ScrollIndicator(null, e.Y); }
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (movingThumb && Capture) ScrollIndicator(null, e.Y);
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture) { movingThumb = false; Invalidate(); }
+            base.OnMouseCaptureChanged(e);
+        }
+        internal FluxInputWell(FluxTextBox input)
+        {
+            Input = input;
+            focus = new MotionChannel(this);
+            input.BorderStyle = BorderStyle.None;
+            input.Dock = DockStyle.None;
+            input.BackColor = Ui.Carbon;
+            input.ForeColor = Ui.Spectral;
+            input.Enter += delegate { focus.To(1, Motion.HoverMs); };
+            input.Leave += delegate { focus.To(0, Motion.HoverMs); };
+            Height = Math.Max(Ui.S(30), input.PreferredHeight + Ui.S(10));
+            Width = input.Width;
+            BackColor = Ui.Obsidian;
+            Controls.Add(input);
+            Click += delegate { Input.Focus(); };
+        }
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (Input == null) return;
+            int px = Ui.S(7);
+            int h = Input.PreferredHeight;
+            if (Input.Multiline)
+            {
+                int available = Math.Max(1, Height - Ui.S(8)), pitch = LinePitch;
+                h = available < pitch ? available : available - available % pitch;
+            }
+            Input.SetBounds(px, (Height - h) / 2, Math.Max(1, Width - px * 2 - Reserve), h);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(Parent == null ? BackColor : Parent.BackColor);
+            if (Width < 4 || Height < 4) return;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var well = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Ui.S(7)))
+            {
+                Ui.FillPath(e.Graphics, well, Ui.Carbon);
+                Ui.StrokePath(e.Graphics, well, Ui.Blend(Ui.Structure, Ui.Gold, focus.Value), 1);
+            }
+            ScrollIndicator(e.Graphics, 0);
         }
     }
 
-    internal sealed class FluxComboBox : ComboBox
+    internal sealed class FluxNumberBox : FluxInputWell
     {
-        public FluxComboBox()
+        private decimal number;
+        private int places, carry;
+        private bool pending;
+        private readonly MotionChannel up, down;
+        private decimal minimum, maximum = 100;
+        internal decimal Increment = 1;
+        internal decimal Minimum
         {
-            DropDownStyle = ComboBoxStyle.DropDownList;
-            DrawMode = DrawMode.OwnerDrawFixed;
-            FlatStyle = FlatStyle.Flat;
-            BackColor = Ui.Carbon;
-            ForeColor = Ui.Spectral;
+            get { return minimum; }
+            set { minimum = value; maximum = Math.Max(value, maximum); Value = number; }
+        }
+        internal decimal Maximum
+        {
+            get { return maximum; }
+            set { maximum = value; minimum = Math.Min(minimum, value); Value = number; }
+        }
+        protected override int Reserve { get { return Ui.S(18); } }
+        internal event EventHandler ValueChanged;
+        internal int DecimalPlaces { get { return places; } set { places = value; Format(); } }
+        internal decimal Value
+        {
+            get { Commit(); return number; }
+            set
+            {
+                decimal next = Math.Max(Minimum, Math.Min(Maximum, value));
+                bool changed = next != number;
+                number = next;
+                Format();
+                if (changed && ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
+        }
+        internal FluxNumberBox() : base(new FluxTextBox { Font = Ui.Body, TextAlign = HorizontalAlignment.Right })
+        {
+            up = new MotionChannel(this);
+            down = new MotionChannel(this);
+            AccessibleRole = AccessibleRole.SpinButton;
+            Input.TextChanged += delegate { pending = true; };
+            Input.PreviewKeyDown += (s, e) => { if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down) e.IsInputKey = true; };
+            Input.Leave += delegate { Commit(); };
+            Input.KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
+                    StepBy(e.KeyCode == Keys.Up ? 1 : -1);
+                else if (e.KeyCode == Keys.Enter) Commit();
+                else return;
+                e.SuppressKeyPress = true;
+            };
+            Input.MouseWheel += (s, e) => Wheel(e);
+            Format();
+        }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Input.AccessibleName = AccessibleName;
+        }
+        private void Format()
+        {
+            Input.Text = number.ToString("F" + places, CultureInfo.CurrentCulture);
+            pending = false;
+        }
+        internal void Commit()
+        {
+            if (!pending) return;
+            decimal parsed;
+            if (decimal.TryParse(Input.Text, NumberStyles.Number, CultureInfo.CurrentCulture, out parsed)) Value = parsed;
+            else Format();
+        }
+        internal void StepBy(int count) { Value = Value + count * Increment; }
+        internal void Wheel(MouseEventArgs e)
+        {
+            var handled = e as HandledMouseEventArgs;
+            if (handled != null) handled.Handled = true;
+            carry += e.Delta;
+            if (Math.Abs(carry) >= 120) { StepBy(carry / 120); carry %= 120; }
+        }
+        protected override void OnMouseWheel(MouseEventArgs e) { Wheel(e); base.OnMouseWheel(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Input.Focus();
+            if (e.Button == MouseButtons.Left && e.X >= Width - Reserve - Ui.S(3)) StepBy(e.Y < Height / 2 ? 1 : -1);
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool over = e.X >= Width - Reserve - Ui.S(3);
+            up.To(over && e.Y < Height / 2 ? 1 : 0, Motion.HoverMs);
+            down.To(over && e.Y >= Height / 2 ? 1 : 0, Motion.HoverMs);
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            up.To(0, Motion.HoverMs);
+            down.To(0, Motion.HoverMs);
+            base.OnMouseLeave(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            int size = Math.Min(Height / 2, Ui.S(12));
+            var r = new Rectangle(Width - Reserve, Height / 4 - size / 2, size, size);
+            FluxIcons.Draw(e.Graphics, FluxIcon.ChevronUp, r, Ui.Blend(Ui.Muted, Ui.Gold, up.Value));
+            r.Offset(0, Height / 2);
+            FluxIcons.Draw(e.Graphics, FluxIcon.ChevronDown, r, Ui.Blend(Ui.Muted, Ui.Gold, down.Value));
+        }
+    }
+
+    internal sealed class FluxToggleRow : FluxPanel
+    {
+        internal readonly FluxToggle Switch = new FluxToggle();
+        internal bool Checked { get { return Switch.Checked; } set { Switch.Checked = value; } }
+        internal FluxToggleRow()
+        {
+            BackColor = Ui.Obsidian;
             Font = Ui.Body;
-            ItemHeight = 24;
+            ForeColor = Ui.Spectral;
+            Cursor = Cursors.Hand;
+            Height = Ui.S(28);
+            Margin = Padding.Empty;
+            Switch.AccessibleRole = AccessibleRole.CheckButton;
+            Controls.Add(Switch);
+            TextChanged += delegate { Switch.AccessibleName = Text; Invalidate(); };
+        }
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (Switch != null) Switch.Location = new Point(Ui.S(2), (Height - Switch.Height) / 2);
+        }
+        protected override void OnClick(EventArgs e)
+        {
+            if (Enabled) { Switch.Focus(); Checked = !Checked; }
+            base.OnClick(e);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            int x = Switch.Right + Ui.S(8);
+            TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(x, 0, Math.Max(1, Width - x), Height),
+                Enabled ? ForeColor : Ui.Muted, TextFormatFlags.WordBreak | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    // Window controls are outside the docking rectangle. The caption remains
+    // draggable, and resizable tools retain native edge and corner hit tests.
+    internal class FluxWindow : Form
+    {
+        internal Color Accent = Ui.Gold;
+        internal FluxIcon Emblem = FluxIcon.Output;
+        internal bool Resizable = true;
+        private readonly FluxButton close;
+        internal FluxWindow()
+        {
+            SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            BackColor = Ui.Obsidian;
+            ForeColor = Ui.Spectral;
+            Padding = new Padding(Ui.S(10), Ui.S(50), Ui.S(10), Ui.S(10));
+            close = new FluxButton { Icon = FluxIcon.Close, IconOnly = true, Kind = FluxButtonKind.Ghost,
+                Size = new Size(Ui.S(32), Ui.S(30)), AccessibleName = "Close", BackColor = Ui.Obsidian };
+            close.Click += delegate { Close(); };
+            Controls.Add(close);
+            WindowMotion.Enter(this);
+            BrandAssets.Apply(this);
+        }
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (close == null || Width < 12 || Height < 12) return;
+            close.Location = new Point(Width - Ui.S(47), Ui.S(9));
+            using (var path = Ui.Rounded(ClientRectangle, Ui.S(14))) Region = new Region(path);
+        }
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x84 || m.Result != new IntPtr(1)) return;
+            Point p = PointToClient(new Point(unchecked((int)m.LParam.ToInt64())));
+            int edge = Resizable ? Ui.S(7) : 0;
+            int x = p.X < edge ? -1 : p.X >= Width - edge ? 1 : 0;
+            int y = p.Y < edge ? -1 : p.Y >= Height - edge ? 1 : 0;
+            int hit = y < 0 ? 12 + (x < 0 ? 1 : x > 0 ? 2 : 0) :
+                y > 0 ? 15 + (x < 0 ? 1 : x > 0 ? 2 : 0) : x < 0 ? 10 : x > 0 ? 11 : p.Y < Padding.Top ? 2 : 1;
+            m.Result = new IntPtr(hit);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Escape) { Close(); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Ui.S(14)))
+            {
+                Ui.StrokePath(g, path, Ui.Blend(Ui.Structure, Accent, .32), 1);
+                using (var pen = new Pen(Accent, Ui.S(3))) g.DrawLine(pen, 2, Ui.S(18), 2, Height - Ui.S(18));
+            }
+            FluxIcons.Draw(g, Emblem, new Rectangle(Ui.S(20), Ui.S(15), Ui.S(19), Ui.S(19)), Accent);
+            TextRenderer.DrawText(g, Text, Ui.DialogTitle, new Rectangle(Ui.S(48), 0, Width - Ui.S(104), Ui.S(49)), Ui.Spectral,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    internal class FluxTextBox : TextBox
+    {
+        private string cueBanner = "";
+        private bool composing;
+        public string CueBanner
+        {
+            get { return cueBanner; }
+            set { string next = value ?? ""; if (next != cueBanner) { cueBanner = next; Invalidate(); } }
         }
 
-        protected override void OnDrawItem(DrawItemEventArgs e)
+        protected override void OnTextChanged(EventArgs e)
         {
-            if (e.Index < 0) return;
-            bool selected = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
-            Color back = selected ? Ui.CarbonRaised : Ui.Carbon;
-            Color fore = Enabled ? (selected ? Ui.Gold : Ui.Spectral) : Ui.Faint;
-            using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, e.Bounds);
-            TextRenderer.DrawText(e.Graphics, GetItemText(Items[e.Index]), Font, e.Bounds,
-                fore, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            base.OnTextChanged(e);
+            if (!string.IsNullOrEmpty(cueBanner)) Invalidate();
         }
+
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == 0x20A && Parent is FluxInputWell && ((FluxInputWell)Parent).ScrollDocument((short)(m.WParam.ToInt64() >> 16))) return;
+            const int PaintClient = 0x000F, PrintClient = 0x0318, ImeStart = 0x010D, ImeEnd = 0x010E;
+            if (m.Msg == ImeStart || m.Msg == ImeEnd)
+            {
+                composing = m.Msg == ImeStart;
+                Invalidate();
+            }
+            base.WndProc(ref m);
+            // Native cue text uses the Windows gray-text color even on a dark
+            // edit surface. Leave caret, selection, IME and the value to EDIT.
+            if ((m.Msg == PaintClient || m.Msg == PrintClient) && !composing && IsHandleCreated &&
+                !string.IsNullOrEmpty(cueBanner) && TextLength == 0)
+            {
+                using (var g = m.WParam == IntPtr.Zero ? CreateGraphics() : Graphics.FromHdc(m.WParam))
+                {
+                    var bounds = ClientRectangle;
+                    bounds.Inflate(-Ui.S(2), 0);
+                    TextRenderer.DrawText(g, cueBanner, Font, bounds, Ui.Muted, BackColor,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine |
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                }
+            }
+            if (Multiline && Parent is FluxInputWell && (m.Msg == 0x20A || m.Msg == 0x115 ||
+                m.Msg == 0xB6 || m.Msg == 0x100 || m.Msg == 0x102 || m.Msg == 0xC || m.Msg == 0x302 ||
+                m.Msg == 0x300 || m.Msg == 0x303 || m.Msg == 0x304))
+                Parent.Invalidate();
+        }
+
     }
 
     // Action row appended below a picker's item list — the camera menu's
@@ -1795,6 +2640,319 @@ namespace Fluxform
         public override string ToString() { return Text; }
     }
 
+    // Dismissal and activation are synchronous. Only the inert pixels fade.
+    internal sealed class ClosingSurface : Form
+    {
+        protected override bool ShowWithoutActivation { get { return true; } }
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000 | 0x20; // no activation, pass hit tests through
+                return cp;
+            }
+        }
+        private Bitmap frame;
+        internal static void Fade(Control source, Form owner, double opacity)
+        {
+            if (!Motion.InteractionEnabled || !source.Visible || source.Width < 1 || source.Height < 1 ||
+                owner == null || owner.IsDisposed || !owner.Visible || opacity <= 0) return;
+            var copy = new ClosingSurface { FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+                StartPosition = FormStartPosition.Manual, Bounds = source.RectangleToScreen(source.ClientRectangle),
+                BackColor = Ui.Void, Opacity = opacity, Enabled = false };
+            try
+            {
+                copy.frame = new Bitmap(source.Width, source.Height);
+                source.DrawToBitmap(copy.frame, source.ClientRectangle);
+                if (source.Region != null) copy.Region = source.Region.Clone();
+                int y = copy.Top;
+                var phase = new MotionChannel(copy);
+                phase.ValueChanged += delegate {
+                    copy.Top = y + (int)Math.Round(Ui.S(6) * phase.Value);
+                    copy.Opacity = opacity * (1 - phase.Value);
+                };
+                phase.Completed += copy.Dispose;
+                copy.Show(owner);
+                phase.To(1, Motion.DialogMs);
+            }
+            catch (Exception) { copy.Dispose(); }
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            if (frame != null) e.Graphics.DrawImageUnscaled(frame, 0, 0);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && frame != null) { frame.Dispose(); frame = null; }
+            base.Dispose(disposing);
+        }
+    }
+
+    internal static class WindowMotion
+    {
+        // Load runs after StartPosition is resolved, before the first visible paint.
+        internal static MotionChannel Enter(Form form)
+        {
+            var phase = new MotionChannel(form);
+            form.Load += delegate {
+                int top = form.Top;
+                int offset = Math.Max(0, Math.Min(Ui.S(8), Screen.FromControl(form).WorkingArea.Bottom - form.Bottom));
+                phase.ValueChanged += delegate {
+                    form.Top = top + (int)Math.Round(offset * (1 - phase.Value));
+                    form.Opacity = .04 + .96 * phase.Value;
+                };
+                if (Motion.InteractionEnabled) phase.Snap(0);
+                phase.To(1, Motion.DialogMs);
+            };
+            return phase;
+        }
+    }
+
+    // Reusable fixed-height rows. The scroll strip never changes the native
+    // client width, so drawing, accessory hit testing and keyboard paging agree.
+    internal sealed class FluxList : Control
+    {
+        internal readonly List<object> Items = new List<object>();
+        private int heightPerRow = Ui.S(34);
+        internal int ItemHeight
+        {
+            get { return heightPerRow; }
+            set { heightPerRow = Math.Max(1, value); Reveal(); Invalidate(); }
+        }
+        internal int ContentWidth { get { return RowWidth; } }
+        internal event DrawItemEventHandler DrawItem;
+        internal event EventHandler SelectedIndexChanged;
+        internal Func<object, string> Display;
+        private int index = -1, top, hot = -1, cooling = -1;
+        private readonly MotionChannel hover, leave;
+        private string prefix = "";
+        private int typed;
+        private bool dragging;
+        internal FluxList()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            AccessibleRole = AccessibleRole.List;
+            TabStop = true;
+            BackColor = Ui.Carbon;
+            ForeColor = Ui.Spectral;
+            Font = Ui.Body;
+            hover = new MotionChannel(this);
+            leave = new MotionChannel(this);
+        }
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ListAccessibility(this); }
+        private sealed class ListAccessibility : ControlAccessibleObject
+        {
+            private readonly FluxList list;
+            internal ListAccessibility(FluxList owner) : base(owner) { list = owner; }
+            public override int GetChildCount() { return list.Items.Count; }
+            public override AccessibleObject GetChild(int i)
+            {
+                return i < 0 || i >= list.Items.Count ? null : new RowAccessibility(list, i);
+            }
+            public override AccessibleObject GetSelected() { return GetChild(list.SelectedIndex); }
+            public override AccessibleObject GetFocused() { return list.Focused ? GetSelected() : null; }
+        }
+        private sealed class RowAccessibility : AccessibleObject
+        {
+            private readonly FluxList list;
+            private readonly int index;
+            internal RowAccessibility(FluxList owner, int i) { list = owner; index = i; }
+            public override AccessibleObject Parent { get { return list.AccessibilityObject; } }
+            public override AccessibleRole Role { get { return AccessibleRole.ListItem; } }
+            public override string Name
+            {
+                get
+                {
+                    if (index >= list.Items.Count) return "";
+                    object row = list.Items[index];
+                    return list.Display == null ? row.ToString() : list.Display(row);
+                }
+                set { }
+            }
+            public override Rectangle Bounds
+            {
+                get { return list.RectangleToScreen(Rectangle.Intersect(list.ClientRectangle, list.GetItemRectangle(index))); }
+            }
+            public override AccessibleStates State
+            {
+                get
+                {
+                    var state = AccessibleStates.Selectable | AccessibleStates.Focusable;
+                    if (list.SelectedIndex == index)
+                    {
+                        state |= AccessibleStates.Selected;
+                        if (list.Focused) state |= AccessibleStates.Focused;
+                    }
+                    if (!list.ClientRectangle.IntersectsWith(list.GetItemRectangle(index))) state |= AccessibleStates.Offscreen;
+                    return state;
+                }
+            }
+            public override void Select(AccessibleSelection flags)
+            {
+                if ((flags & AccessibleSelection.TakeFocus) != 0) list.Focus();
+                if ((flags & AccessibleSelection.TakeSelection) != 0) list.SelectedIndex = index;
+            }
+        }
+        private int Page { get { return Math.Max(1, ClientSize.Height / ItemHeight); } }
+        private int MaxTop { get { return Math.Max(0, Items.Count - Page); } }
+        private int RowWidth { get { return Width - (MaxTop > 0 ? Ui.S(11) : 0); } }
+        internal object SelectedItem { get { return SelectedIndex < 0 ? null : Items[index]; } }
+        internal int SelectedIndex
+        {
+            get { return index < Items.Count ? index : -1; }
+            set
+            {
+                int old = index;
+                index = value < 0 || value >= Items.Count ? -1 : value;
+                Reveal();
+                Invalidate();
+                if (index == old) return;
+                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.Selection, index);
+            }
+        }
+        internal void ClearItems()
+        {
+            Items.Clear();
+            index = hot = cooling = -1;
+            top = 0;
+            prefix = "";
+            Invalidate();
+        }
+        private void Reveal()
+        {
+            if (Items == null) return;
+            top = Math.Min(top, MaxTop);
+            if (index >= 0) top = Math.Max(index - Page + 1, Math.Min(index, top));
+        }
+        protected override void OnResize(EventArgs e) { base.OnResize(e); if (ItemHeight > 0) Reveal(); }
+        internal Rectangle GetItemRectangle(int i) { return new Rectangle(0, (i - top) * ItemHeight, RowWidth, ItemHeight); }
+        internal int IndexFromPoint(Point p)
+        {
+            int hit = top + p.Y / ItemHeight;
+            return ClientRectangle.Contains(p) && p.X < RowWidth && hit < Items.Count ? hit : -1;
+        }
+        private void Track(int y)
+        {
+            top = Math.Max(0, Math.Min(MaxTop, (int)Math.Round(MaxTop * (y - Thumb / 2.0) / Math.Max(1, Height - Thumb))));
+            Invalidate();
+        }
+        private int Thumb { get { return Math.Min(Height, Math.Max(Ui.S(22), Height * Page / Math.Max(1, Items.Count))); } }
+        private void Highlight(int next)
+        {
+            if (hot == next) return;
+            cooling = hot;
+            leave.Snap(hover.Value);
+            leave.To(0, Motion.HoverMs);
+            hot = next;
+            hover.Snap(0);
+            hover.To(1, Motion.HoverMs);
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (dragging) Track(e.Y);
+            else Highlight(IndexFromPoint(e.Location));
+            base.OnMouseMove(e);
+        }
+        protected override void OnMouseLeave(EventArgs e) { Highlight(-1); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Focus();
+            dragging = e.X >= RowWidth && e.Button == MouseButtons.Left;
+            if (dragging) Track(e.Y);
+            else if (IndexFromPoint(e.Location) >= 0) SelectedIndex = IndexFromPoint(e.Location);
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (!dragging && IndexFromPoint(e.Location) >= 0) base.OnMouseClick(e);
+        }
+        protected override void OnMouseUp(MouseEventArgs e) { dragging = false; base.OnMouseUp(e); }
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            top = Math.Max(0, Math.Min(MaxTop, top - Math.Sign(e.Delta) * Math.Min(3, Page)));
+            Highlight(IndexFromPoint(e.Location));
+            Invalidate();
+            var handled = e as HandledMouseEventArgs;
+            if (handled != null) handled.Handled = true;
+            base.OnMouseWheel(e);
+        }
+        protected override bool IsInputKey(Keys data)
+        {
+            var key = data & Keys.KeyCode;
+            return key == Keys.Enter || (key >= Keys.PageUp && key <= Keys.Down) || base.IsInputKey(data);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.Handled || Items.Count == 0) return;
+            int next = index;
+            switch (e.KeyCode)
+            {
+                case Keys.Up: next--; break;
+                case Keys.Down: next++; break;
+                case Keys.PageUp: next -= Page; break;
+                case Keys.PageDown: next += Page; break;
+                case Keys.Home: next = 0; break;
+                case Keys.End: next = Items.Count - 1; break;
+                default: return;
+            }
+            SelectedIndex = Math.Max(0, Math.Min(Items.Count - 1, next));
+            e.Handled = true;
+        }
+        protected override void OnKeyPress(KeyPressEventArgs e)
+        {
+            base.OnKeyPress(e);
+            if (char.IsControl(e.KeyChar)) return;
+            int now = Environment.TickCount;
+            if (unchecked(now - typed) > 850 || (prefix.Length == 1 &&
+                char.ToUpperInvariant(prefix[0]) == char.ToUpperInvariant(e.KeyChar))) prefix = "";
+            typed = now;
+            prefix += e.KeyChar;
+            for (int n = 0; n < Items.Count; n++)
+            {
+                int i = (Math.Max(0, index + (prefix.Length == 1 ? 1 : 0)) + n) % Items.Count;
+                string caption = Display == null ? Items[i].ToString() : Display(Items[i]);
+                if (caption != null && caption.StartsWith(prefix, StringComparison.CurrentCultureIgnoreCase))
+                { SelectedIndex = i; break; }
+            }
+            e.Handled = true;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(BackColor);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            top = Math.Min(top, MaxTop);
+            for (int i = top; i < Items.Count && i <= top + Page; i++)
+            {
+                var r = GetItemRectangle(i);
+                if (r.Y >= Height || r.Width < 8) break;
+                double t = i == hot ? hover.Value : i == cooling ? leave.Value : 0;
+                if (i == index || t > 0)
+                    using (var path = Ui.Rounded(Rectangle.Inflate(r, -Ui.S(3), -1), Ui.S(7)))
+                    {
+                        Ui.FillPath(g, path, Ui.Blend(i == index ? Ui.CarbonRaised : BackColor, Ui.Spectral, .055 * t));
+                        if (i == index) Ui.StrokePath(g, path, Ui.Blend(Ui.Structure, Ui.Gold, .44), 1);
+                    }
+                if (DrawItem != null)
+                    DrawItem(this, new DrawItemEventArgs(g, Font, r, i, i == index ? DrawItemState.Selected : DrawItemState.None));
+                else TextRenderer.DrawText(g, Items[i].ToString(), Font, Rectangle.Inflate(r, -Ui.S(9), 0),
+                    i == index ? Ui.GoldDim : ForeColor, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            if (MaxTop > 0)
+            {
+                int y = (Height - Thumb) * top / MaxTop;
+                using (var path = Ui.Rounded(new Rectangle(RowWidth + Ui.S(3), y, Ui.S(5), Thumb), Ui.S(2)))
+                    Ui.FillPath(g, path, Ui.Blend(Ui.Structure, Ui.Muted, .32));
+            }
+            base.OnPaint(e);
+        }
+    }
+
     // Fully owner-drawn dropdown: the native ComboBox arrow button and disabled
     // closed state cannot be themed reliably in WinForms, so selection uses a
     // borderless topmost popup with identical dark rendering.  Optional
@@ -1803,6 +2961,7 @@ namespace Fluxform
     // optional first-run tip floats beside the popup as a FluxTipBubble.
     internal sealed class FluxDropdown : UserControl
     {
+        public bool Pill;
         private sealed class PlaceholderRow
         {
             public string Text;
@@ -1816,6 +2975,10 @@ namespace Fluxform
         private readonly MotionChannel hoverGlow;
 
         public event EventHandler SelectionChangeCommitted;
+        // ComboBox-compatible notification for surfaces migrated off native
+        // combo boxes.  It fires only when the selected row identity changes;
+        // SelectionChangeCommitted remains the user-commit signal.
+        public event EventHandler SelectedIndexChanged;
         public event EventHandler PopupTipShown;
         public event EventHandler PopupClosed;
         public event Action<object> ItemAccessoryInvoked;
@@ -1828,11 +2991,13 @@ namespace Fluxform
         public Func<object, string> ItemText { get; set; }
         public Func<object, bool> ItemSelectable { get; set; }
         public string PopupTipText { get; set; }
+        public Func<object, bool> PopupTipSatisfied { get; set; }
 
         // Maximum visible popup rows (items plus footer actions) before the
         // list scrolls.  Nine preserves the historical picker geometry; the
         // voice-model library uses five.
         public int MaxPopupRows { get; set; }
+        internal int PopupMinimumWidth;
 
         // Painted inside the closed control when nothing is selected, so a
         // browse-style hint never has to occupy a fake item row.
@@ -1860,12 +3025,20 @@ namespace Fluxform
         public object SelectedItem
         {
             get { return selected; }
-            set { selected = value; Invalidate(); }
+            set
+            {
+                if (object.Equals(selected, value)) return;
+                selected = value;
+                Invalidate();
+                var changed = SelectedIndexChanged;
+                if (changed != null) changed(this, EventArgs.Empty);
+            }
         }
 
         public int SelectedIndex
         {
             get { return selected == null ? -1 : Items.IndexOf(selected); }
+            set { SelectedItem = value >= 0 && value < Items.Count ? Items[value] : null; }
         }
 
         public FluxDropdown()
@@ -1882,9 +3055,27 @@ namespace Fluxform
             MaxPopupRows = 9;
         }
 
+        // Display only. Selection, persistence and engine commands retain the original key.
+        public Func<object, string> OptionLabel { get; set; }
+
+        internal static string OptionCaption(object item)
+        {
+            string key = (string)item;
+            if (string.IsNullOrEmpty(key)) return key;
+            if (key == "os") return "OS";
+            if (key == "roi_bucket") return "ROI bucket";
+            string text = key.Replace('_', ' ');
+            return char.ToUpperInvariant(text[0]) + text.Substring(1);
+        }
+
+        private string Caption(object item)
+        {
+            return OptionLabel != null ? OptionLabel(item) : item.ToString();
+        }
+
         private string DisplayText()
         {
-            if (selected != null) return selected.ToString();
+            if (selected != null) return Caption(selected);
             return PlaceholderText ?? "";
         }
 
@@ -1896,13 +3087,13 @@ namespace Fluxform
                 g.FillRectangle(brush, ClientRectangle);
             var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
             double hoverT = hoverGlow.Value;
-            Color fill = !Enabled ? BackColor : Ui.Blend(Ui.Carbon, Ui.CarbonRaised, hoverT);
-            using (var path = Ui.Rounded(bounds, Ui.Radius))
+            Color fill = !Enabled ? BackColor : Ui.Blend(Pill ? Ui.Obsidian : Ui.Carbon, Ui.CarbonRaised, hoverT);
+            using (var path = Ui.Rounded(bounds, Pill ? bounds.Height / 2 : Ui.Radius))
             {
                 Ui.FillPath(g, path, fill);
                 Color edge = Focused ? Ui.CyanDim : hoverT > .01 && Enabled ?
                     Ui.Blend(Ui.Structure, Ui.Spectral, .18 * hoverT) : Ui.Structure;
-                Ui.StrokePath(g, path, edge, 1);
+                if (!Pill || Focused || hoverT > .01 || Prism.HighContrast) Ui.StrokePath(g, path, edge, 1);
             }
             Color text = Enabled ? (selected == null ? Ui.Faint : Ui.Spectral) : Ui.Faint;
             TextRenderer.DrawText(g, DisplayText(), Font,
@@ -1994,13 +3185,14 @@ namespace Fluxform
         // pickers such as the Studio bar camera menu (upward).  When an
         // optional first-run tip is configured it floats beside the popup as a
         // FluxTipBubble rather than consuming space inside the picker.
-        public void OpenPopupAt(Control anchor, bool openUpward)
+        internal MotionChannel PopupEntrance { get; private set; }
+        public Form OpenPopupAt(Control anchor, bool openUpward)
         {
-            if (!Enabled || anchor == null) return;
+            if (!Enabled || anchor == null) return null;
             var groups = GroupedItems();
-            if (Items.Count == 0 && FooterActions.Count == 0 && groups.Count == 0) return;
+            if (Items.Count == 0 && FooterActions.Count == 0 && groups.Count == 0) return null;
             int rowHeight = Ui.S(27), frame = Ui.S(1);
-            int width = Math.Max(Width, Ui.S(150)) + frame * 2;
+            int width = Math.Max(PopupMinimumWidth, Math.Max(Width, Ui.S(150))) + frame * 2;
 
             int activeGroup = 0;
             if (ItemGroup != null && selected != null && groups.Count != 0)
@@ -2019,14 +3211,14 @@ namespace Fluxform
                 StartPosition = FormStartPosition.Manual, BackColor = Ui.Structure,
                 Width = width, Height = frame * 2 + tabsHeight + listHeight, KeyPreview = true
             };
-            var list = new ListBox {
-                DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = rowHeight, IntegralHeight = false,
-                BackColor = Ui.Carbon, ForeColor = Ui.Spectral, Font = Ui.Body,
-                BorderStyle = BorderStyle.None, AccessibleName = AccessibleName
-            };
+            FluxTipBubble tipBubble = null;
+            PopupEntrance = WindowMotion.Enter(form);
+            var list = new FluxList { ItemHeight = rowHeight, AccessibleName = AccessibleName,
+                Display = row => row is PickerAction ? ((PickerAction)row).Text :
+                    row is PlaceholderRow || ItemText == null ? Caption(row) : ItemText(row) };
             int footerStart = -1;
             Action<int> refill = gi => {
-                list.Items.Clear();
+                list.ClearItems();
                 if (tabbed)
                 {
                     var bucket = groups[gi].Value;
@@ -2078,8 +3270,6 @@ namespace Fluxform
                 object row = list.Items[args.Index];
                 bool hot = (args.State & DrawItemState.Selected) == DrawItemState.Selected;
                 var action = row as PickerAction;
-                using (var brush = new SolidBrush(hot && !(row is PlaceholderRow) ? Ui.CarbonRaised : Ui.Carbon))
-                    args.Graphics.FillRectangle(brush, args.Bounds);
                 var bounds = new Rectangle(args.Bounds.Left + Ui.S(10), args.Bounds.Top,
                     args.Bounds.Width - Ui.S(14), args.Bounds.Height);
                 var flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
@@ -2091,7 +3281,7 @@ namespace Fluxform
                             args.Graphics.DrawLine(pen, args.Bounds.Left + Ui.S(8), args.Bounds.Top,
                                 args.Bounds.Right - Ui.S(8), args.Bounds.Top);
                     TextRenderer.DrawText(args.Graphics, action.Text, Ui.Body, bounds,
-                        !action.Enabled ? Ui.Faint : hot ? Ui.Gold : Ui.Muted, flags);
+                        !action.Enabled ? Ui.Faint : hot ? Ui.GoldDim : Ui.Muted, flags);
                     return;
                 }
                 if (row is PlaceholderRow)
@@ -2117,7 +3307,7 @@ namespace Fluxform
                 }
                 bool selectable = ItemSelectable == null || ItemSelectable(row);
                 if (hot && selectable)
-                    using (var brush = new SolidBrush(Ui.Gold))
+                    using (var brush = new SolidBrush(Ui.GoldDim))
                         args.Graphics.FillRectangle(brush, args.Bounds.Left, args.Bounds.Top + Ui.S(4), Math.Max(1, Ui.S(2)), args.Bounds.Height - Ui.S(8));
                 bool accessory = RowHasAccessory(row);
                 Rectangle accessoryRect = Rectangle.Empty;
@@ -2126,21 +3316,21 @@ namespace Fluxform
                 // the row edge; accessory rows also reserve the gear strip
                 // plus the check zone relocated to the strip's left.
                 bounds.Width -= Ui.S(14) + (accessory ? accessoryRect.Width + Ui.S(8) : 0);
-                TextRenderer.DrawText(args.Graphics, ItemText == null ? row.ToString() : ItemText(row), Ui.Body,
-                    bounds, !selectable ? Ui.Faint : hot ? Ui.Gold : Ui.Spectral, flags);
+                TextRenderer.DrawText(args.Graphics, ItemText == null ? Caption(row) : ItemText(row), Ui.Body,
+                    bounds, !selectable ? Ui.Faint : hot ? Ui.GoldDim : Ui.Spectral, flags);
                 if (accessory)
                 {
                     int gearSize = Math.Min(Ui.S(18), args.Bounds.Height - Ui.S(6));
                     var gearRect = new Rectangle(accessoryRect.Left + (accessoryRect.Width - gearSize) / 2,
                         accessoryRect.Top + (accessoryRect.Height - gearSize) / 2, gearSize, gearSize);
                     FluxIcons.Draw(args.Graphics, FluxIcon.Settings, gearRect,
-                        !selectable ? Ui.Faint : hot ? Ui.Gold : Ui.Muted, Math.Max(1.2f, Ui.S(1.2f)));
+                        !selectable ? Ui.Faint : hot ? Ui.GoldDim : Ui.Muted, Math.Max(1.2f, Ui.S(1.2f)));
                 }
                 int checkRight = accessory ? accessoryRect.Left - Ui.S(4) : args.Bounds.Right;
                 if (object.Equals(row, selected))
                     FluxIcons.Draw(args.Graphics, FluxIcon.Check,
                         new Rectangle(checkRight - Ui.S(18), args.Bounds.Top + (args.Bounds.Height - Ui.S(10)) / 2,
-                            Ui.S(10), Ui.S(10)), Ui.Gold, 1.6f);
+                            Ui.S(10), Ui.S(10)), Ui.GoldDim, 1.6f);
             };
             Action commit = () => {
                 int i = list.SelectedIndex;
@@ -2156,8 +3346,10 @@ namespace Fluxform
                 }
                 if (row is PlaceholderRow) return;
                 if (ItemSelectable != null && !ItemSelectable(row)) return;
-                selected = row;
-                Invalidate();
+                if (PopupTipSatisfied != null && PopupTipSatisfied(row) &&
+                    tipBubble != null && !tipBubble.IsDisposed)
+                    tipBubble.FadeOutAndCloseDetached(anchor.FindForm());
+                SelectedItem = row;
                 var committed = SelectionChangeCommitted;
                 if (committed != null) committed(this, EventArgs.Empty);
                 form.Close();
@@ -2209,6 +3401,7 @@ namespace Fluxform
             // Placement: the requested direction wins; flip when it would clip
             // the work area, else clamp inside it.
             var area = Screen.FromControl(anchor).WorkingArea;
+            if (form.Width > area.Width) form.Width = width = area.Width;
             int belowTop = anchor.PointToScreen(new Point(0, anchor.Height + Ui.S(2))).Y;
             int aboveBottom = anchor.PointToScreen(new Point(0, -Ui.S(4))).Y;
             bool upward = openUpward;
@@ -2226,8 +3419,10 @@ namespace Fluxform
             // that window, and the popup closes when it deactivates.
             if (!string.IsNullOrEmpty(PopupTipText))
             {
-                var bubble = FluxTipBubble.ShowBeside(form, PopupTipText);
-                form.FormClosed += (s, a) => { if (!bubble.IsDisposed) bubble.Close(); };
+                tipBubble = FluxTipBubble.ShowBeside(form, PopupTipText);
+                form.FormClosed += (s, a) => {
+                    if (!tipBubble.IsDisposed && !tipBubble.FadeOutInProgress) tipBubble.Close();
+                };
                 var shown = PopupTipShown;
                 if (shown != null) shown(this, EventArgs.Empty);
             }
@@ -2244,13 +3439,15 @@ namespace Fluxform
                 }
             }
             list.Focus();
+            return form;
         }
     }
 
     // Floating closeable tip card that appears beside the element it describes
     // — never inside it.  Implemented as a borderless owned window that cannot
     // take activation, so hovering or dismissing it does not collapse the
-    // picker it annotates; the owning popup's lifetime governs it.
+    // picker it annotates; the owning popup's lifetime governs it unless a
+    // completed action detaches it for the fade-out.
     internal sealed class FluxTipBubble : Form
     {
         private enum PointerSide { Left, Right, Top, Bottom }
@@ -2260,6 +3457,9 @@ namespace Fluxform
         private readonly int tail;
         private Rectangle closeLink;
         private bool closeHot;
+        private Timer fadeClock;
+        private bool dismissalNotified;
+        internal bool FadeOutInProgress { get; private set; }
 
         // Never activate: the owning picker keeps keyboard focus and its
         // deactivate-to-close behavior is not triggered by the tip.
@@ -2275,12 +3475,12 @@ namespace Fluxform
             AccessibleName = "Tip: " + tipText;
             tail = Ui.S(7);
             int textWidth = Ui.S(226);
-            // Text column: icon column S(28) + text + close column S(27)
-            // inset plus its S(8) gap = S(63) of chrome around the text.
-            int cardWidth = textWidth + Ui.S(63);
+            // Text column: icon column S(28) + text + close column S(34)
+            // inset plus its S(8) gap = S(70) of chrome around the text.
+            int cardWidth = textWidth + Ui.S(82);
             int textHeight = TextRenderer.MeasureText(text, Ui.Small,
                 new Size(textWidth, 800), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-            int cardHeight = Math.Max(Ui.S(38), textHeight + Ui.S(15));
+            int cardHeight = Math.Max(Ui.S(42), textHeight + Ui.S(15));
             // Tail room is reserved on every edge so the pointer can face any
             // direction; the Region confines the window to card + pointer.
             Width = cardWidth + tail * 2;
@@ -2379,6 +3579,7 @@ namespace Fluxform
                 Math.Max(area.Left, Math.Min(at.X, Math.Max(area.Left, area.Right - bubble.Width))),
                 Math.Max(area.Top, Math.Min(at.Y, Math.Max(area.Top, area.Bottom - bubble.Height))));
             bubble.Show();
+            bubble.StartReading();
             return bubble;
         }
 
@@ -2392,19 +3593,155 @@ namespace Fluxform
 
         protected override void OnMouseLeave(EventArgs e)
         {
+            lastRead = life.ElapsedMilliseconds;
+            hovering = false;
             if (closeHot) { closeHot = false; Invalidate(); }
             base.OnMouseLeave(e);
         }
 
         public event Action Dismissed;
 
+        public void FadeOutAndClose()
+        {
+            BeginFadeOut(false, null);
+        }
+
+        public void FadeOutAndCloseDetached(Form fadeOwner)
+        {
+            BeginFadeOut(true, fadeOwner);
+        }
+
+        private readonly System.Diagnostics.Stopwatch life = new System.Diagnostics.Stopwatch();
+        private long lastRead, readMs, fadeStart;
+        private double fadeFrom;
+        private bool expired, hovering, transferring;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, uint relation);
+
+        private bool SafeOwner(Form target)
+        {
+            if (target == null || !target.Visible || !target.TopLevel || !IsHandleCreated) return false;
+            var seen = new System.Collections.Generic.HashSet<Form>();
+            for (Form f = target; f != null; f = f.Owner)
+                if (f == this || f.IsDisposed || f.Disposing || !f.IsHandleCreated || f.Parent != null || !seen.Add(f)) return false;
+            var windows = new System.Collections.Generic.HashSet<IntPtr>();
+            for (IntPtr p = target.Handle; p != IntPtr.Zero; p = GetWindow(p, 4))
+                if (p == Handle || !windows.Add(p)) return false;
+            return true;
+        }
+
+        private void StartReading()
+        {
+            if (IsDisposed || Disposing) return;
+            life.Start();
+            fadeClock = new Timer { Interval = 100 };
+            fadeClock.Tick += Advance;
+            fadeClock.Start();
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            Advance(this, e);
+            hovering = true;
+            base.OnMouseEnter(e);
+        }
+
+        private void Advance(object sender, EventArgs e)
+        {
+            AdvanceTo(life.ElapsedMilliseconds);
+        }
+
+        internal void AdvanceTo(long now)
+        {
+            if (IsDisposed || Disposing || transferring || fadeClock == null) return;
+            if (!FadeOutInProgress)
+            {
+                if (!hovering) readMs += Math.Max(0, now - lastRead);
+                lastRead = now;
+                if (readMs < 10000) return;
+                expired = FadeOutInProgress = true;
+                fadeFrom = Opacity;
+                fadeStart = now - (readMs - 10000);
+                fadeClock.Interval = 16;
+            }
+            int duration = !Motion.InteractionEnabled ? 0 : expired && Motion.Mode == MotionMode.Living ? 2000 :
+                Motion.Mode == MotionMode.Reduced ? (int)(Motion.DialogMs * .55) : Motion.DialogMs;
+            double p = duration <= 0 ? 1 : Math.Max(0, Math.Min(1, (now - fadeStart) / (double)duration));
+            if (p < 1) { Opacity = fadeFrom * (1 - Motion.EaseInOutCubic(p)); return; }
+            StopFadeClock();
+            NotifyDismissed();
+            if (!IsDisposed && !Disposing) Close();
+        }
+
+        private void BeginFadeOut(bool detachFromOwner, Form fadeOwner)
+        {
+            if (IsDisposed || Disposing || transferring) return;
+            transferring = true;
+            try
+            {
+                bool retire = false;
+                if (detachFromOwner && (Owner != fadeOwner || fadeOwner == null))
+                {
+                    // WinForms rejects direct reassignment to an existing ancestor.
+                    // Break the old edge first, without yielding to the message loop.
+                    if (!SafeOwner(fadeOwner)) retire = true;
+                    else
+                    {
+                        Owner = null;
+                        if (SafeOwner(fadeOwner)) Owner = fadeOwner;
+                        else retire = true;
+                    }
+                }
+                if (!FadeOutInProgress || expired)
+                {
+                    expired = false;
+                    FadeOutInProgress = true;
+                    fadeFrom = Opacity;
+                    fadeStart = life.ElapsedMilliseconds;
+                    if (fadeClock != null) fadeClock.Interval = 15;
+                }
+                NotifyDismissed();
+                if (!IsDisposed && !Disposing && (retire || !Motion.InteractionEnabled || fadeClock == null || Opacity <= 0)) Close();
+            }
+            finally { transferring = false; }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { StopFadeClock(); Dismissed = null; }
+            base.Dispose(disposing);
+        }
+
+        private void NotifyDismissed()
+        {
+            if (dismissalNotified) return;
+            dismissalNotified = true;
+            var dismissed = Dismissed;
+            if (dismissed != null) dismissed();
+        }
+
+        private void StopFadeClock()
+        {
+            if (fadeClock == null) return;
+            var clock = fadeClock;
+            fadeClock = null;
+            clock.Stop();
+            clock.Tick -= Advance;
+            clock.Dispose();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            StopFadeClock();
+            base.OnFormClosed(e);
+        }
+
         protected override void OnMouseClick(MouseEventArgs e)
         {
             if (closeLink.Contains(e.Location))
             {
-                Close();
-                var dismissed = Dismissed;
-                if (dismissed != null) dismissed();
+                FadeOutAndClose();
                 return;
             }
             base.OnMouseClick(e);
@@ -2440,21 +3777,20 @@ namespace Fluxform
             int icon = Ui.S(13);
             FluxIcons.Draw(g, FluxIcon.Info,
                 new Rectangle(card.X + Ui.S(10), card.Y + Ui.S(9), icon, icon), Ui.Gold, 1.4f);
-            closeLink = new Rectangle(card.Right - Ui.S(27), card.Y + Ui.S(7), Ui.S(18), Ui.S(18));
+            closeLink = new Rectangle(card.Right - Ui.S(46), card.Y + Ui.S(6), Ui.S(30), Ui.S(30));
             TextRenderer.DrawText(g, text, Ui.Small,
                 new Rectangle(card.X + Ui.S(28), card.Y + Ui.S(8),
                     Math.Max(Ui.S(20), closeLink.Left - Ui.S(8) - card.X - Ui.S(28)),
                     card.Height - Ui.S(15)),
                 Ui.Spectral, TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-            if (closeHot)
-                using (var path = Ui.Rounded(closeLink, Ui.S(5)))
-                {
-                    Ui.FillPath(g, path, Ui.Blend(Ui.CarbonRaised, Ui.Spectral, .09));
-                    Ui.StrokePath(g, path, Ui.Blend(Ui.Structure, Ui.Spectral, .22), 1f);
-                }
+            using (var path = Ui.Rounded(closeLink, Ui.S(6)))
+            {
+                Ui.FillPath(g, path, closeHot ? Ui.Blend(Ui.CarbonRaised, Ui.Gold, .16) : Ui.Blend(Ui.CarbonRaised, Ui.Spectral, .065));
+                Ui.StrokePath(g, path, closeHot ? Ui.GoldDim : Ui.Blend(Ui.Structure, Ui.Spectral, .24), closeHot ? 1.25f : .9f);
+            }
             FluxIcons.Draw(g, FluxIcon.Close,
-                Rectangle.Inflate(closeLink, -Ui.S(3), -Ui.S(3)),
-                closeHot ? Ui.Spectral : Ui.Muted, 1.4f);
+                Rectangle.Inflate(closeLink, -Ui.S(5), -Ui.S(5)),
+                closeHot ? Ui.Spectral : Ui.GoldDim, 1.7f);
         }
     }
 
@@ -2619,8 +3955,18 @@ namespace Fluxform
     // the label takes whatever remains.  Nothing overlaps by construction.
     internal sealed class PrecisionControl : UserControl
     {
-        private readonly Label caption = new Label();
-        private readonly TextBox editor = new TextBox();
+        private sealed class ParameterCaption : Label
+        {
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (Enabled || SystemInformation.HighContrast) { base.OnPaint(e); return; }
+                e.Graphics.Clear(BackColor);
+                TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Ui.Muted,
+                    TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+        }
+        private readonly Label caption = new ParameterCaption();
+        private readonly FluxTextBox editor = new FluxTextBox();
         private readonly FluxButton reset = new FluxButton();
         private readonly FluxButton favorite = new FluxButton();
         private readonly FluxSlider slider = new FluxSlider();
@@ -2631,13 +3977,27 @@ namespace Fluxform
         private bool syncing;
         private double neutral;
         private int precision;
-        private double minimum, maximum;
+        private double minimum, maximum, entryMinimum, entryMaximum;
         private double current;
         private bool editing;
         private bool invalidEntry;
         private bool favoriteVisible;
         private bool spectrixLinked;
         private readonly int editorWidth;
+
+        // Edit look uses a single aligned rail per parameter where space permits.
+        // At narrow widths keep the full rail below the caption. Standard ±100
+        // ranges already have a center tick and exact bounds in the tooltip.
+        private bool lookRow;
+        internal void UseLookLayout()
+        {
+            lookRow = true;
+            favorite.IconSize = 14;
+            reset.IconSize = 15;
+            directionLow.Visible = directionNeutral.Visible = directionHigh.Visible = false;
+            UpdateModified();
+            LayoutAffordances();
+        }
 
         public bool SpectrixLinked
         {
@@ -2684,10 +4044,13 @@ namespace Fluxform
         }
 
         public PrecisionControl(string key, string label, double min, double max, double value,
-            double neutralValue, int valuePrecision, string description)
+            double neutralValue, int valuePrecision, string description, double entryMin = double.NaN,
+            double entryMax = double.NaN)
         {
             ParameterKey = key;
             minimum = min; maximum = max; neutral = neutralValue; precision = valuePrecision; current = value;
+            entryMinimum = double.IsNaN(entryMin) ? min : entryMin;
+            entryMaximum = double.IsNaN(entryMax) ? max : entryMax;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             Height = Ui.S(min < 0 && max > 0 ? 60 : 50);
@@ -2696,8 +4059,8 @@ namespace Fluxform
             // The numeric editor is sized to the widest endpoint the range can
             // actually display, plus caret padding — never a fixed wide box.
             int widest = Math.Max(
-                TextRenderer.MeasureText(Ui.FormatNumber(min, valuePrecision), Ui.Value).Width,
-                TextRenderer.MeasureText(Ui.FormatNumber(max, valuePrecision), Ui.Value).Width);
+                TextRenderer.MeasureText(Ui.FormatNumber(entryMinimum, valuePrecision), Ui.Value).Width,
+                TextRenderer.MeasureText(Ui.FormatNumber(entryMaximum, valuePrecision), Ui.Value).Width);
             editorWidth = Math.Max(Ui.S(34), Math.Min(Ui.S(84), widest + Ui.S(16)));
 
             caption.Text = label;
@@ -2736,6 +4099,7 @@ namespace Fluxform
             favorite.AccessibleName = "Toggle favorite for " + label;
             favorite.BackColor = BackColor;
 
+            slider.RestorationFlare = key == "gpen_strength";
             slider.Minimum = min;
             slider.Maximum = max;
             slider.Value = value;
@@ -2779,9 +4143,9 @@ namespace Fluxform
                 "\nNegative values move below neutral; positive values move above neutral." : "";
             tips.SetToolTip(slider, description + "\nRange: " + Ui.FormatNumber(min, precision) +
                 " to " + Ui.FormatNumber(max, precision) + directionText + "\nMouse wheel: inactive.");
-            tips.SetToolTip(editor, description + "  Type a value, then press Enter.  Values are clamped to the supported range.  Arrow keys adjust; Shift uses fine increments.");
+            tips.SetToolTip(editor, description + "  Type a value, then press Enter. Slider positions use the normal range. Manual entry is applied up to " + Ui.FormatNumber(entryMaximum, precision) + " where the engine supports extended entry. Arrow keys adjust; Shift uses fine increments.");
             tips.SetToolTip(reset, "Reset " + label + " to " + Ui.FormatNumber(neutral, precision) + ".");
-            tips.SetToolTip(favorite, "Add or remove " + label + " in Favorites.");
+            tips.SetToolTip(favorite, "Favorite");
             tips.SetToolTip(caption, description);
 
             slider.ValueChanged += (s, e) => Apply(slider.Value, false);
@@ -2792,7 +4156,11 @@ namespace Fluxform
                 if (started != null) started(this, e);
             };
             slider.AdjustmentEnded += (s, e) => { var ended = AdjustmentEnded; if (ended != null) ended(this, e); };
-            slider.ResetRequested += (s, e) => Apply(neutral, true);
+            slider.ResetRequested += (s, e) => {
+                var portal = FindForm() as Portal;
+                if (portal != null) portal.CompleteSliderResetTip();
+                Apply(neutral, true);
+            };
             reset.Click += (s, e) => Apply(neutral, true);
             favorite.Click += (s, e) => {
                 var toggled = FavoriteToggled;
@@ -2855,6 +4223,13 @@ namespace Fluxform
                 return;
             }
             invalidEntry = false;
+            bool overrangeEntry = (entryMinimum < minimum && parsed < minimum) ||
+                (entryMaximum > maximum && parsed > maximum);
+            if (overrangeEntry)
+            {
+                var portal = FindForm() as Portal;
+                if (portal != null) portal.CompleteRefinementOverrangeTip();
+            }
             Apply(parsed, true);
         }
 
@@ -2862,7 +4237,7 @@ namespace Fluxform
         {
             if (syncing) return;
             invalidEntry = false;
-            value = Math.Max(minimum, Math.Min(maximum, value));
+            value = Math.Max(entryMinimum, Math.Min(entryMaximum, value));
             value = Math.Round(value, precision, MidpointRounding.AwayFromZero);
             syncing = true;
             try
@@ -2879,12 +4254,14 @@ namespace Fluxform
 
         public void SetValueSilently(double value)
         {
+            string formatted = Ui.FormatNumber(value, precision);
+            if (current == value && editor.Text == formatted) return;
             syncing = true;
             try
             {
                 current = value;
                 slider.Value = value;
-                editor.Text = Ui.FormatNumber(value, precision);
+                editor.Text = formatted;
             }
             finally { syncing = false; }
             UpdateModified();
@@ -2902,7 +4279,13 @@ namespace Fluxform
         private void UpdateModified()
         {
             bool differs = Math.Abs(current - neutral) > Math.Pow(10, -precision) / 2;
-            caption.ForeColor = differs ? Ui.Gold : Ui.Spectral;
+            caption.ForeColor = differs ? Ui.GoldDim : Ui.Spectral;
+            if (lookRow)
+            {
+                editor.ForeColor = !differs ? Ui.Spectral : current > neutral ? Ui.GoldDim : Ui.Cyan;
+                if (reset.Visible != differs) reset.Visible = differs;
+            }
+            slider.Accent = !differs ? Ui.Muted : current > neutral ? Ui.Gold : Ui.Cyan;
         }
 
         private bool IsModified()
@@ -2919,6 +4302,33 @@ namespace Fluxform
             // the values it can hold.  Nothing overlaps by construction.
             int hit = Ui.S(22);
             bool showReset = IsModified();
+            if (lookRow)
+            {
+                bool inline = Width >= Ui.S(450);
+                bool endpoints = minimum < 0 && maximum > 0 && (minimum != -100 || maximum != 100);
+                int foot = endpoints ? Ui.S(16) : 0;
+                int targetH = Ui.S(inline ? 42 : 56) + foot;
+                if (Height != targetH) Height = targetH;
+                int center = Ui.S(inline ? 21 : 15);
+                favorite.SetBounds(Width - margin - hit, center - hit / 2, hit, hit);
+                int chip = Math.Max(Ui.S(48), editorWidth);
+                editor.SetBounds(favorite.Left - Ui.S(8) - chip, center - editor.PreferredHeight / 2, chip, editor.PreferredHeight);
+                reset.SetBounds(editor.Left - Ui.S(7) - hit, center - hit / 2, hit, hit);
+                reset.Visible = showReset;
+                int labelW = inline ? Ui.S(166) : (showReset ? reset.Left : editor.Left - Ui.S(6)) - margin;
+                caption.SetBounds(margin, center - rowHeight / 2, Math.Max(Ui.S(40), labelW), rowHeight);
+                int x = inline ? caption.Right : margin;
+                int endX = inline ? reset.Left - Ui.S(3) : Width - margin;
+                slider.SetBounds(x, inline ? Ui.S(7) : Ui.S(29), Math.Max(Ui.S(40), endX - x), Ui.S(inline ? 28 : 26));
+                if (endpoints)
+                {
+                    int w = slider.Width / 2 - Ui.S(8);
+                    directionLow.SetBounds(x + Ui.S(8), Height - foot, w, foot);
+                    directionHigh.SetBounds(endX - w - Ui.S(8), Height - foot, w, foot);
+                    directionLow.Visible = directionHigh.Visible = true;
+                }
+                return;
+            }
             // Right-hand columns: the favorite star is the outermost column so
             // stars align down the inspector; the value chip sits against it;
             // reset appears before the chip only when the value differs from
@@ -2963,6 +4373,9 @@ namespace Fluxform
         {
             using (var brush = new SolidBrush(BackColor))
                 e.Graphics.FillRectangle(brush, ClientRectangle);
+            if (lookRow)
+                using (var line = new Pen(Color.FromArgb(84, Ui.StructureSoft)))
+                    e.Graphics.DrawLine(line, Ui.S(8), Height - 1, Width - Ui.S(8), Height - 1);
             // The numeric value is a real editor, not a readout.  A quiet
             // baseline makes direct entry discoverable; gold denotes keyboard
             // focus and crimson marks input that could not be parsed.
@@ -3025,8 +4438,12 @@ namespace Fluxform
         private readonly Label count = new Label();
         private readonly SectionHeader header = new SectionHeader();
         private bool expanded = true;
-        private bool hover;
+        private readonly MotionChannel hover, disclosure;
+        private bool changing;
+        internal MotionChannel Disclosure { get { return disclosure; } }
         private string baseTitle;
+        private int totalCount;
+        private int modifiedCount;
         public readonly FlowLayoutPanel Body;
         public event EventHandler ExpansionChanged;
         public event EventHandler HeaderHoverEntered;
@@ -3046,13 +4463,32 @@ namespace Fluxform
             set { baseTitle = value; title.Text = value; }
         }
 
+        internal string DisplayTitle
+        {
+            get { return title.Text; }
+            set { title.Text = value; LayoutHeaderText(); }
+        }
+
         public int ModifiedCount
         {
-            set
-            {
-                count.Visible = value > 0;
-                count.Text = value.ToString(CultureInfo.InvariantCulture);
-            }
+            set { modifiedCount = Math.Max(0, value); UpdateCountBadge(); }
+        }
+
+        public int ItemCount
+        {
+            set { totalCount = Math.Max(0, value); UpdateCountBadge(); }
+        }
+
+        private void UpdateCountBadge()
+        {
+            count.Visible = totalCount > 0;
+            count.Text = modifiedCount > 0 ?
+                modifiedCount.ToString(CultureInfo.InvariantCulture) + "/" + totalCount.ToString(CultureInfo.InvariantCulture) :
+                totalCount.ToString(CultureInfo.InvariantCulture);
+            count.ForeColor = modifiedCount > 0 ? Ui.GoldDim : Ui.Cyan;
+            count.AccessibleName = modifiedCount > 0 ?
+                modifiedCount + " of " + totalCount + " parameters modified" : totalCount + " parameters";
+            LayoutHeaderText();
         }
 
         public FluxSection(string name)
@@ -3061,24 +4497,31 @@ namespace Fluxform
                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             BackColor = Ui.Obsidian;
             Width = 320;
-            header.Height = 36;
+            hover = new MotionChannel(header);
+            hover.ValueChanged += delegate { title.BackColor = count.BackColor = Ui.Blend(BackColor, Ui.Carbon, hover.Value); };
+            disclosure = new MotionChannel(this);
+            disclosure.ValueChanged += delegate { Height = (int)Math.Round(disclosure.Value); };
+            disclosure.Completed += delegate {
+                changing = false;
+                Body.Visible = expanded;
+                Height = TargetHeight;
+            };
+            header.Height = Ui.S(42);
             header.Dock = DockStyle.Top;
             header.Cursor = Cursors.Hand;
             header.BackColor = BackColor;
             title.AutoSize = false;
-            title.Dock = DockStyle.Fill;
             title.Font = Ui.Section;
-            title.ForeColor = Ui.Gold;
-            title.TextAlign = ContentAlignment.MiddleLeft;
-            title.Padding = new Padding(4, 0, 0, 0);
+            title.AutoEllipsis = true;
+            title.ForeColor = Ui.GoldDim;
+            title.TextAlign = ContentAlignment.MiddleCenter;
+            title.Padding = new Padding(0);
             title.BackColor = BackColor;
             title.UseMnemonic = false;
             count.AutoSize = false;
-            count.Dock = DockStyle.Right;
-            count.Width = 34;
-            count.Font = Ui.MonoSmall;
+            count.Font = Ui.SmallStrong;
             count.ForeColor = Ui.Cyan;
-            count.TextAlign = ContentAlignment.MiddleRight;
+            count.TextAlign = ContentAlignment.MiddleLeft;
             count.Visible = false;
             count.BackColor = BackColor;
             count.UseMnemonic = false;
@@ -3099,6 +4542,7 @@ namespace Fluxform
             Title = name;
             header.Click += (s, e) => { header.Focus(); Expanded = !Expanded; };
             title.Click += (s, e) => { header.Focus(); Expanded = !Expanded; };
+            count.Click += (s, e) => { header.Focus(); Expanded = !Expanded; };
             header.KeyDown += (s, e) => {
                 if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
                 {
@@ -3108,38 +4552,103 @@ namespace Fluxform
             };
             header.GotFocus += (s, e) => { header.Invalidate(); var entered = HeaderFocusEntered; if (entered != null) entered(this, EventArgs.Empty); };
             header.LostFocus += (s, e) => { header.Invalidate(); var left = HeaderFocusLeft; if (left != null) left(this, EventArgs.Empty); };
-            header.MouseEnter += (s, e) => { hover = true; header.Invalidate(); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
+            header.MouseEnter += (s, e) => { hover.To(1, Motion.HoverMs); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
             // Child labels are part of the same semantic header hit target.
-            title.MouseEnter += (s, e) => { hover = true; header.Invalidate(); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
-            count.MouseEnter += (s, e) => { hover = true; header.Invalidate(); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
+            title.MouseEnter += (s, e) => { hover.To(1, Motion.HoverMs); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
+            count.MouseEnter += (s, e) => { hover.To(1, Motion.HoverMs); var entered = HeaderHoverEntered; if (entered != null) entered(this, EventArgs.Empty); };
             EventHandler childLeave = (s, e) => {
                 if (header.ClientRectangle.Contains(header.PointToClient(MousePosition))) return;
-                hover = false; header.Invalidate();
+                hover.To(0, Motion.HoverMs);
                 var left = HeaderHoverLeft; if (left != null) left(this, EventArgs.Empty);
             };
             header.MouseLeave += childLeave;
             title.MouseLeave += childLeave;
             count.MouseLeave += childLeave;
             header.Paint += HeaderPaint;
+            header.Resize += (s, e) => LayoutHeaderText();
+            LayoutHeaderText();
             UpdateExpansion();
+        }
+
+        internal void SetHeaderTip(ToolTip tips, string text)
+        {
+            tips.SetToolTip(header, text);
+            tips.SetToolTip(title, text);
+            tips.SetToolTip(count, "Modified controls / total controls");
+        }
+
+        private FluxButton sectionReset;
+        internal void AddReset(FluxButton button)
+        {
+            sectionReset = button;
+            header.Controls.Add(button);
+            LayoutHeaderText();
+        }
+
+        private void LayoutHeaderText()
+        {
+            if (title.IsDisposed || count.IsDisposed || header.Width <= 0) return;
+            int chevronReserve = Ui.S(34);
+            if (sectionReset != null)
+                sectionReset.SetBounds(Ui.S(4), (header.Height - Ui.S(28)) / 2, Ui.S(28), Ui.S(28));
+            int available = Math.Max(Ui.S(60), header.Width - chevronReserve * 2);
+            var titleSize = TextRenderer.MeasureText(title.Text ?? "", title.Font);
+            // Layout keys off totalCount, not count.Visible: Visible is
+            // ambient and reads false until every ancestor is shown, which
+            // stranded the badge at a stale position on pre-show passes.
+            int countWidth = 0;
+            if (totalCount > 0)
+            {
+                var countSize = TextRenderer.MeasureText(count.Text ?? "", count.Font);
+                countWidth = countSize.Width + Ui.S(12);
+            }
+            int titleWidth = Math.Min(available - countWidth, titleSize.Width + Ui.S(8));
+            if (titleWidth < Ui.S(42)) titleWidth = Math.Max(Ui.S(42), available - countWidth);
+            int total = Math.Min(available, titleWidth + countWidth);
+            int left = Math.Max(Ui.S(4), (header.Width - total) / 2);
+            // Label fills stop above the section rail: opaque child surfaces
+            // must never clip the divider.  Optical text center is preserved.
+            int labelHeight = Math.Max(Ui.S(20), header.Height - Ui.S(9));
+            int labelTop = (header.Height - labelHeight) / 2;
+            title.SetBounds(left, labelTop, Math.Max(Ui.S(30), titleWidth), labelHeight);
+            if (totalCount > 0)
+                count.SetBounds(title.Right + Ui.S(5), labelTop, Math.Max(Ui.S(24), countWidth - Ui.S(8)), labelHeight);
         }
 
         private void HeaderPaint(object sender, PaintEventArgs e)
         {
-            using (var brush = new SolidBrush(hover ? Ui.Carbon : BackColor))
+            using (var brush = new SolidBrush(Ui.Blend(BackColor, Ui.Carbon, hover.Value)))
                 e.Graphics.FillRectangle(brush, header.ClientRectangle);
-            var rect = new Rectangle(header.Width - 22, 10, 15, 15);
+            var rect = new Rectangle(header.Width - Ui.S(25), (header.Height - Ui.S(15)) / 2, Ui.S(15), Ui.S(15));
             FluxIcons.Draw(e.Graphics, expanded ? FluxIcon.ChevronDown : FluxIcon.ChevronRight, rect,
-                hover ? Ui.Spectral : Ui.Muted);
-            using (var pen = new Pen(Ui.StructureSoft, 1))
-                e.Graphics.DrawLine(pen, 0, header.Height - 1, header.Width, header.Height - 1);
+                Ui.Blend(Ui.Muted, Ui.Spectral, hover.Value));
+            // CORRUPTURE section rail: the seam fades in from the margins and
+            // peaks beneath the title — gold under the text, violet toward the
+            // chevron.  A designed divider rather than a flat box border.
+            int railY = header.Height - 1;
+            var rail = new Rectangle(Ui.S(10), railY, Math.Max(2, header.Width - Ui.S(20)), 1);
+            Color crestWarm = Ui.Blend(Ui.StructureSoft, Ui.GoldDim, .34 + .18 * hover.Value);
+            Color crestCool = Ui.Blend(Ui.StructureSoft, Ui.Corruption, .30 + .16 * hover.Value);
+            using (var railBrush = new LinearGradientBrush(new Rectangle(rail.X, railY, rail.Width, 2),
+                Color.FromArgb(0, Ui.StructureSoft), Color.FromArgb(0, Ui.StructureSoft), 0f))
+            {
+                railBrush.InterpolationColors = new ColorBlend(4) {
+                    Colors = new[] { Color.FromArgb(0, Ui.StructureSoft), crestWarm, crestCool, Color.FromArgb(0, Ui.StructureSoft) },
+                    Positions = new[] { 0f, .44f, .58f, 1f } };
+                e.Graphics.FillRectangle(railBrush, rail);
+            }
             if (header.Focused) Prism.FocusRing(e.Graphics, new Rectangle(2, 2, header.Width - 5, header.Height - 5));
         }
 
+        private int TargetHeight { get { return header.Height + (expanded ? Body.Height + 1 : 0); } }
+
         private void UpdateExpansion()
         {
-            Body.Visible = expanded;
-            Height = expanded ? header.Height + Math.Max(0, Body.Height) + 1 : header.Height;
+            changing = true;
+            int from = Height;
+            if (expanded) { Body.Visible = true; Body.PerformLayout(); }
+            disclosure.Snap(from);
+            disclosure.To(TargetHeight, Visible && IsHandleCreated && from != TargetHeight ? Motion.ExpandMs : 0, true);
             header.Invalidate();
             var changed = ExpansionChanged;
             if (changed != null) changed(this, EventArgs.Empty);
@@ -3150,7 +4659,7 @@ namespace Fluxform
             base.OnLayout(e);
             if (Body == null || header == null) return;
             Body.Width = Width;
-            if (expanded) Height = header.Height + Body.Height + 1;
+            if (!changing && expanded) Height = TargetHeight;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -3165,6 +4674,8 @@ namespace Fluxform
         public readonly FlowLayoutPanel Content;
         private readonly ScrollTrack track;
         private int scrollPosition;
+        internal readonly MotionChannel ScrollMotion;
+        public bool InheritBackdrop;
 
         private sealed class ScrollTrack : Control
         {
@@ -3181,8 +4692,9 @@ namespace Fluxform
             protected override void OnMouseLeave(EventArgs e) { Hot = false; Invalidate(); base.OnMouseLeave(e); }
             protected override void OnPaint(PaintEventArgs e)
             {
-                using (var brush = new SolidBrush(Owner == null ? BackColor : Owner.BackColor))
-                    e.Graphics.FillRectangle(brush, ClientRectangle);
+                if (Owner == null || !Owner.InheritBackdrop || !PrismPanel.PaintAncestorBackdrop(e.Graphics, this))
+                    using (var brush = new SolidBrush(Owner == null ? BackColor : Owner.BackColor))
+                        e.Graphics.FillRectangle(brush, ClientRectangle);
                 if (Owner == null) return;
                 Owner.DrawTrack(e.Graphics, ClientRectangle, Hot || pressed);
             }
@@ -3191,7 +4703,7 @@ namespace Fluxform
             {
                 pressed = true;
                 Invalidate();
-                if (Owner != null) Owner.TrackMouse(e.Y);
+                if (Owner != null && e.Button == MouseButtons.Left) Owner.TrackMouse(e.Y, true);
                 base.OnMouseDown(e);
             }
             protected override void OnMouseUp(MouseEventArgs e)
@@ -3209,6 +4721,8 @@ namespace Fluxform
 
         public FluxScrollView()
         {
+            ScrollMotion = new MotionChannel(this);
+            ScrollMotion.ValueChanged += delegate { PlaceContent((int)Math.Round(ScrollMotion.Value)); };
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             BackColor = Ui.Obsidian;
             Content = new ContentPanel {
@@ -3244,6 +4758,17 @@ namespace Fluxform
         // returns, every child position is final.
         private sealed class ContentPanel : FlowLayoutPanel
         {
+            public ContentPanel()
+            {
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
+            }
+            protected override void OnPaintBackground(PaintEventArgs e)
+            {
+                var owner = Parent as FluxScrollView;
+                if (owner != null && owner.InheritBackdrop && PrismPanel.PaintAncestorBackdrop(e.Graphics, this))
+                    return;
+                base.OnPaintBackground(e);
+            }
             protected override void OnLayout(LayoutEventArgs e)
             {
                 base.OnLayout(e);
@@ -3319,7 +4844,7 @@ namespace Fluxform
         // a deliberate line height rather than half a notch per step.
         private double wheelCarry;
 
-        private void WheelScroll(int delta)
+        internal void WheelScroll(int delta)
         {
             int lines = SystemInformation.MouseWheelScrollLines;
             double pixels;
@@ -3328,7 +4853,10 @@ namespace Fluxform
             pixels += wheelCarry;
             int whole = (int)Math.Round(pixels);
             wheelCarry = pixels - whole;
-            if (whole != 0) ScrollBy(whole);
+            if (whole == 0) return;
+            int origin = ScrollMotion.Active ? (int)ScrollMotion.Target : scrollPosition;
+            int goal = Math.Max(0, Math.Min(Content.Height - Height + 8, origin + whole));
+            if (goal != origin) ScrollMotion.To(goal, 100);
         }
 
         private void ChildWheel(object sender, MouseEventArgs e)
@@ -3352,6 +4880,11 @@ namespace Fluxform
 
         public void ScrollTo(int position)
         {
+            ScrollMotion.Snap(Math.Max(0, Math.Min(Content.Height - Height + 8, position)));
+        }
+
+        private void PlaceContent(int position)
+        {
             int max = Math.Max(0, Content.Height - Height + 8);
             int next = Math.Max(0, Math.Min(max, position));
             scrollPosition = next;
@@ -3359,19 +4892,25 @@ namespace Fluxform
             track.Invalidate();
         }
 
-        public void ResetScroll()
-        {
-            scrollPosition = 0;
-            Content.Top = 0;
-            track.Invalidate();
-        }
+        public void ResetScroll() { wheelCarry = 0; ScrollTo(0); }
 
-        private void TrackMouse(int y)
+        private double thumbOffset;
+        private void TrackMouse(int y, bool begin = false)
         {
             int max = Math.Max(0, ContentExtent() - Height + 8);
             if (max <= 0) return;
             int thumb = ThumbHeight();
-            double fraction = Math.Max(0, Math.Min(1, (y - thumb / 2.0) / Math.Max(1, Height - thumb)));
+            int travel = Math.Max(1, Height - thumb);
+            if (begin)
+            {
+                ScrollTo(scrollPosition);
+                double top = travel * (scrollPosition / (double)max);
+                // Preserve the grab point, including subpixel position on long lists.
+                thumbOffset = y - top;
+                if (y >= Math.Round(top) && y < Math.Round(top) + thumb) return;
+                thumbOffset = thumb / 2.0;
+            }
+            double fraction = Math.Max(0, Math.Min(1, (y - thumbOffset) / travel));
             ScrollTo((int)Math.Round(fraction * max));
         }
 
@@ -3402,8 +4941,7 @@ namespace Fluxform
             int max = Math.Max(0, Content.Height - Height + 8);
             if (scrollPosition > max)
             {
-                scrollPosition = max;
-                Content.Top = -scrollPosition;
+                ScrollTo(max);
             }
             track.Visible = max > 0;
             track.Invalidate();
@@ -3419,6 +4957,8 @@ namespace Fluxform
 
         protected override void OnPaint(PaintEventArgs e)
         {
+            if (InheritBackdrop && PrismPanel.PaintAncestorBackdrop(e.Graphics, this))
+                return;
             using (var brush = new SolidBrush(BackColor))
                 e.Graphics.FillRectangle(brush, ClientRectangle);
         }
@@ -3523,13 +5063,15 @@ namespace Fluxform
                 Ui.StrokePath(g, path, Ui.Structure, 1);
             }
             using (var brush = new SolidBrush(Accent)) g.FillRectangle(brush, 0, 0, 3, Height - 1);
+            const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+            int w = Math.Max(1, Width - 20), y = 8;
+            int titleH = Ui.SmallStrong.Height + 2, numberH = Ui.Heading.Height + 3;
             TextRenderer.DrawText(g, Title.ToUpperInvariant(), Ui.SmallStrong,
-                new Rectangle(13, 8, Width - 20, 17), Ui.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            TextRenderer.DrawText(g, Value, Ui.Heading,
-                new Rectangle(13, 24, Width - 20, 31), Accent, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                new Rectangle(13, y, w, titleH), Ui.Muted, flags);
+            TextRenderer.DrawText(g, Value, Ui.Heading, new Rectangle(13, y + titleH, w, numberH), Accent, flags);
             if (!string.IsNullOrEmpty(Detail))
                 TextRenderer.DrawText(g, Detail, Ui.Small,
-                    new Rectangle(13, 56, Width - 20, 17), Ui.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    new Rectangle(13, y + titleH + numberH, w, Ui.Small.Height + 2), Ui.Muted, flags);
         }
     }
 
@@ -3545,6 +5087,15 @@ namespace Fluxform
         public event EventHandler CloseRequested;
         private bool maximized;
         private int hot = -1, pressedSegment = -1;
+        private readonly MotionChannels[] segments = new MotionChannels[3];
+        private void AnimateSegments()
+        {
+            for (int i = 0; i < segments.Length; i++)
+            {
+                segments[i].Hover.To(i == hot ? 1 : 0, Motion.HoverMs);
+                segments[i].Press.To(i == pressedSegment ? 1 : 0, Motion.PressMs);
+            }
+        }
 
         public bool Maximized
         {
@@ -3554,6 +5105,7 @@ namespace Fluxform
 
         public CaptionButtonStrip()
         {
+            for (int i = 0; i < segments.Length; i++) segments[i] = new MotionChannels(this);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Ui.Void;
@@ -3579,7 +5131,7 @@ namespace Fluxform
         protected override void OnMouseMove(MouseEventArgs e)
         {
             int segment = SegmentAt(e.X);
-            if (segment != hot) { hot = segment; Invalidate(); }
+            if (segment != hot) { hot = segment; AnimateSegments(); }
             base.OnMouseMove(e);
         }
 
@@ -3587,7 +5139,7 @@ namespace Fluxform
         {
             hot = -1;
             pressedSegment = -1;
-            Invalidate();
+            AnimateSegments();
             base.OnMouseLeave(e);
         }
 
@@ -3596,7 +5148,7 @@ namespace Fluxform
             if (e.Button == MouseButtons.Left)
             {
                 pressedSegment = SegmentAt(e.X);
-                Invalidate();
+                AnimateSegments();
             }
             base.OnMouseDown(e);
         }
@@ -3605,7 +5157,7 @@ namespace Fluxform
         {
             int segment = pressedSegment;
             pressedSegment = -1;
-            Invalidate();
+            AnimateSegments();
             if (e.Button == MouseButtons.Left && segment >= 0 && segment == SegmentAt(e.X))
             {
                 if (segment == 0) { var fire = MinimizeRequested; if (fire != null) fire(this, EventArgs.Empty); }
@@ -3626,17 +5178,12 @@ namespace Fluxform
             {
                 var bounds = new Rectangle(i * seg, 0, seg, Height);
                 bool closing = i == 2;
-                if (hot == i)
-                {
-                    Color wash = closing
-                        ? pressedSegment == i ? Ui.Blend(Ui.Error, Ui.Ink, .3) : Ui.Blend(Ui.Error, Ui.Ink, .12)
-                        : pressedSegment == i ? Ui.Blend(BackColor, Ui.Spectral, .2) : Ui.Blend(BackColor, Ui.Spectral, .1);
-                    using (var brush = new SolidBrush(wash))
-                        g.FillRectangle(brush, bounds);
-                }
+                double h = segments[i].HoverValue, p = segments[i].PressValue;
+                Color wash = Ui.Blend(BackColor, closing ? Ui.Error : Ui.Spectral,
+                    closing ? h * (.55 + .15 * p) : h * (.10 + .10 * p));
+                using (var brush = new SolidBrush(wash)) g.FillRectangle(brush, bounds);
                 var icon = i == 0 ? FluxIcon.Minimize : i == 1 ? (maximized ? FluxIcon.Restore : FluxIcon.Maximize) : FluxIcon.Close;
-                Color glyph = !Enabled ? Ui.Faint : closing && hot == i ? Color.FromArgb(255, 235, 240) :
-                    hot == i ? Ui.Spectral : Ui.Muted;
+                Color glyph = !Enabled ? Ui.Faint : Ui.Blend(Ui.Muted, closing ? Color.White : Ui.Spectral, h);
                 int box = 15;
                 FluxIcons.Draw(g, icon, new Rectangle(bounds.X + (seg - box) / 2, (Height - box) / 2, box, box), glyph, 1.3f);
             }
@@ -3652,13 +5199,10 @@ namespace Fluxform
     // the one remaining stock-white surface in the application; this shell
     // renders the window border, title band, icon accent and action row in
     // the same visual language as the rest of the portal.
-    internal sealed class FluxDialog : Form
+    internal sealed class FluxDialog : FluxWindow
     {
         public int Result { get; private set; }
         private int cancelIndex = -1, defaultIndex = -1;
-        private Point dragOrigin;
-        private bool dragging;
-
         public sealed class ActionSpec
         {
             public string Text;
@@ -3679,130 +5223,424 @@ namespace Fluxform
 
         private FluxDialog(string title, string message, string detail, FluxIcon icon, ActionSpec[] actions)
         {
-            Result = -1;
-            FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterParent;
-            ShowInTaskbar = false;
-            BackColor = Ui.Obsidian;
-            ForeColor = Ui.Spectral;
-            Font = Ui.Body;
-            BrandAssets.Apply(this);
-            KeyPreview = true;
-            Padding = new Padding(1);
-            Width = 472;
-
-            int contentWidth = Width - 2 - 52;
-            int messageHeight = TextRenderer.MeasureText(message, Ui.BodyStrong,
-                new Size(contentWidth, 2000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-            int detailHeight = string.IsNullOrEmpty(detail) ? 0 :
-                TextRenderer.MeasureText(detail, Ui.Small, new Size(contentWidth, 2000),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6;
-            Height = 1 + 44 + 14 + messageHeight + detailHeight + 20 + 36 + 16 + 1;
-
-            var titleBand = new Panel { Left = 1, Top = 1, Width = Width - 2, Height = 44, BackColor = Ui.Void };
-            titleBand.Paint += (s, e) => {
-                using (var brush = new SolidBrush(Ui.Void))
-                    e.Graphics.FillRectangle(brush, titleBand.ClientRectangle);
-                using (var brush = new SolidBrush(Ui.StructureSoft))
-                    e.Graphics.FillRectangle(brush, 0, titleBand.Height - 1, titleBand.Width, 1);
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var path = Ui.CutPanel(new Rectangle(12, 12, 19, 19), 5)) {
-                    Ui.FillPath(e.Graphics, path, Ui.Carbon);
-                    Ui.StrokePath(e.Graphics, path, Ui.Gold, 1.1f);
-                }
-                FluxIcons.Draw(e.Graphics, icon == FluxIcon.None ? FluxIcon.Info : icon,
-                    new Rectangle(16, 16, 11, 11), icon == FluxIcon.Warning || icon == FluxIcon.Error ? Ui.Gold : Ui.Cyan, 1.4f);
-            };
-            var titleLabel = new Label { Text = title, Font = Ui.DialogTitle, ForeColor = Ui.Gold,
-                Left = 42, Top = 0, Width = Width - 130, Height = 44, TextAlign = ContentAlignment.MiddleLeft,
-                UseMnemonic = false, BackColor = Ui.Void, AutoEllipsis = true };
-            var close = new FluxButton { Icon = FluxIcon.Close, IconOnly = true, Kind = FluxButtonKind.Ghost,
-                Width = 30, Height = 26, Left = Width - 40, Top = 9, BackColor = Ui.Void, AccessibleName = "Dismiss dialog" };
-            close.Click += (s, e) => { Result = cancelIndex; Close(); };
-            titleBand.Controls.Add(titleLabel);
-            titleBand.Controls.Add(close);
-
-            int textTop = 1 + 44 + 12;
-            var messageLabel = new Label { Text = message, Font = Ui.BodyStrong, ForeColor = Ui.Spectral,
-                Left = 27, Top = textTop, Width = contentWidth, Height = messageHeight + 2,
-                UseMnemonic = false, BackColor = Ui.Obsidian };
-            Controls.Add(messageLabel);
-            int bodyBottom = textTop + messageHeight + 2;
-            if (!string.IsNullOrEmpty(detail))
+            Text = title;
+            Resizable = false;
+            Emblem = icon == FluxIcon.None ? FluxIcon.Info : icon;
+            Accent = icon == FluxIcon.Warning ? Ui.Warning : icon == FluxIcon.Error ? Ui.Error :
+                actions.Length > 1 ? Ui.GoldDim : Ui.Cyan;
+            int pad = Ui.S(24), gap = Ui.S(8);
+            var widths = actions.Select(a => Math.Max(Ui.S(96), TextRenderer.MeasureText(a.Text, Ui.Button).Width +
+                Ui.S(a.Icon == FluxIcon.None ? 34 : 56))).ToArray();
+            Width = Math.Max(Ui.S(478), widths.Sum() + gap * actions.Length + 2 * pad);
+            int w = Width - 2 * pad, top = Padding.Top + gap;
+            foreach (bool main in new[] { true, false })
             {
-                var detailLabel = new Label { Text = detail, Font = Ui.Small, ForeColor = Ui.Muted,
-                    Left = 27, Top = bodyBottom + 5, Width = contentWidth, Height = detailHeight,
-                    UseMnemonic = false, BackColor = Ui.Obsidian };
-                Controls.Add(detailLabel);
-                bodyBottom += detailHeight + 5;
+                string copy = main ? message : detail;
+                if (string.IsNullOrEmpty(copy)) continue;
+                var font = main ? Ui.BodyStrong : Ui.Small;
+                int h = TextRenderer.MeasureText(copy, font, new Size(w, 4000),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Ui.S(3);
+                Controls.Add(new Label { Text = copy, Left = pad, Top = top, Width = w, Height = h,
+                    Font = font, ForeColor = main ? Ui.Spectral : Ui.Muted, UseMnemonic = false });
+                top += h + gap;
             }
-
-            var bar = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, WrapContents = false,
-                Left = 1, Top = Height - 36 - 16 - 1, Width = Width - 2, Height = 36 + 16,
-                BackColor = Ui.Obsidian, Padding = new Padding(0, 8, 18, 0) };
-            // RightToLeft placement: the first action added lands at the right
-            // edge, so iterate in reverse to keep primary emphasis rightmost.
-            for (int i = actions.Length - 1; i >= 0; i--)
+            top += Ui.S(14);
+            int right = Width - pad;
+            for (int i = 0; i < actions.Length; i++)
             {
                 var spec = actions[i];
                 int index = i;
-                var button = new FluxButton { Text = spec.Text, Kind = spec.Kind, Icon = spec.Icon,
-                    Height = 32, Margin = new Padding(8, 4, 0, 0),
-                    Width = Math.Max(96, TextRenderer.MeasureText(spec.Text, Ui.Button).Width + (spec.Icon == FluxIcon.None ? 30 : 52)) };
-                button.Click += (s, e) => { Result = index; Close(); };
-                bar.Controls.Add(button);
-                if (spec.Cancel) cancelIndex = index;
-                if (spec.Default) defaultIndex = index;
+                right -= widths[i];
+                var button = new FluxButton { Text = spec.Text, Kind = spec.Kind, Icon = spec.Icon, Left = right,
+                    Top = top, Height = Ui.S(36), Width = widths[i], TabIndex = i };
+                button.Click += delegate { Result = index; DialogResult = DialogResult.OK; };
+                Controls.Add(button);
+                if (spec.Cancel) { cancelIndex = i; CancelButton = button; }
+                if (spec.Default || i == 0) { defaultIndex = i; AcceptButton = button; }
+                right -= gap;
             }
-            if (defaultIndex < 0) defaultIndex = 0;
-            Controls.Add(bar);
-            Controls.Add(titleBand);
-            titleBand.BringToFront();
-
-            Point dragStart = Point.Empty;
-            MouseEventHandler dragDown = (s, e) => {
-                if (e.Button != MouseButtons.Left) return;
-                dragging = true;
-                dragOrigin = MousePosition;
-                dragStart = Location;
-            };
-            MouseEventHandler dragMove = (s, e) => {
-                if (!dragging) return;
-                var pos = MousePosition;
-                Location = new Point(dragStart.X + pos.X - dragOrigin.X, dragStart.Y + pos.Y - dragOrigin.Y);
-            };
-            MouseEventHandler dragUp = (s, e) => dragging = false;
-            foreach (var surface in new Control[] { titleBand, titleLabel })
-            {
-                surface.MouseDown += dragDown;
-                surface.MouseMove += dragMove;
-                surface.MouseUp += dragUp;
-            }
-            Paint += (s, e) => {
-                using (var pen = new Pen(Ui.Structure, 1))
-                    e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
-                using (var pen = new Pen(Ui.GoldDim, 1))
-                    e.Graphics.DrawLine(pen, 1, 1, 46, 1);
-            };
+            Height = top + Ui.S(56);
+            Result = cancelIndex;
+            Shown += delegate { if (defaultIndex >= 0) ((Control)AcceptButton).Focus(); };
         }
 
-        protected override void OnKeyDown(KeyEventArgs e)
+        internal static void Inform(IWin32Window owner, string title, string message, FluxIcon icon)
         {
-            if (e.KeyCode == Keys.Escape)
+            Show(owner, title, message, null, icon, new ActionSpec { Text = "OK", Kind = FluxButtonKind.Primary, Default = true });
+        }
+    }
+
+    internal sealed class FluxInputDialog : FluxWindow
+    {
+        internal readonly FluxTextBox Input;
+        internal readonly Label Error;
+        internal string Result { get; private set; }
+        private readonly Func<string, string> normalize;
+        internal FluxInputDialog(string title, string heading, string note, string initial,
+            string action, Func<string, string> validate, params FluxToggleRow[] options)
+        {
+            Text = title;
+            Resizable = false;
+            Emblem = FluxIcon.Pencil;
+            normalize = validate;
+            Width = Ui.S(512);
+            int pad = Ui.S(24), w = Width - 2 * pad;
+            Controls.Add(new Label { Text = heading, Font = Ui.SmallStrong, ForeColor = Ui.GoldDim,
+                Left = pad, Top = Padding.Top, Width = w, Height = Ui.S(20), UseMnemonic = false });
+            Input = new FluxTextBox { Text = initial ?? "", AccessibleName = heading, Font = Ui.Body };
+            var field = new FluxInputWell(Input) { Left = pad, Top = Padding.Top + Ui.S(23), Width = w, Height = Ui.S(36) };
+            Controls.Add(field);
+            int y = field.Bottom + Ui.S(8);
+            int noteHeight = TextRenderer.MeasureText(note, Ui.Small, new Size(w, 1200),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Ui.S(6);
+            Controls.Add(new Label { Text = note, Font = Ui.Small, ForeColor = Ui.Muted, Left = pad,
+                Top = y, Width = w, Height = noteHeight, UseMnemonic = false });
+            y += noteHeight;
+            foreach (var row in options)
             {
-                Result = cancelIndex;
-                Close();
-                e.Handled = true;
-                return;
+                if (row == null) continue;
+                row.SetBounds(pad, y, w, Math.Max(Ui.S(32), TextRenderer.MeasureText(row.Text, row.Font,
+                    new Size(w - Ui.S(48), 500), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + Ui.S(8)));
+                Controls.Add(row);
+                y = row.Bottom;
             }
-            if (e.KeyCode == Keys.Enter && defaultIndex >= 0 && !(ActiveControl is FluxButton))
+            Error = new Label { Left = pad, Top = y + Ui.S(4), Height = Ui.S(36), Width = w,
+                Font = Ui.Small, ForeColor = Ui.Error, UseMnemonic = false, AccessibleRole = AccessibleRole.Alert };
+            Controls.Add(Error);
+            int buttonWidth = Math.Max(Ui.S(140), TextRenderer.MeasureText(action, Ui.Button).Width + Ui.S(56));
+            var accept = new FluxButton { Text = action, Kind = FluxButtonKind.Primary, Icon = FluxIcon.Check,
+                Left = Width - pad - buttonWidth, Width = buttonWidth, Top = Error.Bottom + Ui.S(4), Height = Ui.S(36) };
+            var cancel = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost, Left = accept.Left - Ui.S(112),
+                Width = Ui.S(104), Height = accept.Height, Top = accept.Top, DialogResult = DialogResult.Cancel };
+            accept.Click += delegate { if (TryCommit()) DialogResult = DialogResult.OK; };
+            Controls.AddRange(new Control[] { cancel, accept });
+            AcceptButton = accept;
+            CancelButton = cancel;
+            Height = accept.Bottom + Ui.S(20);
+            Shown += delegate { Input.Focus(); Input.SelectAll(); };
+        }
+        internal bool TryCommit()
+        {
+            try
             {
-                Result = defaultIndex;
-                Close();
-                e.Handled = true;
-                return;
+                Result = normalize(Input.Text);
+                Error.Text = "";
+                return true;
             }
-            base.OnKeyDown(e);
+            catch (FormatException error)
+            {
+                Result = null;
+                Error.Text = error.Message;
+                Input.Focus();
+                Input.SelectAll();
+                return false;
+            }
+        }
+    }
+
+    // Path selection stays read-only. Only the caller performs an import,
+    // export or overwrite, after its normal validation and consent checks.
+    internal sealed class FluxPathDialog : FluxWindow
+    {
+        internal enum Purpose { Open, Save, Folder }
+        private readonly Purpose purpose;
+        internal string Filter = "All files|*.*", InitialDirectory, FileName, DefaultExt;
+        internal string SelectedPath, Title, Description;
+        internal bool OverwritePrompt = true, AddExtension = true;
+        private readonly FluxTextBox location, name;
+        private readonly FluxDropdown types, places;
+        private readonly FluxList rows;
+        private readonly Label status;
+        private string current;
+        private bool loading;
+        internal bool Ready { get { return !loading && current != null && current == location.Text; } }
+        private int revision;
+        private string[] filters;
+        private static string lastFolder;
+
+        private sealed class Entry
+        {
+            internal string Path, Name;
+            internal bool Folder;
+            public override string ToString() { return Name; }
+        }
+
+        internal FluxPathDialog(Purpose mode)
+        {
+            purpose = mode;
+            Emblem = mode == Purpose.Save ? FluxIcon.Save : FluxIcon.External;
+            Size = new Size(Ui.S(740), Ui.S(510));
+            MinimumSize = new Size(Ui.S(580), Ui.S(380));
+            var top = new TableLayoutPanel { Dock = DockStyle.Top, Height = Ui.S(44), ColumnCount = 4, RowCount = 1 };
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(166)));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(50)));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(64)));
+            places = new FluxDropdown { Dock = DockStyle.Fill, AccessibleName = "Locations", PlaceholderText = "Locations" };
+            var homes = new Dictionary<string, string>();
+            homes["Desktop"] = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            homes["Documents"] = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            homes["Downloads"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            homes["Pictures"] = Environment.GetFolderPath(Environment.SpecialFolder.MyPictures);
+            homes["Videos"] = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos);
+            foreach (string drive in Environment.GetLogicalDrives()) homes[drive] = drive;
+            foreach (var place in homes.Keys) places.Items.Add(place);
+            places.SelectionChangeCommitted += delegate {
+                string key = places.SelectedItem as string;
+                if (key != null) Browse(homes[key]);
+                places.SelectedIndex = -1;
+            };
+            top.Controls.Add(places, 0, 0);
+            var up = new FluxButton { Icon = FluxIcon.ChevronUp, IconOnly = true, Dock = DockStyle.Fill, AccessibleName = "Parent folder" };
+            up.Click += delegate { if (current != null) Browse(Path.Combine(current, "..")); };
+            top.Controls.Add(up, 1, 0);
+            location = new FluxTextBox { Font = Ui.Body, AccessibleName = "Folder path" };
+            top.Controls.Add(new FluxInputWell(location) { Dock = DockStyle.Fill }, 2, 0);
+            var go = new FluxButton { Text = "Go", Dock = DockStyle.Fill };
+            go.Click += delegate { Browse(location.Text); };
+            top.Controls.Add(go, 3, 0);
+            location.KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Enter) { Browse(location.Text); e.SuppressKeyPress = true; }
+            };
+            rows = new FluxList { Dock = DockStyle.Fill, AccessibleName = "Folders and files", Display = item => item.ToString() };
+            rows.DrawItem += (s, e) => {
+                var entry = (Entry)rows.Items[e.Index];
+                var r = e.Bounds;
+                if (entry.Folder) FluxIcons.Draw(e.Graphics, FluxIcon.ChevronRight,
+                    new Rectangle(Ui.S(12), r.Y + (r.Height - Ui.S(14)) / 2, Ui.S(14), Ui.S(14)), Ui.GoldDim);
+                r.X += Ui.S(36);
+                r.Width -= Ui.S(48);
+                TextRenderer.DrawText(e.Graphics, entry.Name, entry.Folder ? Ui.BodyStrong : Ui.Body, r,
+                    entry.Folder ? Ui.GoldDim : Ui.Spectral, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            };
+            var bottom = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = Ui.S(86), ColumnCount = 3, RowCount = 2 };
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(106)));
+            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(135)));
+            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            bottom.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+            status = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Font = Ui.Small,
+                ForeColor = Ui.Muted, UseMnemonic = false, AutoEllipsis = true };
+            var options = new TableLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, ColumnCount = 2, RowCount = 1 };
+            options.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(160)));
+            options.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var windows = new FluxButton { Text = "Windows dialog", Icon = FluxIcon.External,
+                TextAlignCenteredWithIcon = true, Kind = FluxButtonKind.Secondary, Dock = DockStyle.Fill };
+            windows.Click += delegate { ShowWindowsPicker(); };
+            options.Controls.Add(windows, 0, 0);
+            options.Controls.Add(status, 1, 0);
+            bottom.Controls.Add(options, 0, 0);
+            types = new FluxDropdown { Dock = DockStyle.Fill, AccessibleName = "File type", Visible = mode != Purpose.Folder };
+            bottom.Controls.Add(types, 1, 0);
+            bottom.SetColumnSpan(types, 2);
+            name = new FluxTextBox { Font = Ui.Body, AccessibleName = mode == Purpose.Folder ? "Folder" : "File name" };
+            bottom.Controls.Add(new FluxInputWell(name) { Dock = DockStyle.Fill }, 0, 1);
+            var cancel = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost, Dock = DockStyle.Fill, DialogResult = DialogResult.Cancel };
+            var accept = new FluxButton { Text = mode == Purpose.Save ? "Save" : mode == Purpose.Folder ? "Select folder" : "Open",
+                Kind = FluxButtonKind.Primary, Dock = DockStyle.Fill };
+            bottom.Controls.Add(cancel, 1, 1);
+            bottom.Controls.Add(accept, 2, 1);
+            CancelButton = cancel;
+            AcceptButton = accept;
+            accept.Click += delegate { Choose(); };
+            rows.SelectedIndexChanged += delegate {
+                var selected = rows.SelectedItem as Entry;
+                if (selected != null && (!selected.Folder || purpose == Purpose.Folder)) name.Text = selected.Name;
+            };
+            rows.DoubleClick += delegate { Visit(); };
+            rows.KeyDown += (s, e) => {
+                if (e.KeyCode == Keys.Enter) { Visit(); e.SuppressKeyPress = true; }
+                if (e.KeyCode == Keys.Back) { up.PerformClick(); e.SuppressKeyPress = true; }
+            };
+            Controls.Add(rows);
+            Controls.Add(top);
+            Controls.Add(bottom);
+            Load += delegate {
+                Text = Title ?? Description ?? (mode == Purpose.Save ? "Save file" : "Open file");
+                filters = Filter.Split('|');
+                for (int i = 0; i + 1 < filters.Length; i += 2) types.Items.Add(filters[i]);
+                types.SelectedIndex = 0;
+                types.SelectedIndexChanged += delegate { if (current != null) Browse(current); };
+                name.Text = FileName ?? "";
+                Browse(SelectedPath ?? InitialDirectory ?? lastFolder ?? homes["Documents"]);
+            };
+            Shown += delegate { name.Focus(); name.SelectAll(); };
+        }
+
+        private void Visit()
+        {
+            var selected = rows.SelectedItem as Entry;
+            if (selected == null) return;
+            if (selected.Folder) Browse(selected.Path);
+            else { name.Text = selected.Name; Choose(); }
+        }
+
+        private void Fail(string message) { status.ForeColor = Ui.Error; status.Text = message; }
+        private string[] Patterns { get { return filters[types.SelectedIndex * 2 + 1].Split(';'); } }
+
+        private async void Browse(string path)
+        {
+            int request = ++revision;
+            loading = true;
+            try
+            {
+                path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+                if (path.Length == 0) path = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                path = Path.GetFullPath(Path.Combine(current ?? Environment.CurrentDirectory, path));
+                var patterns = Patterns.Select(p => new Regex("^" + Regex.Escape(p == "*.*" ? "*" : p)
+                    .Replace("\\*", ".*").Replace("\\?", ".") + "$", RegexOptions.IgnoreCase)).ToArray();
+                status.ForeColor = Ui.Muted;
+                status.Text = "Opening folder…";
+                location.Text = path;
+                rows.ClearItems();
+                var entries = await System.Threading.Tasks.Task.Run(() => {
+                    var info = new DirectoryInfo(path);
+                    IEnumerable<FileSystemInfo> children = purpose == Purpose.Folder ?
+                        (IEnumerable<FileSystemInfo>)info.EnumerateDirectories() : info.EnumerateFileSystemInfos();
+                    return children.Select(f => new Entry { Name = f.Name, Path = f.FullName, Folder = f is DirectoryInfo })
+                        .Where(f => f.Folder || patterns.Any(p => p.IsMatch(f.Name)))
+                        .OrderByDescending(f => f.Folder).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                });
+                if (IsDisposed || request != revision) return;
+                current = path;
+                if (purpose == Purpose.Folder) name.Text = path;
+                else if (purpose == Purpose.Open && !string.IsNullOrEmpty(name.Text) && name.Text != FileName) name.Clear();
+                rows.Items.AddRange(entries);
+                rows.Invalidate();
+                status.Text = entries.Length == 0 ? "No matching items" : entries.Length + " items";
+            }
+            catch (Exception error) { if (!IsDisposed && request == revision) Fail(error.Message); }
+            finally { if (request == revision) loading = false; }
+        }
+
+        private void ShowWindowsPicker()
+        {
+            try
+            {
+                string folder = loading ? location.Text : current ?? location.Text;
+                if (purpose == Purpose.Folder)
+                {
+                    using (var picker = new FolderBrowserDialog {
+                        Description = Description ?? Title ?? "Select folder", ShowNewFolderButton = false,
+                        SelectedPath = Path.Combine(folder, name.Text) })
+                    {
+                        if (picker.ShowDialog(this) == DialogResult.OK) CommitPath(picker.SelectedPath);
+                    }
+                    return;
+                }
+                using (FileDialog picker = purpose == Purpose.Open
+                    ? (FileDialog)new OpenFileDialog { CheckFileExists = true }
+                    : new SaveFileDialog { OverwritePrompt = false })
+                {
+                    picker.Title = Text;
+                    picker.InitialDirectory = folder;
+                    picker.FileName = name.Text;
+                    picker.Filter = Filter;
+                    picker.FilterIndex = types.SelectedIndex + 1;
+                    picker.DefaultExt = DefaultExt ?? "";
+                    picker.AddExtension = AddExtension;
+                    picker.RestoreDirectory = true;
+                    if (picker.ShowDialog(this) == DialogResult.OK)
+                        CommitPath(picker.FileName, true);
+                }
+            }
+            catch (Exception error) { Fail(error.Message); }
+        }
+
+        private void Choose()
+        {
+            try
+            {
+                if (loading) return;
+                if (!Ready) { Browse(location.Text); return; }
+                string leaf = name.Text.Trim().Trim('"');
+                if (leaf.Length == 0) { Fail("Enter a name or select an item."); return; }
+                CommitPath(Path.GetFullPath(Path.Combine(current, leaf)));
+            }
+            catch (Exception error) { Fail(error.Message); }
+        }
+
+        private void CommitPath(string path, bool extensionHandled = false)
+        {
+            if (purpose == Purpose.Folder)
+            {
+                if (!Directory.Exists(path)) { Fail("Choose an existing folder."); return; }
+                SelectedPath = path;
+            }
+            else
+            {
+                if (Directory.Exists(path)) { Browse(path); return; }
+                if (!extensionHandled && AddExtension && !Path.HasExtension(path) && (purpose == Purpose.Save || !File.Exists(path)))
+                {
+                    string extension = DefaultExt ?? Patterns[0].TrimStart('*', '.');
+                    if (extension.Length > 0 && extension.IndexOf('*') < 0) path += "." + extension;
+                }
+                if (!Directory.Exists(Path.GetDirectoryName(path)) || Path.GetFileName(path).IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    Directory.Exists(path) || Regex.IsMatch(Path.GetFileName(path), @"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)", RegexOptions.IgnoreCase))
+                { Fail("Choose a valid file name in an existing folder."); return; }
+                if (purpose == Purpose.Open && !File.Exists(path)) { Fail("Choose an existing file."); return; }
+                if (purpose == Purpose.Save && OverwritePrompt && File.Exists(path) &&
+                    FluxDialog.Show(this, "Replace file?", path, "The existing file will be overwritten.", FluxIcon.Warning,
+                        new FluxDialog.ActionSpec { Text = "Replace", Kind = FluxButtonKind.Danger },
+                        new FluxDialog.ActionSpec { Text = "Cancel", Cancel = true, Default = true }) != 0) return;
+                FileName = path;
+            }
+            lastFolder = purpose == Purpose.Folder ? path : Path.GetDirectoryName(path);
+            DialogResult = DialogResult.OK;
+        }
+    }
+
+    internal sealed class FluxColorDialog : FluxWindow
+    {
+        internal Color SelectedColor { get; private set; }
+        internal FluxColorDialog(Color initial)
+        {
+            Text = "Choose color";
+            Resizable = false;
+            Emblem = FluxIcon.Makeup;
+            Size = new Size(Ui.S(450), Ui.S(258));
+            var swatch = new FluxPanel { Left = Ui.S(22), Top = Ui.S(60), Width = Ui.S(68), Height = Ui.S(106) };
+            var values = new[] { (int)initial.R, (int)initial.G, (int)initial.B };
+            var hex = new FluxTextBox { Font = Ui.MonoSmall, AccessibleName = "Hex color" };
+            var apply = new FluxButton { Text = "Use color", Kind = FluxButtonKind.Primary, Left = Ui.S(300),
+                Top = Ui.S(198), Width = Ui.S(128), Height = Ui.S(36), DialogResult = DialogResult.OK };
+            var cancel = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost, Left = Ui.S(190),
+                Top = apply.Top, Width = Ui.S(100), Height = apply.Height, DialogResult = DialogResult.Cancel };
+            var sliders = new FluxSlider[3];
+            var inputs = new FluxNumberBox[3];
+            bool syncing = false;
+            Action<bool> refresh = updateHex => {
+                syncing = true;
+                SelectedColor = Color.FromArgb(values[0], values[1], values[2]);
+                swatch.BackColor = SelectedColor;
+                if (updateHex) hex.Text = ColorTranslator.ToHtml(SelectedColor);
+                for (int i = 0; i < 3; i++) { sliders[i].Value = values[i]; inputs[i].Value = values[i]; }
+                apply.Enabled = true;
+                syncing = false;
+            };
+            for (int i = 0; i < 3; i++)
+            {
+                int channel = i, top = Ui.S(56 + i * 41);
+                string name = new[] { "Red", "Green", "Blue" }[i];
+                var slider = sliders[i] = new FluxSlider { Left = Ui.S(106), Width = Ui.S(230), Top = top,
+                    Maximum = 255, WholeFrames = true, AccessibleName = name, Accent = new[] { Ui.Error, Ui.Success, Ui.Cyan }[i] };
+                var box = inputs[i] = new FluxNumberBox { Maximum = 255, Left = Ui.S(344), Top = top, Width = Ui.S(80), AccessibleName = name };
+                slider.ValueChanged += delegate { if (!syncing) { values[channel] = (int)slider.Value; refresh(true); } };
+                box.ValueChanged += delegate { if (!syncing) { values[channel] = (int)box.Value; refresh(true); } };
+                Controls.AddRange(new Control[] { slider, box });
+            }
+            hex.TextChanged += delegate {
+                if (syncing) return;
+                apply.Enabled = Regex.IsMatch(hex.Text, "^#[0-9a-fA-F]{6}$");
+                if (!apply.Enabled) return;
+                Color c = ColorTranslator.FromHtml(hex.Text);
+                values[0] = c.R; values[1] = c.G; values[2] = c.B;
+                refresh(false);
+            };
+            Controls.AddRange(new Control[] { swatch, new FluxInputWell(hex) { Left = Ui.S(22), Width = Ui.S(116), Top = apply.Top }, apply, cancel });
+            AcceptButton = apply;
+            CancelButton = cancel;
+            refresh(true);
         }
     }
 
@@ -3811,8 +5649,25 @@ namespace Fluxform
     // a padded dark surface with a mono readout and a themed action row —
     // the same clean window language as FLUXFORM Clean Output: brand icon,
     // immersive dark caption, no stock-white chrome.
-    internal sealed class FluxTextWindow : Form
+    internal sealed class FluxTextWindow : FluxWindow, IMessageFilter
     {
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            Application.AddMessageFilter(this);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) Application.RemoveMessageFilter(this);
+            base.Dispose(disposing);
+        }
+        public bool PreFilterMessage(ref Message m)
+        {
+            if (m.Msg != 0x20A || !Visible || !Enabled || Form.ActiveForm != this) return false;
+            var well = Content.Parent as FluxInputWell;
+            return well != null && well.ClientRectangle.Contains(well.PointToClient(Cursor.Position))
+                && well.ScrollDocument((short)(m.WParam.ToInt64() >> 16));
+        }
         public readonly TextBox Content;
         private readonly FlowLayoutPanel actions;
 
@@ -3828,12 +5683,12 @@ namespace Fluxform
             BrandAssets.Apply(this);
             var pad = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Void,
                 Padding = new Padding(14, 12, 14, 12) };
-            Content = new TextBox { Text = text, ReadOnly = true, Multiline = true,
-                ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill,
+            Content = new FluxTextBox { Text = text, ReadOnly = true, Multiline = true,
+                Dock = DockStyle.Fill,
                 BackColor = Ui.Obsidian, ForeColor = Ui.Spectral,
                 BorderStyle = BorderStyle.None, Font = Ui.Mono,
                 AccessibleName = title };
-            pad.Controls.Add(Content);
+            pad.Controls.Add(new FluxInputWell((FluxTextBox)Content) { Dock = DockStyle.Fill });
             Controls.Add(pad);
             actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 46,
                 FlowDirection = FlowDirection.RightToLeft, WrapContents = false,

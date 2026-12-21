@@ -23,14 +23,15 @@ namespace Fluxform
         Obsidian,       // foundational near-black mineral surface
         Alloy,          // blackened structural metal (nav, chrome, framing)
         ScarGlass,      // elevated smoked violet glass (inspectors, cards, dialogs)
-        CarbonPanel     // quiet neutral elevated surface (recessed content areas)
+        CarbonPanel,    // satin-ceramic elevated surface (recessed content areas)
+        BrushedPanel       // anodized titanium — the Your look sheet only
     }
 
     internal static class Materials
     {
         private static readonly object Sync = new object();
-        private static Bitmap grainTile, brushTile;
-        private static TextureBrush grainBrushObsidian, grainBrushAlloy, grainBrushScar, grainBrushCarbon;
+        private static Bitmap grainTile, brushTile, ceramicTile, titaniumTile;
+        private static TextureBrush grainBrushObsidian, grainBrushAlloy, grainBrushScar, grainBrushCarbon, ceramicBrush, grainBrushTitanium;
         private static readonly List<int> fractureOrder = new List<int>();
         private const int FractureCacheLimit = 48;
 
@@ -112,19 +113,102 @@ namespace Fluxform
                 var row = new byte[stride];
                 for (int y = 0; y < size; y++)
                 {
-                    // Horizontal brushed-metal banding: per-row brightness drift
-                    // with fine high-frequency variation along the row.
-                    double drift = Noise(311, 0, y * 3.7) - .5;
                     for (int x = 0; x < size; x++)
                     {
-                        double fine = (Noise(419, x * 1.7 % size, y * 3.7) - .5) * .5;
-                        int v = 128 + (int)Math.Round((drift + fine) * 22.0);
+                        // Liquid-obsidian micrograin: deliberately almost flat.
+                        // Visible patterning is painted per panel below as broad
+                        // aurora sheen; this tile only prevents banding in the
+                        // underlying dark finish and never reads as scales/skin.
+                        double low = Noise(311, (x * .71) % size, (y * .71) % size) - .5;
+                        double fine = (Noise(419, x * 1.7 % size, y * 1.7 % size) - .5) * .42;
+                        double tone = low * .30 + fine;
+                        int v = 128 + (int)Math.Round(tone * 10.0);
                         v = Math.Max(0, Math.Min(255, v));
                         row[x * 3] = (byte)v;
                         row[x * 3 + 1] = (byte)v;
                         row[x * 3 + 2] = (byte)v;
                     }
                     System.Runtime.InteropServices.Marshal.Copy(row, 0, data.Scan0 + y * stride, stride);
+                }
+            }
+            finally { bitmap.UnlockBits(data); }
+            return bitmap;
+        }
+
+        // Satin-ceramic microfluting for basic elevated fills.  The structure
+        // is unidirectional and irregular — machined ceramic rather than woven
+        // fabric, skin, or the retired horizontal brushed metal.  Integer
+        // frequency keeps the tile edgeless; amplitude stays restrained so the
+        // texture supports text instead of competing with it.
+        private static Bitmap BuildCeramicTile()
+        {
+            const int size = 96;
+            var bitmap = new Bitmap(size, size, PixelFormat.Format24bppRgb);
+            var area = new Rectangle(0, 0, size, size);
+            var data = bitmap.LockBits(area, ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                int stride = data.Stride;
+                var row = new byte[stride];
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        double u = x / (double)size;
+                        double low = Noise(523, (x * .53) % size, (y * .53) % size) - .5;
+                        double fine = Noise(641, (x * 1.31) % size, (y * 1.31) % size) - .5;
+                        double warp = low * .16 + fine * .035;
+                        double vpos = y / (double)size;
+                        double wave = Math.Sin(Math.PI * 2 * (6 * u + vpos + warp));
+                        double detail = Math.Sin(Math.PI * 2 * (17 * u - 2 * vpos + .39 + warp * .5));
+                        // Widely spaced satin flutes with a faint secondary
+                        // machining line.  Multiple integer frequencies avoid
+                        // the uniform corduroy rhythm of a single stripe while
+                        // remaining perfectly tileable.
+                        double crest = Math.Pow(1.0 - Math.Abs(wave), 2.8) * .78 +
+                            Math.Pow(1.0 - Math.Abs(detail), 4.5) * .22 - .43;
+                        double cloudy = low * .24 + fine * .12;
+                        double tone = crest * .72 + cloudy;
+                        int v = 128 + (int)Math.Round(tone * 18.0);
+                        v = Math.Max(0, Math.Min(255, v));
+                        row[x * 3] = (byte)v;
+                        row[x * 3 + 1] = (byte)v;
+                        row[x * 3 + 2] = (byte)v;
+                    }
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, data.Scan0 + y * stride, stride);
+                }
+            }
+            finally { bitmap.UnlockBits(data); }
+            return bitmap;
+        }
+
+        // Horizontal machining marks. Circular moving averages avoid seams
+        // and give individual cuts different lengths without a repeating stripe.
+        private static Bitmap BuildTitaniumTile()
+        {
+            const int width = 512, height = 256;
+            var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+            var data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, bitmap.PixelFormat);
+            try
+            {
+                var random = new Random(733);
+                var samples = new double[width];
+                var row = new byte[data.Stride];
+                for (int y = 0; y < height; y++)
+                {
+                    for (int x = 0; x < width; x++) samples[x] = random.NextDouble() - .5;
+                    double fine = 0, broad = 0;
+                    for (int x = -64; x < width; x++)
+                    {
+                        double point = samples[(x + width) % width];
+                        fine += point - samples[(x + width - 9) % width];
+                        broad += point - samples[(x + width - 64) % width];
+                        if (x < 0) continue;
+                        double cut = 3 * point + 2.4 * fine + 1.25 * broad;
+                        int value = 128 + (int)Math.Round(cut * (cut < 0 ? 4 : 1));
+                        row[x * 3] = row[x * 3 + 1] = row[x * 3 + 2] = (byte)Math.Max(0, Math.Min(255, value));
+                    }
+                    System.Runtime.InteropServices.Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, data.Stride);
                 }
             }
             finally { bitmap.UnlockBits(data); }
@@ -178,14 +262,20 @@ namespace Fluxform
             {
                 if (grainTile == null) grainTile = BuildGrainTile();
                 if (brushTile == null) brushTile = BuildBrushTile();
+                if (ceramicTile == null) ceramicTile = BuildCeramicTile();
+                if (titaniumTile == null) titaniumTile = BuildTitaniumTile();
                 if (grainBrushObsidian == null)
                     grainBrushObsidian = new TextureBrush(BuildModulationBitmap(grainTile, .62), WrapMode.Tile);
                 if (grainBrushAlloy == null)
-                    grainBrushAlloy = new TextureBrush(BuildModulationBitmap(brushTile, .70), WrapMode.Tile);
+                    grainBrushAlloy = new TextureBrush(BuildModulationBitmap(brushTile, .56), WrapMode.Tile);
                 if (grainBrushScar == null)
                     grainBrushScar = new TextureBrush(BuildModulationBitmap(grainTile, .48), WrapMode.Tile);
                 if (grainBrushCarbon == null)
-                    grainBrushCarbon = new TextureBrush(BuildModulationBitmap(grainTile, .44), WrapMode.Tile);
+                    grainBrushCarbon = new TextureBrush(BuildModulationBitmap(ceramicTile, .58), WrapMode.Tile);
+                if (ceramicBrush == null)
+                    ceramicBrush = new TextureBrush(BuildModulationBitmap(ceramicTile, .62), WrapMode.Tile);
+                if (grainBrushTitanium == null)
+                    grainBrushTitanium = new TextureBrush(BuildModulationBitmap(titaniumTile, .19), WrapMode.Tile);
             }
         }
 
@@ -264,6 +354,10 @@ namespace Fluxform
                 case MaterialKind.Obsidian: return Ui.Void;
                 case MaterialKind.Alloy: return Ui.Obsidian;
                 case MaterialKind.ScarGlass: return Ui.ScarGlass;
+                // Smoked violet-carbon: brighter than the workspace surface so
+                // the Your look sheet reads as its own material.  Flat child
+                // fills (labels, plates) carry this same tone to stay seamless.
+                case MaterialKind.BrushedPanel: return Ui.Blend(Ui.Obsidian, Ui.ScarGlass, .45);
                 default: return Ui.Carbon;
             }
         }
@@ -276,11 +370,43 @@ namespace Fluxform
                 case MaterialKind.Alloy: return grainBrushAlloy;
                 case MaterialKind.ScarGlass: return grainBrushScar;
                 case MaterialKind.CarbonPanel: return grainBrushCarbon;
+                case MaterialKind.BrushedPanel: return grainBrushTitanium;
                 default: return grainBrushObsidian;
             }
         }
 
         // ---------------- public painting API ----------------
+
+        // Shared treatment for simple elevated fills that historically were
+        // flat color.  Ui.FillPath calls this selectively for opaque dark
+        // surfaces; accents, transparent overlays, tiny glyphs and bright
+        // semantic fills remain flat.  One cached texture fill keeps the cost
+        // bounded even when hover animation repaints a control.
+        public static void PaintBasicFillTexture(Graphics graphics, GraphicsPath path, Color color)
+        {
+            if (graphics == null || path == null || color.A < 250 || Prism.HighContrast) return;
+            int luminance = (color.R * 299 + color.G * 587 + color.B * 114) / 1000;
+            if (luminance > 72) return;
+            RectangleF raw = path.GetBounds();
+            if (raw.Width < 42 || raw.Height < 20) return;
+            EnsureTiles();
+            if (ceramicBrush == null) return;
+            var bounds = Rectangle.Ceiling(raw);
+            bounds.Inflate(1, 1);
+            var state = graphics.Save();
+            graphics.SetClip(path);
+            Color lift = Ui.Blend(color, Ui.Spectral, .16);
+            using (var wash = new LinearGradientBrush(bounds,
+                Color.FromArgb(11, lift), Color.FromArgb(12, Ui.Ink), 90f))
+            {
+                wash.InterpolationColors = new ColorBlend(3) {
+                    Colors = new[] { Color.FromArgb(11, lift), Color.FromArgb(2, lift), Color.FromArgb(12, Ui.Ink) },
+                    Positions = new[] { 0f, .46f, 1f } };
+                graphics.FillRectangle(wash, bounds);
+            }
+            graphics.FillRectangle(ceramicBrush, bounds);
+            graphics.Restore(state);
+        }
 
         public static void PaintGlow(Graphics graphics, Rectangle bounds, Color color, int alpha, double centerX, double centerY, double radiusX, double radiusY)
         {
@@ -305,9 +431,97 @@ namespace Fluxform
         public static void PaintAmbient(Graphics graphics, Rectangle bounds, bool raised)
         {
             if (graphics == null || bounds.Width < 80 || bounds.Height < 44) return;
-            int violet = raised ? 36 : 26;
-            PaintGlow(graphics, bounds, Ui.Corruption, violet, .88, .02, .46, .55);
-            PaintGlow(graphics, bounds, Ui.Gold, raised ? 14 : 10, .08, .98, .36, .46);
+            int violet = raised ? 14 : 9;
+            PaintGlow(graphics, bounds, Ui.Corruption, violet, .88, .02, .42, .48);
+        }
+
+        // Chamfer opposing corners, leaving flat edges for the text and controls.
+        internal static GraphicsPath MachinedEdge(Rectangle r, int cut)
+        {
+            int c = Math.Max(0, Math.Min(cut, Math.Min(r.Width, r.Height) / 2));
+            var path = new GraphicsPath();
+            path.AddPolygon(new[] { new Point(r.Left, r.Top), new Point(r.Right - c, r.Top),
+                new Point(r.Right, r.Top + c), new Point(r.Right, r.Bottom),
+                new Point(r.Left + c, r.Bottom), new Point(r.Left, r.Bottom - c) });
+            return path;
+        }
+
+        private static void PaintTitanium(Graphics g, Rectangle bounds)
+        {
+            using (var sheen = new LinearGradientBrush(bounds, Color.Black, Color.Black, 14f))
+            {
+                sheen.InterpolationColors = new ColorBlend(6) {
+                    Positions = new[] { 0f, .18f, .42f, .68f, .82f, 1f },
+                    Colors = new[] {
+                        Color.FromArgb(12,10,19), Color.FromArgb(31,19,46), Color.FromArgb(11,10,18),
+                        Color.FromArgb(8,9,16), Color.FromArgb(16,26,41), Color.FromArgb(10,9,18)
+                    }
+                };
+                g.FillRectangle(sheen, bounds);
+            }
+            // Restrict the micrograin to the cool reflection on the right.
+            g.FillRectangle(GrainFor(MaterialKind.BrushedPanel), bounds);
+            using (var mask = new LinearGradientBrush(bounds, Color.Black, Color.Transparent, 14f))
+            {
+                mask.InterpolationColors = new ColorBlend(4) {
+                    Positions = new[] { 0f, .32f, .66f, 1f },
+                    Colors = new[] { Color.FromArgb(20,13,31), Color.FromArgb(15,11,24),
+                        Color.FromArgb(210,8,9,16), Color.FromArgb(0,8,9,16) }
+                };
+                g.FillRectangle(mask, bounds);
+            }
+        }
+
+        // Two-over-two carbon twill. The tile stays at native pixel size so
+        // resizing a row never stretches the fibres or shifts their phase.
+        private static TextureBrush satinWeave;
+        private static TextureBrush SatinWeave()
+        {
+            if (satinWeave != null) return satinWeave;
+            using (var tile = new Bitmap(12, 12, PixelFormat.Format32bppArgb))
+            {
+                for (int y = 0; y < 12; y++)
+                    for (int x = 0; x < 12; x++)
+                    {
+                        bool warp = ((x / 3 + y / 3) % 4) < 2;
+                        int fibre = (warp ? x : y) % 3;
+                        int light = warp ? 15 : 7;
+                        tile.SetPixel(x, y, fibre == 2 ? Color.FromArgb(35, 2, 1, 9) :
+                            Color.FromArgb(fibre == 0 ? light : light / 3, 177, 180, 226));
+                    }
+                satinWeave = new TextureBrush(tile, WrapMode.Tile);
+            }
+            return satinWeave;
+        }
+
+        internal static void PaintSatinButton(Graphics g, Rectangle bounds, bool primary)
+        {
+            using (var face = new LinearGradientBrush(bounds, Color.Black, Color.Black, 90f))
+            {
+                face.InterpolationColors = new ColorBlend(4) {
+                    Positions = new[] { 0f, .08f, .68f, 1f },
+                    Colors = primary ? new[] {
+                        Color.FromArgb(100,73,146), Color.FromArgb(70,47,116),
+                        Color.FromArgb(43,29,75), Color.FromArgb(30,22,55)
+                    } : new[] {
+                        Color.FromArgb(43,40,58), Color.FromArgb(26,24,38),
+                        Color.FromArgb(14,13,23), Color.FromArgb(9,9,16)
+                    }
+                };
+                g.FillRectangle(face, bounds);
+            }
+            g.FillRectangle(SatinWeave(), bounds);
+            // Keep a quiet field behind the captions, exposing the weave at the ends.
+            Color veil = primary ? Color.FromArgb(57,36,96) : Color.FromArgb(17,16,27);
+            using (var shade = new LinearGradientBrush(bounds, veil, veil, 0f))
+            {
+                shade.InterpolationColors = new ColorBlend(5) {
+                    Positions = new[] { 0f, .23f, .47f, .78f, 1f },
+                    Colors = new[] { Color.FromArgb(42, veil), Color.FromArgb(176, veil),
+                        Color.FromArgb(171, veil), Color.FromArgb(30, veil), Color.FromArgb(12, 100, 140, 216) }
+                };
+                g.FillRectangle(shade, bounds);
+            }
         }
 
         // Fills bounds with the material: opaque base, mineral/alloy grain,
@@ -316,10 +530,61 @@ namespace Fluxform
         // rounded silhouettes) and are stroked by the caller.
         public static void PaintSurface(Graphics graphics, Rectangle bounds, MaterialKind kind, int seed)
         {
+            if (kind == MaterialKind.BrushedPanel && bounds.Width > 1 && bounds.Height > 1)
+            {
+                PaintTitanium(graphics, bounds);
+                return;
+            }
             using (var brush = new SolidBrush(BaseTone(kind)))
                 graphics.FillRectangle(brush, bounds);
             var grain = GrainFor(kind);
             if (grain != null) graphics.FillRectangle(grain, bounds);
+            if (kind == MaterialKind.Alloy && bounds.Width > 40 && bounds.Height > 24)
+            {
+                // Liquid black chrome: broad, panel-scale aurora ribbons and
+                // soft corner luminescence.  Unlike a repeated weave, these are
+                // seeded to the panel geometry and read as polished depth rather
+                // than a printed texture.  Alphas stay low so text contrast is
+                // unchanged.
+                var random = new Random(seed * 97 + 311);
+                using (var aurora = new LinearGradientBrush(bounds,
+                    Color.FromArgb(5, Ui.Corruption), Color.FromArgb(7, Ui.Cyan), 32f))
+                    graphics.FillRectangle(aurora, bounds);
+                PaintGlow(graphics, bounds, Ui.Corruption, 9, .90, .02, .50, .58);
+                PaintGlow(graphics, bounds, Ui.Cyan, 5, .06, .96, .42, .52);
+                // BLACK AMETHYST restraint: broad aurora ribbons belong only
+                // to thin chrome strips, where they read as edge illumination.
+                // Large work surfaces stay clean so empty states, text and the
+                // subject never compete with decorative diagonal material.
+                if (bounds.Height <= Ui.S(120))
+                {
+                    int ribbons = bounds.Width > 500 ? 2 : 1;
+                    for (int ribbon = 0; ribbon < ribbons; ribbon++)
+                    {
+                        double start = .02 + random.NextDouble() * .30;
+                        double drift = .16 + random.NextDouble() * .22;
+                        float x0 = bounds.Left + (float)(bounds.Width * start);
+                        float x1 = bounds.Left + (float)(bounds.Width * (start + drift));
+                        float x2 = bounds.Left + (float)(bounds.Width * (start + drift * 1.65));
+                        float x3 = bounds.Left + (float)(bounds.Width * (start + drift * 2.35));
+                        float y0 = bounds.Bottom + bounds.Height * .18f;
+                        float y1 = bounds.Top + bounds.Height * (.48f + (float)random.NextDouble() * .18f);
+                        float y2 = bounds.Bottom - bounds.Height * (.04f + (float)random.NextDouble() * .16f);
+                        float y3 = bounds.Top - bounds.Height * .18f;
+                        Color tone = ribbon == 1 ? Ui.Cyan : Ui.Corruption;
+                        int alpha = ribbon == 1 ? 3 : 4;
+                        float ribbonWidth = Math.Max(Ui.S(8), Math.Min(Ui.S(30),
+                            bounds.Height * (ribbon == 1 ? .10f : .14f)));
+                        using (var pen = new Pen(Color.FromArgb(alpha, tone), ribbonWidth))
+                            graphics.DrawBezier(pen, x0, y0, x1, y1, x2, y2, x3, y3);
+                        using (var glint = new Pen(Color.FromArgb(alpha + 3, tone), 1f))
+                            graphics.DrawBezier(glint, x0, y0, x1, y1, x2, y2, x3, y3);
+                    }
+                    using (var pen = new Pen(Color.FromArgb(6, Ui.Gold), 1f))
+                        graphics.DrawLine(pen, bounds.Left - bounds.Height / 3, bounds.Bottom,
+                            bounds.Right + bounds.Height / 3, bounds.Top);
+                }
+            }
             // A short crown highlight makes adjacent panels separable in a
             // still frame.  One line, no extra bitmap, no timer.
             if (bounds.Width > 24)
@@ -385,15 +650,20 @@ namespace Fluxform
 
         // Surgical gold metallic stroke/fill helper: a three-stop specular
         // ramp that reads as illuminated metal inlay rather than flat paint.
+        // Brightest stop of the primary-action metallic ramp.  Accessibility
+        // validation uses this same color rather than a copied constant so a
+        // future material edit cannot silently invalidate the contrast proof.
+        internal static Color GoldSpecularBrightest { get { return Ui.Blend(Ui.Gold, Ui.Ink, .17); } }
+
         public static Brush GoldSpecular(Rectangle bounds, bool vertical)
         {
             var blend = new ColorBlend(4);
             blend.Colors = new[] {
                 Ui.Blend(Ui.Gold, Ui.Ink, .30),
-                Ui.Blend(Ui.Gold, Color.White, .16),
-                Ui.Gold,
-                Ui.Blend(Ui.Gold, Ui.Ink, .38) };
-            blend.Positions = new[] { 0f, .28f, .62f, 1f };
+                GoldSpecularBrightest,
+                Ui.Blend(Ui.Gold, Ui.Ink, .31),
+                Ui.Blend(Ui.Gold, Ui.Ink, .48) };
+            blend.Positions = new[] { 0f, .24f, .64f, 1f };
             var brush = new LinearGradientBrush(bounds, Ui.Gold, Ui.Gold,
                 vertical ? 90f : 0f);
             brush.InterpolationColors = blend;

@@ -134,10 +134,7 @@ def cosmetrix_states():
         complexion_blemish_enabled=True, complexion_blemish_mode="manual", complexion_blemish_strength=0))
 
 
-def overlay_option_module():
-    # The overlay is a replacement file, not an importable sibling of the stock
-    # package. Provide lightweight package shells so absolute dot.* imports use
-    # stock dependencies while the two audited overlay modules are preloaded.
+def overlay_refinement_modules():
     dot_src = ROOT / "vendor" / "dot" / "src" / "dot"
     if "dot" not in sys.modules:
         package = ModuleType("dot")
@@ -147,6 +144,33 @@ def overlay_option_module():
         package = ModuleType("dot.simswap")
         package.__path__ = [str(dot_src / "simswap")]
         sys.modules["dot.simswap"] = package
+    if "dot.simswap.util" not in sys.modules:
+        package = ModuleType("dot.simswap.util")
+        package.__path__ = [str(dot_src / "simswap" / "util")]
+        sys.modules["dot.simswap.util"] = package
+    root = ROOT / "vendor" / "fluxrefine" / "rc3" / "updates" / "src" / "dot"
+
+    def canonical(name, path):
+        existing = sys.modules.get(name)
+        existing_path = getattr(existing, "__file__", None) if existing is not None else None
+        if existing is not None and existing_path and Path(existing_path).resolve() == path.resolve():
+            return existing
+        return load_overlay_module(name, path)
+
+    canonical("dot.fluxscope", root / "fluxscope.py")
+    util = root / "simswap" / "util"
+    philtrum = canonical("dot.simswap.util.philtrix", util / "philtrix.py")
+    liptrix = canonical("dot.simswap.util.liptrix", util / "liptrix.py")
+    feminine = canonical("dot.simswap.util.feminize_geometry", util / "feminize_geometry.py")
+    canonical("dot.simswap.util.witness", util / "witness.py")
+    return feminine, philtrum, liptrix
+
+
+def overlay_option_module():
+    # The overlay is a replacement file, not an importable sibling of the stock
+    # package. Provide lightweight package shells so absolute dot.* imports use
+    # stock dependencies while the two audited overlay modules are preloaded.
+    overlay_refinement_modules()
     root = ROOT / "vendor" / "fluxrefine" / "rc3" / "updates" / "src" / "dot" / "simswap"
     load_overlay_module("dot.simswap.fluxdetail", root / "fluxdetail.py")
     resident = load_overlay_module("dot.simswap.flux_resident", root / "flux_resident.py")
@@ -260,6 +284,36 @@ def gpen_zero_forward():
         print("INFO CUDA unavailable; resident execution-path test skipped")
 
 
+def refinement_overlay_pixel_proof():
+    feminine, philtrum_module, liptrix_module = overlay_refinement_modules()
+    frame = fixture_frame()
+    points = fixture_landmarks()
+    philtrum = philtrum_module.PhiltrumParams(shorten=.1, soften=.2, flatten=.1, shadow_reduce=.1)
+    philtrum_out = feminine.align_midline(frame.copy(), points, strength=0.0,
+                                          philtrum=philtrum, lip=liptrix_module.LipParams())
+    delta = np.abs(philtrum_out.astype(np.int16) - frame.astype(np.int16)).max(axis=2)
+    check("PHILTRIX overlay refinement reaches pixels", int((delta > 2).sum()) > 400,
+          "changed px " + str(int((delta > 2).sum())))
+
+    lip = liptrix_module.LipParams(width=.15, upper_fullness=.25, lower_fullness=.25,
+                                   cupid_definition=.15, corner_lift=.08)
+    lip_out = feminine.align_midline(frame.copy(), points, strength=0.0,
+                                     philtrum=philtrum_module.PhiltrumParams(), lip=lip)
+    delta = np.abs(lip_out.astype(np.int16) - frame.astype(np.int16)).max(axis=2)
+    check("LIPTRIX overlay refinement reaches pixels", int((delta > 2).sum()) > 1000,
+          "changed px " + str(int((delta > 2).sum())))
+
+    scope = sys.modules["dot.fluxscope"].FluxScope(mode="detailed")
+    scope.begin(1)
+    feminine.align_midline(frame.copy(), points, strength=0.0,
+                           philtrum=philtrum_module.PhiltrumParams(), lip=lip,
+                           instrument_scope=scope)
+    required = {"lip_render_total", "lip_landmark_shift", "lip_analyze", "lip_geometry",
+                "lip_compose", "lip_remap"}
+    check("LIPTRIX overlay emits nested FLUXSCOPE stages", required <= set(scope.samples),
+          sorted(required - set(scope.samples)))
+
+
 def execution_switch_gating():
     module, resident = overlay_option_module()
 
@@ -352,6 +406,7 @@ def execution_switch_gating():
 def main():
     cosmetrix_states()
     frame_equality_exactness()
+    refinement_overlay_pixel_proof()
     if not (ROOT / "vendor" / "dot" / "src" / "dot" / "gpen" / "face_enhancement.py").is_file():
         # The pipeline sections exercise the real SimswapOption/ModelOption,
         # whose restoration coupling is genuine rather than incidental: in a

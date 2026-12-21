@@ -297,9 +297,54 @@ def main():
     # Later active windows exclude graph warm-up and the scheduled blackout.
     active = [m for m in metric_rows[12:16] if m["processed"] > 0]
     assert active, metric_rows
+    # FLUX//WITNESS observe-only instrumentation.  These assertions pin the
+    # measurement contract — presence, sanity and honest absence — never a
+    # publish verdict, because the instrumentation itself never produces one.
+    for row in metric_rows:
+        for key in ("witness_similarity", "witness_similarity_ema", "witness_samples",
+                    "witness_errors", "witness_mean", "witness_cadence",
+                    "expr_input_open", "expr_input_open_ema", "expr_output_open",
+                    "expr_output_open_ema", "expr_output_samples", "expr_transfer_open",
+                    "stab_strain_t_last", "stab_strain_t_ema", "stab_strain_t_max"):
+            assert key in row, (key, sorted(row))
+    witnessed = [m for m in active if m.get("witness_samples")]
+    assert witnessed, "no VERIDRIX samples in active rows: " + json.dumps(
+        [{k: m.get(k) for k in ("witness_samples", "witness_errors", "processed")} for m in metric_rows])
+    for row in witnessed:
+        sim = row["witness_similarity"]
+        assert sim is not None and 0.0 < sim <= 1.0, sim
+        ema_sim = row["witness_similarity_ema"]
+        assert ema_sim is not None and 0.0 < ema_sim <= 1.0, ema_sim
+        assert row["witness_cadence"] == 8, row["witness_cadence"]
+        # The cadence cost must be measured where samples exist: cost
+        # visibility is a first-class requirement of the instrumentation.
+        assert row["witness_mean"] is not None and row["witness_mean"] >= 0.0, row["witness_mean"]
+    expressed = [m for m in active if m.get("expr_input_samples")]
+    assert expressed, "no KINETIC input samples in active rows"
+    for row in expressed:
+        opening = row["expr_input_open"]
+        assert opening is not None and 0.0 <= opening < 1.0, opening
+    # Output-mesh amplitudes are honestly absent when the mouth/ocular
+    # refinement path never runs (this harness config) and numeric when it
+    # does — the pairing is the contract, not either value alone.
+    for row in metric_rows:
+        if row.get("expr_output_samples"):
+            assert row["expr_output_open"] is not None, row["expr_output_open"]
+        else:
+            assert row["expr_output_open"] is None and row["expr_output_open_ema"] is None, (
+                row["expr_output_open"], row["expr_output_open_ema"])
+    strained = [m for m in active if m.get("stab_strain_t_ema") is not None]
+    assert strained, "no HALO strain evidence in active rows"
     result = {"transmitted": frames[0], "revisions": sorted(last_revs),
               "tested_blackouts": sorted({s for s in events if "lost" in s or "Waiting" in s}),
-              "worker_total": len(metric_rows), "active_tail": active}
+              "worker_total": len(metric_rows), "active_tail": active,
+              "witness": {
+                  "samples": witnessed[-1]["witness_samples"],
+                  "similarity_ema": witnessed[-1]["witness_similarity_ema"],
+                  "mean_ms": witnessed[-1]["witness_mean"],
+                  "errors": witnessed[-1]["witness_errors"],
+                  "expr_input_open_ema": expressed[-1].get("expr_input_open_ema"),
+                  "stab_strain_t_ema": strained[-1]["stab_strain_t_ema"]}}
     print(json.dumps(result))
     if opt.stamp is not None:
         write_inference_stamp(opt.stamp, opt.source, opt.rc3, result, metric_rows)

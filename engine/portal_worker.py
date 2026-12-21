@@ -232,9 +232,12 @@ class Commands:
             return None
         if not isinstance(body, dict):
             raise ValueError("Invalid PORTAL command.")
-        extra = set(body) - {"revision", "kind", "geometry", "gpen", "avatar", "avatar_generation", "output_policy", "blemish_action", "camera_bypass", "lighting_bypass", "split_compare"}
+        extra = set(body) - {"revision", "kind", "geometry", "gpen", "avatar", "avatar_generation", "output_policy", "blemish_action", "camera_bypass", "lighting_bypass", "split_compare", "identity_key"}
         if extra:
             raise ValueError("Unsupported command fields: " + ", ".join(sorted(str(k) for k in extra)))
+        identity_key = body.get("identity_key")
+        if identity_key is not None and type(identity_key) is not str:
+            raise ValueError("identity_key must be a string or null.")
         revision, values = body.get("revision"), body.get("geometry")
         if type(revision) is not int or not self.last_cmd_rev < revision < 2**31:
             raise ValueError("Invalid profile revision.")
@@ -266,8 +269,8 @@ class Commands:
         if generation is not None and (type(generation) is not int or generation < 0):
             raise ValueError("avatar_generation must be a non-negative integer.")
         policy = body.get("output_policy")
-        if policy is not None and policy not in ("strict", "balanced", "continuity", "persistent", "passthrough"):
-            raise ValueError("output_policy must be strict, balanced, continuity, persistent or passthrough.")
+        if policy is not None and policy not in ("strict", "balanced", "continuity", "persistent", "passthrough", "adaptive"):
+            raise ValueError("output_policy must be strict, balanced, continuity, persistent, passthrough or adaptive.")
         camera_bypass = body.get("camera_bypass")
         if camera_bypass is not None and type(camera_bypass) is not bool:
             raise ValueError("camera_bypass must be a boolean.")
@@ -303,7 +306,8 @@ class Commands:
         return {"revision": revision, "kind": kind, "geometry": values,
                 "gpen": gpen, "avatar": avatar, "avatar_generation": generation,
                 "output_policy": policy, "blemish_action": action, "camera_bypass": camera_bypass,
-                "lighting_bypass": lighting_bypass, "split_compare": split_compare}
+                "lighting_bypass": lighting_bypass, "split_compare": split_compare,
+                "identity_key": identity_key}
 
     def read(self):
         try:

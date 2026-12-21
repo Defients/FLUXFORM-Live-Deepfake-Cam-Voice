@@ -346,8 +346,8 @@ namespace Fluxform
             var crop = StageStat(window, "gpen_crop");
             var full = StageStat(window, "gpen_full_frame");
             AddStage(result, "restoration", "Restoration", "face detail restoration span", crop.Present ? crop : full, processing, processingCount, false);
-            AddStage(result, "mouth", "Mouth refinement", "midline / PHILTRIX / LIPTRIX host span", StageStat(window, "mouth_landmarks_warp"), processing, processingCount, true);
-            AddStage(result, "ocular", "Eye refinement", "OCULATRIX nested inside mouth refinement", StageStat(window, "ocular"), processing, processingCount, true, "mouth");
+            AddStage(result, "mouth", "Mouth refinement", "midline / Philtrum / Lip shape host span", StageStat(window, "mouth_landmarks_warp"), processing, processingCount, true);
+            AddStage(result, "ocular", "Eye refinement", "Eye effects nested inside mouth refinement", StageStat(window, "ocular"), processing, processingCount, true, "mouth");
             AddStage(result, "composite", "Compositing", "final face/frame compositor", StageStat(window, "composite"), processing, processingCount, false);
             AddCompositeStage(result, window, "composite.upload", "Frame upload", "H2D frame tensor + normalize", processing, processingCount);
             AddCompositeStage(result, window, "composite.parsing", "Face parsing", "BiSeNet segmentation + soft mask (parsing compositor)", processing, processingCount);
@@ -357,7 +357,7 @@ namespace Fluxform
             AddCompositeStage(result, window, "composite.warp", "Inverse warp", "crop-to-frame affine resample", processing, processingCount);
             AddCompositeStage(result, window, "composite.blend", "Frame blend", "mask multiply-add into the camera frame", processing, processingCount);
             AddCompositeStage(result, window, "composite.download", "Frame download", "D2H readback + uint8; synchronizes queued CUDA work", processing, processingCount);
-            AddScalarStage(result, metrics, "cosmetrix", "Makeup renderer", "COSMETRIX deterministic render pass", "cosmetrix_mean", "cosmetrix_p95", processing, false);
+            AddScalarStage(result, metrics, "cosmetrix", "Makeup renderer", "Makeup deterministic render pass", "cosmetrix_mean", "cosmetrix_p95", processing, false);
             AddScalarStage(result, metrics, "encode", "Encode + publish", "frame encode and publish cost", "encode_mean", "encode_p95", processing, false);
             AddScalarStage(result, metrics, "transport", "Transport handoff", "pipe/shared-memory handoff", "pipe_mean", "pipe_p95", processing, false);
             result.Stages.Sort((a, b) => b.MeanMs.CompareTo(a.MeanMs));
@@ -405,10 +405,10 @@ namespace Fluxform
                 (ocular.Share >= .07 || ocular.MeanMs >= 4.0) && On(geometry, "oculatrix_enabled"))
             {
                 Advice(result, "disable-ocular", "Temporarily disable eye refinement",
-                    "OCULATRIX measured " + ocular.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) +
+                    "Eye effects measured " + ocular.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) +
                     " ms mean inside the mouth/refinement span.",
                     "Eye detail shaping stops until re-enabled; the rest of the look is retained. This is a normal undoable edit.",
-                    "Performance", "OCULATRIX", TempoActionKind.Parameter, "oculatrix_enabled", false, 90);
+                    "Performance", "Eye effects", TempoActionKind.Parameter, "oculatrix_enabled", false, 90);
             }
 
             var mouth = Find(result, "mouth");
@@ -418,8 +418,8 @@ namespace Fluxform
                 Advice(result, "tune-mouth", "Review mouth refinement switches",
                     "Mouth refinement measured " + mouth.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) +
                     " ms mean and is a host span that includes nested eye work.",
-                    "Disabling PHILTRIX, LIPTRIX or midline work reduces facial detail shaping; choose the least important subsystem rather than blindly clearing the look.",
-                    "Refinement", "PHILTRIX", TempoActionKind.Navigate, null, null, 80);
+                    "Disabling Philtrum, Lip shape or midline work reduces facial detail shaping; choose the least important subsystem rather than blindly clearing the look.",
+                    "Refinement", "Philtrum", TempoActionKind.Navigate, null, null, 80);
             }
 
             var restoration = Find(result, "restoration");
@@ -437,9 +437,9 @@ namespace Fluxform
                 On(geometry, "cosmetrix_enabled"))
             {
                 Advice(result, "tune-cosmetrix", "Review makeup and blemish passes",
-                    "COSMETRIX measured " + cosmetrix.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) +
+                    "Makeup measured " + cosmetrix.MeanMs.ToString("0.0", CultureInfo.InvariantCulture) +
                     " ms mean in the final renderer.",
-                    "Reducing complexion, DERMATRIX or effect intensity can soften the finish; the underlying transformation is unchanged.",
+                    "Reducing complexion, Blemish or effect intensity can soften the finish; the underlying transformation is unchanged.",
                     "Makeup", "blemish", TempoActionKind.Navigate, null, null, 60);
             }
 

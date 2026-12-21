@@ -686,10 +686,16 @@ class MidlineAligner:
             min_detection_confidence=min_detection_confidence,
         )
         self._ema = {}
+        # Observe-only KINETIC instrumentation: the mesh most recently
+        # detected on the swapped crop, keyed by face index.  Measurement
+        # consumers read it after apply(); it is None for a face whose latest
+        # call did not produce a detection, never a stale reuse.
+        self._last_pts = {}
 
     def reset(self):
         """Drop smoothed shifts. Used when the face disappears."""
         self._ema.clear()
+        self._last_pts.clear()
 
     def close(self):
         if self._face_mesh is not None:
@@ -726,6 +732,10 @@ class MidlineAligner:
             self._ema[face_idx] = smoother
         scope = getattr(self, "fluxscope", None)
         pts = run_stage(scope, "mouth_facemesh", self._detect, image)
+        if pts is None:
+            self._last_pts.pop(face_idx, None)
+        else:
+            self._last_pts[face_idx] = pts
         if eye_filter is not None:
             image = eye_filter(image, pts)
         if pts is None:

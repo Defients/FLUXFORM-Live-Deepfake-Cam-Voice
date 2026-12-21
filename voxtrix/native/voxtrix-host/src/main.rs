@@ -53,6 +53,7 @@ struct ConfigureCmd {
     f0_method: Option<u32>,
     seed: Option<i32>,
     latency_blocks: Option<usize>,
+    ambient_passthrough: Option<bool>,
 }
 
 impl ConfigureCmd {
@@ -75,6 +76,7 @@ impl ConfigureCmd {
             f0_method: self.f0_method.unwrap_or(0),
             seed: self.seed.unwrap_or(1337),
             latency_blocks: self.latency_blocks.unwrap_or(2),
+            ambient_passthrough: self.ambient_passthrough.unwrap_or(false),
         }
     }
 }
@@ -94,7 +96,7 @@ struct SynthDriver {
 }
 
 impl SynthDriver {
-    fn start(cfg: Option<NeuralConfig>, telemetry: Arc<SharedTelemetry>, chain: defreal_dsp::ChainParams) -> Result<Self, String> {
+    fn start(cfg: Option<NeuralConfig>, prewarmed: Option<NeuralLink>, telemetry: Arc<SharedTelemetry>, chain: defreal_dsp::ChainParams) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let frames = Arc::new(AtomicU64::new(0));
         let (voice_tx, voice_rx) = channel::<VoiceParams>();
@@ -113,7 +115,9 @@ impl SynthDriver {
                     Ok(p) => p,
                     Err(_) => return,
                 };
-                if let Some(cfg) = cfg {
+                if let Some(link) = prewarmed {
+                    pump.attach_neural(link);
+                } else if let Some(cfg) = cfg {
                     match NeuralLink::start(cfg) {
                         Ok(link) => pump.attach_neural(link),
                         Err(_) => pump.enable_neural_failclosed(),
@@ -181,8 +185,46 @@ enum Mode {
     Synth(SynthDriver),
 }
 
+/// Anticipatory prewarm: a neural link parked ahead of session start so the
+/// worker's multi-second load (python + torch + transformers + model + first
+/// inference) is paid during idle operator time rather than after "start" is
+/// pressed. Ownership transfers to the first structurally matching session;
+/// an unparked-expired slot drops the link, killing the worker — nothing is
+/// held resident indefinitely.
+struct PrewarmSlot {
+    link: NeuralLink,
+    config: NeuralConfig,
+    parked_at: Instant,
+}
+
+/// Idle eviction horizon for a parked link. GPU/system memory is held for
+/// the worker the whole time, so the park is only honest while a session is
+/// plausibly imminent. Commands flow constantly while the voice surface is
+/// open (telemetry polls), which is what makes eviction timely in practice.
+const PREWARM_EVICT_SECS: u64 = 600;
+
+/// Structural identity for adoption: everything except the live voice
+/// parameters, which ride the link's atomic shared cell and are refreshed at
+/// adoption — an operator retune between prewarm and start must never force
+/// a wasteful reload of the exact same model.
+fn structurally_matches(a: &NeuralConfig, b: &NeuralConfig) -> bool {
+    a.python == b.python
+        && a.worker == b.worker
+        && a.core == b.core
+        && a.model == b.model
+        && a.index == b.index
+        && a.sample_rate == b.sample_rate
+        && a.block_ms == b.block_ms
+        && a.crossfade_ms == b.crossfade_ms
+        && a.extra_ms == b.extra_ms
+        && a.seed == b.seed
+        && a.latency_blocks == b.latency_blocks
+}
+
 struct Host {
     config: Option<NeuralConfig>,
+    prewarm_slot: Option<PrewarmSlot>,
+    prewarm_adopted: bool,
     mode: Option<Mode>,
     telemetry: Arc<SharedTelemetry>,
     started_at: Option<Instant>,
@@ -192,6 +234,7 @@ struct Host {
     chain_revision: u64,
     monitor: defreal_audio::engine::MonitorConfig,
     preview: defreal_audio::opuscope::PreviewConfig,
+    calibration: defreal_audio::calibration::Calibration,
     tap_capture: TapCapture,
 }
 
@@ -199,6 +242,8 @@ impl Host {
     fn new() -> Self {
         Self {
             config: None,
+            prewarm_slot: None,
+            prewarm_adopted: false,
             mode: None,
             telemetry: Arc::new(SharedTelemetry::new()),
             started_at: None,
@@ -209,17 +254,65 @@ impl Host {
             monitor: defreal_audio::engine::MonitorConfig::default(),
             preview: defreal_audio::opuscope::PreviewConfig::default(),
             tap_capture: TapCapture::default(),
+            calibration: defreal_audio::calibration::Calibration::default(),
         }
+    }
+
+    /// Park a neural link loaded from the current configure snapshot.
+    /// Refuses while a session runs (the session already owns a link — a park
+    /// would be pure waste) and replaces any stale or mismatched slot.
+    fn prewarm(&mut self) -> Result<(), String> {
+        if self.mode.is_some() {
+            return Err("session already running; prewarm only helps before start".into());
+        }
+        let cfg = self.config.clone().ok_or("configure required before prewarm")?;
+        if let Some(slot) = &self.prewarm_slot {
+            let state = slot.link.stats().state;
+            if structurally_matches(&slot.config, &cfg) && (state == 0 || state == 1) {
+                return Ok(()); // already parked, loading or ready
+            }
+        }
+        self.prewarm_slot = None; // drop first: a failed/mismatched worker dies here
+        let link = NeuralLink::start(cfg.clone()).map_err(|e| format!("prewarm link: {e}"))?;
+        self.prewarm_slot = Some(PrewarmSlot { link, config: cfg, parked_at: Instant::now() });
+        Ok(())
+    }
+
+    fn evict_prewarm_if_expired(&mut self) {
+        let expired = self.prewarm_slot.as_ref()
+            .map(|slot| slot.parked_at.elapsed().as_secs() >= PREWARM_EVICT_SECS)
+            .unwrap_or(false);
+        if expired {
+            self.prewarm_slot = None;
+        }
+    }
+
+    /// Adopt the parked link for a session start when the configure snapshot
+    /// is structurally identical. Voice parameters are refreshed onto the
+    /// link so a retune since parking is honored at the first block.
+    fn take_adoptable_prewarm(&mut self) -> Option<NeuralLink> {
+        let current = self.config.clone()?;
+        let slot = self.prewarm_slot.take()?;
+        if !structurally_matches(&slot.config, &current) {
+            self.prewarm_slot = Some(slot); // not ours — keep it parked
+            return None;
+        }
+        let mut link = slot.link;
+        link.set_voice(current.voice_params());
+        self.prewarm_adopted = true;
+        Some(link)
     }
 
     fn voice_params(&self) -> VoiceParams {
         self.config.as_ref().map(|c| c.voice_params()).unwrap_or(VoiceParams {
             pitch: 0.0, formant: 0.0, index_rate: 0.0,
             rms_mix: 0.5, threshold: -60.0, f0_method: 0,
+            ambient_passthrough: false,
         })
     }
 
     fn stop(&mut self) {
+        self.prewarm_adopted = false;
         if let Some(mode) = self.mode.take() {
             match mode {
                 Mode::Real(mut engine) => engine.stop(),
@@ -274,9 +367,10 @@ impl Host {
         }
         let acoustic = self.resonant_mode == defreal_dsp::contract::ResonantMode::Acoustic;
         let published = self.published_chain();
+        let prewarmed = if acoustic { None } else { self.take_adoptable_prewarm() };
         if synthetic {
             let neural = if acoustic { None } else { Some(self.config.clone().ok_or("configure required before start")?) };
-            let driver = SynthDriver::start(neural, self.telemetry.clone(), published)?;
+            let driver = SynthDriver::start(neural, prewarmed, self.telemetry.clone(), published)?;
             self.synth_frames = Some(driver.frames.clone());
             self.mode = Some(Mode::Synth(driver));
         } else {
@@ -289,12 +383,12 @@ impl Host {
             self.telemetry = engine.telemetry();
             engine.set_params(published);
             engine.set_preview(self.preview);
-            engine.start(EngineConfig {
+            engine.start_with_neural_link(EngineConfig {
                 input_device,
                 output_device,
                 neural,
                 ..EngineConfig::default()
-            }).map_err(|e| format!("engine start: {e}"))?;
+            }, prewarmed).map_err(|e| format!("engine start: {e}"))?;
             if self.monitor.enabled {
                 let _ = engine.send(EngineCommand::SetMonitor(self.monitor.clone()));
             }
@@ -312,6 +406,7 @@ impl Host {
             cfg.rms_mix = v.rms_mix;
             cfg.threshold = v.threshold;
             cfg.f0_method = v.f0_method;
+            cfg.ambient_passthrough = v.ambient_passthrough;
         }
         match self.mode.as_mut() {
             Some(Mode::Real(engine)) => engine
@@ -415,7 +510,15 @@ impl Host {
         let cur = self.monitor.clone();
         self.monitor = defreal_audio::engine::MonitorConfig {
             enabled: msg.get("enabled").and_then(|x| x.as_bool()).unwrap_or(cur.enabled),
-            device: msg.get("device").and_then(|x| x.as_str()).map(|s| s.to_string()).or(cur.device),
+            // Patch semantics with one exception: an explicit JSON null clears
+            // the device back to system default — otherwise a previously
+            // chosen device could never be un-chosen. Absent key keeps the
+            // current selection.
+            device: match msg.get("device") {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Null) => None,
+                _ => cur.device,
+            },
             gain_db: numf(msg, "gain_db", cur.gain_db),
             muted: msg.get("muted").and_then(|x| x.as_bool()).unwrap_or(cur.muted),
         };
@@ -479,9 +582,140 @@ impl Host {
         })
     }
 
+    // Offline A/B rehearsal: render a reference recording through the chain
+    // dry vs wet, level-matched, and write the comparison WAVs to a caller-
+    // chosen directory. Synchronous by design — this is a rehearsal tool for
+    // before going live, and the input is capped so the control-plane stall
+    // stays bounded. The wire carries the report only; audio stays in files.
+    fn render_ab(&mut self, msg: &Value) -> Value {
+        let input = match msg.get("path").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => return err_value("render_ab", "path is required"),
+        };
+        if !input.is_file() {
+            return err_value("render_ab", "input file does not exist");
+        }
+        let out_dir = match msg.get("out_dir").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => return err_value("render_ab", "out_dir is required"),
+        };
+        if let Err(e) = std::fs::create_dir_all(&out_dir) {
+            return err_value("render_ab", &format!("create out_dir: {e}"));
+        }
+        // Default preset: the current chain exactly as configured, so the
+        // operator hears what their live settings would do to the reference.
+        // An explicit preset document auditions a candidate instead.
+        let preset = match msg.get("preset") {
+            Some(document) if document.is_object() => {
+                match defreal_dsp::contract::preset_from_value(document) {
+                    Ok(p) => p,
+                    Err(e) => return err_value("render_ab", &format!("preset: {e}")),
+                }
+            }
+            _ => defreal_dsp::Preset::new("current chain", self.published_chain()),
+        };
+        match defreal_audio::offline::render_ab(&input, &out_dir, &preset, 0xAB) {
+            Ok(report) => json!({
+                "type": "ack",
+                "cmd": "render_ab",
+                "ok": true,
+                "report": serde_json::to_value(&report).unwrap_or(Value::Null),
+            }),
+            Err(e) => err_value("render_ab", &format!("render: {e}")),
+        }
+    }
+
+    // Calibration lifecycle. The evaluation-heavy work already lives in
+    // defreal_audio::calibration; the host owns session state and exposes it
+    // as commands. Preview audio is written to a caller-specified file — the
+    // JSON plane carries the path and byte count, never sample data.
+    fn calibrate_start(&mut self, msg: &Value) -> Value {
+        let seconds = msg.get("seconds").and_then(|v| v.as_u64()).unwrap_or(90) as u32;
+        let preset = msg.get("preset").and_then(|v| v.as_str()).unwrap_or("flux-conversation").to_string();
+        match self.mode.as_ref() {
+            Some(Mode::Real(engine)) => {
+                match self.calibration.start_recording(seconds, preset, self.preview) {
+                    Ok(capture) => {
+                        if let Err(e) = engine.send(EngineCommand::CaptureCalibration(capture)) {
+                            self.calibration.cancel(true);
+                            return err_value("calibrate_start", &format!("engine capture attach: {e}"));
+                        }
+                        json!({"type":"ack","cmd":"calibrate_start","ok":true})
+                    }
+                    Err(e) => err_value("calibrate_start", &e),
+                }
+            }
+            Some(Mode::Synth(_)) => err_value("calibrate_start",
+                "live calibration recording requires the realtime engine; import a WAV instead in synthetic mode"),
+            None => err_value("calibrate_start", "start the voice engine before recording a calibration capture"),
+        }
+    }
+
+    fn calibrate_import(&mut self, msg: &Value) -> Value {
+        let path = match msg.get("path").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => return err_value("calibrate_import", "path is required"),
+        };
+        if !path.is_file() {
+            return err_value("calibrate_import", "file does not exist");
+        }
+        let preset = msg.get("preset").and_then(|v| v.as_str()).unwrap_or("flux-conversation").to_string();
+        match self.calibration.import_wav(path, preset, self.preview) {
+            Ok(()) => json!({"type":"ack","cmd":"calibrate_import","ok":true}),
+            Err(e) => err_value("calibrate_import", &e),
+        }
+    }
+
+    fn calibrate_cancel(&mut self) -> Value {
+        self.calibration.cancel(true);
+        json!({"type":"ack","cmd":"calibrate_cancel","ok":true})
+    }
+
+    fn calibrate_preview(&mut self, msg: &Value) -> Value {
+        let index = msg.get("index").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        let path = match msg.get("path").and_then(|v| v.as_str()) {
+            Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+            _ => return err_value("calibrate_preview", "path is required"),
+        };
+        match self.calibration.preview_wav(index) {
+            Ok(bytes) => match std::fs::write(&path, &bytes) {
+                Ok(()) => json!({
+                    "type":"ack","cmd":"calibrate_preview","ok":true,
+                    "index": index,
+                    "path": path.to_string_lossy(),
+                    "bytes": bytes.len(),
+                }),
+                Err(e) => err_value("calibrate_preview", &format!("write preview: {e}")),
+            },
+            Err(e) => err_value("calibrate_preview", &e),
+        }
+    }
+
     fn telemetry_json(&self) -> Value {
         let tel = &self.telemetry;
         let neural_state = tel.neural_state.load(Ordering::Relaxed);
+        // Built outside the main json! invocation: the telemetry object is at
+        // the macro recursion ceiling, and this nested match-json pushes it
+        // over. Same wire shape either way.
+        let prewarm_json = match &self.prewarm_slot {
+            Some(slot) => {
+                let st = slot.link.stats();
+                json!({
+                    "state": match st.state {
+                        0 => "loading", 1 => "ready", 2 => "failed", _ => "stopped",
+                    },
+                    "load_step": st.load_step,
+                    "load_detail": st.load_text,
+                    "parked_secs": slot.parked_at.elapsed().as_secs_f32(),
+                    "error": st.error,
+                    "adopted": false,
+                })
+            }
+            None => json!({
+                "state": "none",
+                "adopted": self.prewarm_adopted,
+            }),
+        };
         json!({
             "type": "telemetry",
             "protocol_version": PROTOCOL_VERSION,
@@ -514,8 +748,19 @@ impl Host {
                 "load_step": tel.neural_load_step.load(Ordering::Relaxed),
                 "load_steps": voxtrix_neural::LOAD_STEPS,
                 "load_detail": tel.neural_load_text.lock().map(|t| t.clone()).unwrap_or_default(),
+                // operator honesty: exactly when raw non-voice audio is on
+                // the wire. `open` is only ever true while conversion is
+                // healthy — failure paths stay silent (fail-closed) because
+                // passthrough substitutes inside the conversion output, never
+                // around it.
+                "ambient_enabled": tel.neural_ambient_enabled.load(Ordering::Relaxed) != 0,
+                "ambient_open": tel.neural_ambient_open.load(Ordering::Relaxed) != 0,
+                "ambient_prob": f32::from_bits(tel.neural_ambient_prob.load(Ordering::Relaxed)),
+                "ambient_passed_blocks": tel.neural_ambient_passed.load(Ordering::Relaxed),
+                "ambient_whisper_blocks": tel.neural_ambient_whisper.load(Ordering::Relaxed),
             },
             "synthetic_frames": self.synth_frames.as_ref().map(|f| f.load(Ordering::Relaxed)),
+            "calibration": serde_json::to_value(self.calibration.snapshot()).unwrap_or(Value::Null),
             "input_rms_db": tel.in_rms_db(),
             "output_rms_db": tel.out_rms_db(),
             "output_delay_ms": f32::from_bits(tel.output_delay_ms.load(Ordering::Relaxed)),
@@ -539,6 +784,20 @@ impl Host {
             },
             "voice_latency_ms": self.latency_estimate_ms(tel),
             "worker_restarts": tel.neural_worker_restarts.load(Ordering::Relaxed),
+            // SIGNALTRUTH: bounded per-stage signal meters and pipeline timing
+            // percentiles measured inside the production pump. Snapshots carry
+            // no PCM — levels, counts and timings only. The stages are fed in
+            // both realtime and synthetic modes because both drive the same
+            // Pump, so harnesses can validate this surface without hardware.
+            "signaltruth": tel.truth.snapshot(),
+            // OPUSCOPE codec-preview health: worker status, drop counters and
+            // measured bitrate/delay while the monitor-path preview is active.
+            "opuscope": tel.preview.snapshot(),
+            // Anticipatory prewarm honesty: the parked link's own load state,
+            // separate from any running session's neural telemetry. "adopted"
+            // is reported for the session that consumed the park — the wire
+            // proof that the early load actually served a start.
+            "prewarm": prewarm_json,
             "fail_closed": true
         })
     }
@@ -578,6 +837,419 @@ fn numf(v: &Value, key: &str, default: f32) -> f32 {
     v.get(key).and_then(|x| x.as_f64()).map(|x| x as f32).unwrap_or(default)
 }
 
+// ---------------------------------------------------------------------------
+// probe_devices: real-endpoint validation matrix. For every endpoint the host
+// can enumerate, attempt exactly what the engine would need — open a stream
+// in the device's default configuration and run it briefly. The matrix records
+// the honest outcome per device: opened, or the exact OS/driver error. It is
+// diagnostic-only and must never run while the engine is up: probing endpoints
+// the pump is using would contend for the same hardware.
+// ---------------------------------------------------------------------------
+
+fn probe_stream_open(device: &cpal::Device, input: bool) -> Result<(), String> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    use std::sync::mpsc;
+    let (err_tx, err_rx) = mpsc::channel::<String>();
+    let config = if input {
+        device.default_input_config().map_err(|e| format!("default input config: {e}"))?
+    } else {
+        device.default_output_config().map_err(|e| format!("default output config: {e}"))?
+    };
+    let stream_config: cpal::StreamConfig = config.clone().into();
+    macro_rules! build {
+        ($ty:ty) => {{
+            let err_tx2 = err_tx.clone();
+            let data = |_data: &[$ty], _: &cpal::InputCallbackInfo| {};
+            let out_data = |data: &mut [$ty], _: &cpal::OutputCallbackInfo| {
+                for sample in data.iter_mut() { *sample = <$ty as cpal::Sample>::EQUILIBRIUM; }
+            };
+            let err = move |e: cpal::StreamError| { let _ = err_tx2.send(format!("{e}")); };
+            if input {
+                device.build_input_stream::<$ty, _, _>(&stream_config, data, err, None)
+            } else {
+                device.build_output_stream::<$ty, _, _>(&stream_config, out_data, err, None)
+            }
+        }};
+    }
+    let stream = match config.sample_format() {
+        cpal::SampleFormat::F32 => build!(f32),
+        cpal::SampleFormat::I16 => build!(i16),
+        cpal::SampleFormat::U16 => build!(u16),
+        other => return Err(format!("unsupported sample format {other}")),
+    }
+    .map_err(|e| format!("build stream: {e}"))?;
+    stream.play().map_err(|e| format!("stream play: {e}"))?;
+    std::thread::sleep(Duration::from_millis(180));
+    drop(stream);
+    // Asynchronous driver errors (underrun-class noise excluded — they are not
+    // open failures) surface through the error callback; anything here means
+    // the endpoint could not actually stream.
+    if let Ok(text) = err_rx.try_recv() {
+        return Err(format!("stream error: {text}"));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// measure_loopback: true wire-latency measurement. A click train is written
+// to a chosen output while a chosen input is recorded; returning click onsets
+// are matched against emission instants. Both sides anchor on cpal callback
+// timestamps, which on WASAPI share one QueryPerformanceCounter clock across
+// all endpoints, so the delta is the real output-buffer + transport +
+// input-buffer latency of the exact path the audience's audio travels —
+// something no in-process estimate can know. Diagnostic-only, never while the
+// engine runs: opening the same endpoints twice would contend for hardware.
+// ---------------------------------------------------------------------------
+
+struct ClickEvents {
+    emitted: Vec<(i128, i128)>,   // (click index, emission instant in nanos)
+    detected: Vec<i128>,          // onset instants in nanos
+}
+
+fn instant_nanos(i: &cpal::StreamInstant, base: &cpal::StreamInstant) -> i128 {
+    i.duration_since(base).map(|d| d.as_nanos() as i128).unwrap_or(-1)
+}
+
+fn err_value(cmd: &str, message: &str) -> Value {
+    json!({ "type": "err", "cmd": cmd, "message": message })
+}
+
+// Pure matching logic, separated so it can be reasoned about without devices:
+// pair each emission with the first later detection inside a 1 s window;
+// detections with no plausible emission are counted separately (echoes of
+// other audio, double triggers). Anything else would be inventing precision.
+fn analyze_loopback(emitted: &[(i128, i128)], detected: &[i128]) -> (Vec<f64>, usize) {
+    let mut em: Vec<(i128, i128)> = emitted.to_vec();
+    em.sort_by_key(|e| e.1);
+    let mut det: Vec<i128> = detected.to_vec();
+    det.sort();
+    let mut latencies = Vec::new();
+    let mut used = vec![false; det.len()];
+    for &(_, emission) in &em {
+        for (i, &d) in det.iter().enumerate() {
+            if used[i] { continue; }
+            let delta = d - emission;
+            if delta >= 0 && delta < 1_000_000_000 {
+                used[i] = true;
+                latencies.push(delta as f64 / 1e6);
+                break;
+            }
+        }
+    }
+    let unmatched = used.iter().filter(|u| !**u).count();
+    (latencies, unmatched)
+}
+
+fn measure_loopback(output_sel: Option<&str>, input_sel: Option<&str>, duration_ms: u64) -> Value {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    use std::sync::{Arc, Mutex};
+
+    let out_dev = match defreal_audio::device::find_output(output_sel) {
+        Ok(d) => d,
+        Err(e) => return err_value("measure_loopback", &format!("output device: {e}")),
+    };
+    let in_dev = match defreal_audio::device::find_input(input_sel) {
+        Ok(d) => d,
+        Err(e) => return err_value("measure_loopback", &format!("input device: {e}")),
+    };
+    let out_cfg = match out_dev.default_output_config() {
+        Ok(c) => c,
+        Err(e) => return err_value("measure_loopback", &format!("output config: {e}")),
+    };
+    let in_cfg = match in_dev.default_input_config() {
+        Ok(c) => c,
+        Err(e) => return err_value("measure_loopback", &format!("input config: {e}")),
+    };
+    let out_rate = out_cfg.sample_rate().0 as f64;
+    let in_rate = in_cfg.sample_rate().0 as f64;
+    let out_ch = out_cfg.channels() as usize;
+    let in_ch = in_cfg.channels() as usize;
+    let duration_ms = duration_ms.clamp(1500, 15000);
+
+    // Click train: first click at 300 ms, then every 400 ms — 8 ms bursts of
+    // 3 kHz at half scale. Wide spacing keeps detection trivially separable
+    // and the narrow burst keeps onset timing sharp.
+    let click_len_frames = (0.008 * out_rate) as u64;
+    let mut click_starts: Vec<u64> = Vec::new();
+    let mut t = (0.300 * out_rate) as u64;
+    while t * 1000 < (duration_ms - 200) * out_rate as u64 {
+        click_starts.push(t);
+        t += (0.400 * out_rate) as u64;
+    }
+
+    let events = Arc::new(Mutex::new(ClickEvents { emitted: Vec::new(), detected: Vec::new() }));
+    let base_out = Arc::new(Mutex::new(None::<cpal::StreamInstant>));
+    let base_in = Arc::new(Mutex::new(None::<cpal::StreamInstant>));
+    let out_err = Arc::new(Mutex::new(String::new()));
+    let in_err = Arc::new(Mutex::new(String::new()));
+
+    // ---- output stream ----
+    let events_o = events.clone();
+    let out_pos = Arc::new(Mutex::new(0u64));
+    let out_pos_o = out_pos.clone();
+    let base_out_c = base_out.clone();
+    let starts = click_starts.clone();
+    let out_err_c = out_err.clone();
+    let write_click = move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+        let frames = data.len() / out_ch.max(1);
+        let playback = info.timestamp().playback;
+        {
+            let mut b = base_out_c.lock().unwrap();
+            if b.is_none() { *b = Some(playback); }
+        }
+        let base = base_out_c.lock().unwrap().unwrap();
+        let mut pos = out_pos_o.lock().unwrap();
+        let buffer_start = *pos;
+        // record emission instants for clicks whose start lands in this buffer
+        for (idx, &st) in starts.iter().enumerate() {
+            if st >= buffer_start && st < buffer_start + frames as u64 {
+                let offset_secs = (st - buffer_start) as f64 / out_rate;
+                if let Some(inst) = playback.add(std::time::Duration::from_secs_f64(offset_secs)) {
+                    let nanos = instant_nanos(&inst, &base);
+                    events_o.lock().unwrap().emitted.push((idx as i128, nanos));
+                }
+            }
+        }
+        for f in 0..frames {
+            let global = buffer_start + f as u64;
+            let mut sample = 0.0f32;
+            for &st in starts.iter() {
+                if global >= st && global < st + click_len_frames {
+                    let phase = (global - st) as f64 / out_rate;
+                    sample = 0.5 * (2.0 * std::f64::consts::PI * 3000.0 * phase).sin() as f32;
+                    break;
+                }
+            }
+            for c in 0..out_ch {
+                data[f * out_ch + c] = sample;
+            }
+        }
+        *pos += frames as u64;
+    };
+    let out_err_c2 = out_err.clone();
+    let out_stream = {
+        let cfg: cpal::StreamConfig = out_cfg.clone().into();
+        let cb = write_click;
+        let errf = move |e: cpal::StreamError| { *out_err_c2.lock().unwrap() = format!("{e}"); };
+        match out_cfg.sample_format() {
+            cpal::SampleFormat::F32 => out_dev.build_output_stream::<f32, _, _>(&cfg, cb, errf, None),
+            cpal::SampleFormat::I16 => build_output_shim_i16(&out_dev, &cfg, cb, errf),
+            cpal::SampleFormat::U16 => build_output_shim_u16(&out_dev, &cfg, cb, errf),
+            other => return err_value("measure_loopback", &format!("unsupported output format {other}")),
+        }
+    };
+    let out_stream = match out_stream {
+        Ok(st) => st,
+        Err(e) => return err_value("measure_loopback", &format!("output stream: {e}")),
+    };
+
+    // ---- input stream ----
+    let events_i = events.clone();
+    let base_in_c = base_in.clone();
+    let in_err_c = in_err.clone();
+    let last_detect = Arc::new(Mutex::new(-1.0f64));
+    let last_detect_c = last_detect.clone();
+    let read_click = move |data: &[f32], info: &cpal::InputCallbackInfo| {
+        let frames = data.len() / in_ch.max(1);
+        let capture = info.timestamp().capture;
+        {
+            let mut b = base_in_c.lock().unwrap();
+            if b.is_none() { *b = Some(capture); }
+        }
+        let base = base_in_c.lock().unwrap().unwrap();
+        let capture_secs = instant_nanos(&capture, &base) as f64 / 1e9;
+        for f in 0..frames {
+            let mut peak = 0.0f32;
+            for c in 0..in_ch {
+                let v = data[f * in_ch + c].abs();
+                if v > peak { peak = v; }
+            }
+            if peak > 0.08 {
+                let t_secs = capture_secs + f as f64 / in_rate;
+                let mut last = last_detect_c.lock().unwrap();
+                if t_secs - *last > 0.200 {
+                    *last = t_secs;
+                    events_i.lock().unwrap().detected.push((t_secs * 1e9) as i128);
+                }
+            }
+        }
+    };
+    let in_err_c2 = in_err.clone();
+    let in_stream = {
+        let cfg: cpal::StreamConfig = in_cfg.clone().into();
+        let cb = read_click;
+        let errf = move |e: cpal::StreamError| { *in_err_c2.lock().unwrap() = format!("{e}"); };
+        match in_cfg.sample_format() {
+            cpal::SampleFormat::F32 => in_dev.build_input_stream::<f32, _, _>(&cfg, cb, errf, None),
+            cpal::SampleFormat::I16 => build_input_shim_i16(&in_dev, &cfg, cb, errf),
+            cpal::SampleFormat::U16 => build_input_shim_u16(&in_dev, &cfg, cb, errf),
+            other => return err_value("measure_loopback", &format!("unsupported input format {other}")),
+        }
+    };
+    let in_stream = match in_stream {
+        Ok(st) => st,
+        Err(e) => return err_value("measure_loopback", &format!("input stream: {e}")),
+    };
+
+    if let Err(e) = out_stream.play() {
+        return err_value("measure_loopback", &format!("output play: {e}"));
+    }
+    if let Err(e) = in_stream.play() {
+        return err_value("measure_loopback", &format!("input play: {e}"));
+    }
+    std::thread::sleep(Duration::from_millis(duration_ms));
+    drop(in_stream);
+    drop(out_stream);
+
+    let ev = events.lock().unwrap();
+    let analyze = analyze_loopback(&ev.emitted, &ev.detected);
+    let mut latencies = analyze.0.clone();
+    latencies.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let median = if latencies.is_empty() { -1.0 } else { latencies[latencies.len() / 2] };
+    let min = latencies.first().copied().unwrap_or(-1.0);
+    let max = latencies.last().copied().unwrap_or(-1.0);
+    json!({
+        "type": "ack",
+        "cmd": "measure_loopback",
+        "ok": true,
+        "output_device": out_dev.name().unwrap_or_default(),
+        "input_device": in_dev.name().unwrap_or_default(),
+        "output_rate": out_rate,
+        "input_rate": in_rate,
+        "clicks_emitted": ev.emitted.len(),
+        "clicks_detected": ev.detected.len(),
+        "clicks_matched": analyze.0.len(),
+        "latencies_ms": analyze.0,
+        "latency_median_ms": median,
+        "latency_min_ms": min,
+        "latency_max_ms": max,
+        "unmatched_detections": analyze.1,
+        "stream_errors": format!("{}{}", out_err.lock().unwrap(), in_err.lock().unwrap()),
+    })
+}
+
+// Format shims: endpoints commonly default to integer formats; normalize to
+// f32 in both directions so the click math lives in exactly one place.
+fn build_output_shim_i16(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    cb: impl FnMut(&mut [f32], &cpal::OutputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+    shim_out(dev, cfg, cb, errf, |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16)
+}
+
+fn build_output_shim_u16(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    cb: impl FnMut(&mut [f32], &cpal::OutputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+    shim_out(dev, cfg, cb, errf, |v: f32| ((v.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65535.0) as u16)
+}
+
+fn shim_out<T: cpal::Sample + cpal::SizedSample + Send + 'static>(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    mut cb: impl FnMut(&mut [f32], &cpal::OutputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+    conv: impl Fn(f32) -> T + Send + Sync + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+    let conv = std::sync::Arc::new(conv);
+    dev.build_output_stream::<T, _, _>(cfg, move |data: &mut [T], info| {
+        let mut buf = vec![0.0f32; data.len()];
+        cb(&mut buf, info);
+        for (i, v) in buf.iter().enumerate() { data[i] = conv(*v); }
+    }, errf, None)
+}
+
+fn build_input_shim_i16(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    cb: impl FnMut(&[f32], &cpal::InputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    shim_in(dev, cfg, cb, errf, |v: i16| v as f32 / 32768.0)
+}
+
+fn build_input_shim_u16(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    cb: impl FnMut(&[f32], &cpal::InputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    shim_in(dev, cfg, cb, errf, |v: u16| (v as f32 / 32768.0) - 1.0)
+}
+
+fn shim_in<T: cpal::Sample + cpal::SizedSample + Send + 'static>(
+    dev: &cpal::Device, cfg: &cpal::StreamConfig,
+    mut cb: impl FnMut(&[f32], &cpal::InputCallbackInfo) + Send + 'static,
+    errf: impl FnMut(cpal::StreamError) + Send + 'static,
+    conv: impl Fn(T) -> f32 + Send + Sync + 'static,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    use cpal::traits::DeviceTrait;
+    dev.build_input_stream::<T, _, _>(cfg, move |data: &[T], info| {
+        let buf: Vec<f32> = data.iter().map(|v| conv(*v)).collect();
+        cb(&buf, info);
+    }, errf, None)
+}
+
+fn probe_devices() -> Value {
+    let mut rows = Vec::new();
+    for input in [true, false] {
+        let list = if input {
+            defreal_audio::device::list_inputs().unwrap_or_default()
+        } else {
+            defreal_audio::device::list_outputs().unwrap_or_default()
+        };
+        for info in list {
+            // Each endpoint is probed on its own short-lived thread with a hard
+            // deadline: broken drivers (Bluetooth-class devices in particular)
+            // can hang inside stream creation indefinitely, and a synchronous
+            // probe would wedge the whole control plane. A timed-out probe
+            // leaks its thread — acceptable for an on-demand diagnostic, and
+            // far better than killing the host.
+            let id = info.id.clone();
+            let (tx, rx) = std::sync::mpsc::channel::<(bool, String)>();
+            std::thread::spawn(move || {
+                let found = if input {
+                    defreal_audio::device::find_input(Some(&id))
+                } else {
+                    defreal_audio::device::find_output(Some(&id))
+                };
+                let outcome = match found {
+                    Err(e) => (false, format!("resolve: {e}")),
+                    Ok(device) => match probe_stream_open(&device, input) {
+                        Ok(()) => (true, String::new()),
+                        Err(e) => (false, e),
+                    },
+                };
+                let _ = tx.send(outcome);
+            });
+            let (opened, error) = match rx.recv_timeout(Duration::from_secs(6)) {
+                Ok(outcome) => outcome,
+                Err(_) => (false, "probe timed out after 6s — driver-level hang, endpoint treated as unusable".to_string()),
+            };
+            rows.push(json!({
+                "direction": if input { "input" } else { "output" },
+                "id": info.id,
+                "name": info.name,
+                "is_default": info.is_default,
+                "default_rate": info.default_rate,
+                "default_channels": info.default_channels,
+                "min_rate": info.min_rate,
+                "max_rate": info.max_rate,
+                "opened": opened,
+                "error": error,
+            }));
+        }
+    }
+    json!({
+        "type": "ack",
+        "cmd": "probe_devices",
+        "ok": true,
+        "devices": rows,
+    })
+}
+
 fn main() {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
@@ -604,6 +1276,7 @@ fn main() {
             }
         };
         let cmd = msg.get("cmd").and_then(|c| c.as_str()).unwrap_or("").to_string();
+        host.evict_prewarm_if_expired();
         match cmd.as_str() {
             "handshake" => {
                 let v = msg.get("protocol_version").and_then(|x| x.as_u64()).unwrap_or(0) as u32;
@@ -625,6 +1298,12 @@ fn main() {
                         }
                     }
                     Err(e) => err(&mut stdout, "configure", format!("invalid configure: {e}")),
+                }
+            }
+            "prewarm" => {
+                match host.prewarm() {
+                    Ok(()) => ack(&mut stdout, "prewarm"),
+                    Err(e) => err(&mut stdout, "prewarm", e),
                 }
             }
             "start" => {
@@ -650,6 +1329,7 @@ fn main() {
                     rms_mix: numf(&msg, "rms_mix", cur.rms_mix),
                     threshold: numf(&msg, "threshold", cur.threshold),
                     f0_method: msg.get("f0_method").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(cur.f0_method),
+                    ambient_passthrough: msg.get("ambient_passthrough").and_then(|x| x.as_bool()).unwrap_or(cur.ambient_passthrough),
                 };
                 match host.set_voice(v) {
                     Ok(()) => ack(&mut stdout, "set_voice"),
@@ -757,6 +1437,28 @@ fn main() {
                 ack(&mut stdout, "cancel_tap");
             }
             "tap_status" => emit(&mut stdout, &host.tap_status_json()),
+            "render_ab" => emit(&mut stdout, &host.render_ab(&msg)),
+            "calibrate_start" => emit(&mut stdout, &host.calibrate_start(&msg)),
+            "calibrate_import" => emit(&mut stdout, &host.calibrate_import(&msg)),
+            "calibrate_cancel" => emit(&mut stdout, &host.calibrate_cancel()),
+            "calibrate_preview" => emit(&mut stdout, &host.calibrate_preview(&msg)),
+            "probe_devices" => {
+                if host.mode.is_some() {
+                    err(&mut stdout, "probe_devices", "stop the voice engine before probing endpoints");
+                } else {
+                    emit(&mut stdout, &probe_devices());
+                }
+            }
+            "measure_loopback" => {
+                if host.mode.is_some() {
+                    err(&mut stdout, "measure_loopback", "stop the voice engine before measuring loopback");
+                } else {
+                    let outsel = msg.get("output_device").and_then(|x| x.as_str()).map(|s| s.to_string());
+                    let insel = msg.get("input_device").and_then(|x| x.as_str()).map(|s| s.to_string());
+                    let dur = msg.get("duration_ms").and_then(|x| x.as_u64()).unwrap_or(4000);
+                    emit(&mut stdout, &measure_loopback(outsel.as_deref(), insel.as_deref(), dur));
+                }
+            }
             "get_telemetry" => emit(&mut stdout, &host.telemetry_json()),
             "shutdown" => {
                 host.stop();

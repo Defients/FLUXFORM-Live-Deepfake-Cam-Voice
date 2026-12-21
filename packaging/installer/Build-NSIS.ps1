@@ -74,8 +74,31 @@ if ([string]::IsNullOrWhiteSpace($MakeNsis) -or -not (Test-Path -LiteralPath $Ma
     throw 'makensis.exe was not found. Install NSIS 3.x, pass -MakeNsis, or allow the pinned portable toolchain download.'
 }
 
+# Some Windows hosts cannot load the x86 compiler (ERROR_ILLEGAL_DLL_RELOCATION).
+# Probe only the automatic selection. Never replace an explicit -MakeNsis override.
+if (-not $PSBoundParameters.ContainsKey('MakeNsis') -and [Environment]::Is64BitOperatingSystem) {
+    try { & $MakeNsis /VERSION | Out-Null }
+    catch {
+        $cause = $_.Exception.GetBaseException()
+        if ($cause.NativeErrorCode -ne 623 -and $_.Exception.Message -notmatch 'Illegal System DLL Relocation') { throw }
+        Write-Host 'Using pinned native x64 NSIS 3.13 (requires Python 3.14+ with zstd).'
+        $native = Join-Path $Destination 'build-tools\nsis-x64'
+        [IO.Directory]::CreateDirectory($native) | Out-Null
+        $archive = Join-Path $native 'compiler.tar.zst'
+        $pin = '2dad0590dfb611de31becd17a3ae9de7d4cdb2d0722f2d4812bcab5dd4c5996f'
+        if (!(Test-Path $archive) -or (Get-FileHash $archive).Hash -ne $pin) {
+            Invoke-WebRequest -UseBasicParsing -Uri 'https://repo.msys2.org/mingw/mingw64/mingw-w64-x86_64-nsis-3.13-3-any.pkg.tar.zst' -OutFile $archive
+        }
+        if ((Get-FileHash $archive).Hash -ne $pin) { throw 'Native NSIS compiler digest mismatch.' }
+        & python -I -c "import sys,tarfile; t=tarfile.open(sys.argv[1]); t.extractall(sys.argv[2], members=[x for x in t if x.isfile() and x.name.startswith('mingw64/')], filter='data')" $archive $native
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot extract native NSIS. Use Python 3.14+ or pass -MakeNsis.' }
+        $MakeNsis = Join-Path $native 'mingw64\bin\makensis.exe'
+    }
+}
+
 $numeric = ($Version -split '[^0-9.]')[0]
 if ([string]::IsNullOrWhiteSpace($numeric)) { $numeric = '1.0.0.0' }
+if ($Version -match '^([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([0-9]+)$') { $numeric = $Matches[1] + '.' + $Matches[2] }
 while (([regex]::Matches($numeric, '\.')).Count -lt 3) { $numeric += '.0' }
 $output = Join-Path $Destination ("FLUXFORM-Setup-$Version.exe")
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Prepare-InitiatrixAssets.ps1') -Destination (Join-Path $Destination 'initiatrix-assets') | Out-Null

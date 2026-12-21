@@ -236,7 +236,7 @@ namespace Fluxform
 
         private void DrawAutotune(CameraChoice target)
         {
-            TextBlock("AUTOTUNE — one-shot calibration", Ui.Muted, 8);
+            LookHeading("AutoTune", FluxIcon.Refinement, "One-time calibration");
             var analyze = new FluxButton {
                 Text = autotuneBusy ? "Analyzing…" : "Analyze camera",
                 Icon = FluxIcon.Refinement, Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
@@ -257,10 +257,9 @@ namespace Fluxform
             var stats = AutotuneDict(r["statistics"]);
             var cadence = AutotuneDict(r["cadence"]);
             var mode = AutotuneDict(cadence["mode"]);
-            TextBlock("Analyzed: " + target.Name + " raw input, " + AutotuneText(mode["width"]) + "×" + AutotuneText(mode["height"]) +
+            TextBlock(target.Name + " · Raw input · " + AutotuneText(mode["width"]) + "×" + AutotuneText(mode["height"]) +
                 ", " + AutotuneText(cadence["frames"]) + " frames in " + AutotuneNumber(cadence["seconds"]).ToString("0.0", CultureInfo.InvariantCulture) +
-                " s (" + AutotuneNumber(cadence["delivered_fps"]).ToString("0.0", CultureInfo.InvariantCulture) + " fps delivered). " +
-                "Taken before any virtual feed or FLUXFORM processing.", Ui.Muted, 8);
+                " s (" + AutotuneNumber(cadence["delivered_fps"]).ToString("0.0", CultureInfo.InvariantCulture) + " fps)", Ui.Muted, 8);
             foreach (var finding in (System.Collections.IEnumerable)r["findings"])
             {
                 var item = AutotuneDict(finding);
@@ -289,7 +288,7 @@ namespace Fluxform
                 hints.SetToolTip(tryButton, "Writes this one change, measures the result, then waits for you to keep or revert it.");
                 right.Controls.Add(tryButton);
             }
-            if (!any) TextBlock("No adjustment is proposed. The findings describe the scene; nothing needs changing.", Ui.Muted, 8);
+            if (!any) TextBlock("No adjustments suggested.", Ui.Muted, 8);
         }
 
         private void DrawAutotuneTrial()
@@ -307,8 +306,7 @@ namespace Fluxform
                 Width = RowWidth, Height = Ui.S(40), AccessibleName = "Revert the trial adjustment" };
             revert.Click += (s, e) => HybratrixRevert();
             hints.SetToolTip(revert, "Restores the value and automatic/manual state recorded before this trial.");
-            right.Controls.Add(keep);
-            right.Controls.Add(revert);
+            LookActions(keep, revert);
         }
     }
 }

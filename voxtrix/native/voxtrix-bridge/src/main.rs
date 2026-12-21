@@ -15,7 +15,9 @@ use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, Unma
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, CREATE_NO_WINDOW};
 
 const MAGIC: u32 = 0x5056_4352;
-const PROTOCOL_VERSION: u32 = 1;
+// matches the worker's strict v2 check; this legacy dev bridge never
+// writes the ambient-passthrough flag, so it never passes raw audio
+const PROTOCOL_VERSION: u32 = 2;
 const HEADER_BYTES: usize = 4096;
 const MAX_FRAMES: usize = 131072;
 const MAP_BYTES: usize = HEADER_BYTES + MAX_FRAMES * 4 * 2;
@@ -206,8 +208,11 @@ where
 }
 
 fn calculate_block_frames(sample_rate: u32, block_ms: f32) -> usize {
-    let zc = (sample_rate / 100).max(1) as f32;
-    ((block_ms / 1000.0 * sample_rate as f32 / zc).round() * zc) as usize
+    // Must match the worker (and NeuralConfig::block_frames): f64 math with
+    // ties-to-even rounding — half-quantum block sizes like 185 ms (18.5 zc
+    // units at 48 kHz) otherwise produce a frame count the worker rejects.
+    let zc = (sample_rate / 100).max(1) as f64;
+    ((block_ms as f64 / 1000.0 * sample_rate as f64 / zc).round_ties_even() * zc) as usize
 }
 
 #[derive(Serialize)]
@@ -355,6 +360,8 @@ fn run() -> BridgeResult<()> {
         shared.write_f32(40, index_rate);
         shared.write_f32(44, rms_mix);
         shared.write_f32(48, threshold);
+        shared.write_u32(52, 0);
+
         shared.write_u32(64, f0_method);
         shared.write_audio(INPUT_OFFSET, chunk);
         let t0 = Instant::now();

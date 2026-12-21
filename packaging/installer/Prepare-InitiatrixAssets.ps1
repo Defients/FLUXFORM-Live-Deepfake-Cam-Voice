@@ -147,13 +147,14 @@ Save-CropJpeg $heroSrc (Join-Path $Destination 'hero.jpg') 960 620 86
 Add-Item 'hero' $heroSrc (Join-Path $Destination 'hero.jpg') 'atmospheric-brand-art'
 
 $shots = @(
-    @('identities','docs\screenshots\identities-genesis.png',20,70,1400,788),
-    @('refinement','docs\screenshots\refinement-spectrix.png',260,60,1320,743),
+    @('identities','docs\screenshots\rc1-identities.png',0,25,1440,810),
+    @('refinement','docs\screenshots\rc1-refinement.png',0,25,1440,810),
     @('makeup','docs\screenshots\makeup-cosmetrix.png',720,55,880,495),
     @('lighting','docs\screenshots\hybratrix-lighting.png',720,55,880,495),
-    @('voice','docs\screenshots\voxtrix-voice-studio.png',620,55,950,535),
-    @('output','docs\screenshots\settings-clean-output.png',150,60,1400,788),
-    @('studio','docs\screenshots\studio-ready.png',0,55,1600,900)
+    @('voice','docs\screenshots\rc1-voice.png',0,25,1440,810),
+    @('output','docs\screenshots\rc1-output.png',0,25,1440,810),
+    @('render','docs\screenshots\rc1-render.png',0,25,1440,810),
+    @('studio','docs\screenshots\rc1-studio.png',0,25,1440,810)
 )
 foreach ($shot in $shots) {
     $src = Join-Path $root $shot[1]

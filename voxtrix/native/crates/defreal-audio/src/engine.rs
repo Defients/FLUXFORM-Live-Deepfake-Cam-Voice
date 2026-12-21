@@ -223,6 +223,14 @@ impl AudioEngine {
     /// Start the engine. Blocks until streams AND the processing pump are
     /// fully up (bounded ~5s), so the caller knows the real outcome.
     pub fn start(&mut self, config: EngineConfig) -> Result<(), EngineError> {
+        self.start_with_neural_link(config, None)
+    }
+
+    /// Anticipatory prewarm adoption: a caller-owned link whose worker load
+    /// already paid its cost before session start. The link moves into the
+    /// pump exactly as a freshly started link would and takes precedence over
+    /// `config.neural`; when absent the behavior is identical to `start`.
+    pub fn start_with_neural_link(&mut self, config: EngineConfig, prewarmed_link: Option<NeuralLink>) -> Result<(), EngineError> {
         if self.is_running() {
             return Err(EngineError::AlreadyRunning);
         }
@@ -250,6 +258,7 @@ impl AudioEngine {
                 .spawn(move || {
                     engine_thread(
                         config,
+                        prewarmed_link,
                         cmd_rx,
                         ready_tx,
                         telemetry,
@@ -329,6 +338,7 @@ struct LoopIo {
 
 fn engine_thread(
     config: EngineConfig,
+    prewarmed_link: Option<NeuralLink>,
     cmd_rx: Receiver<EngineCommand>,
     ready_tx: Sender<Result<String, EngineError>>,
     telemetry: Arc<SharedTelemetry>,
@@ -341,6 +351,7 @@ fn engine_thread(
     match build_streams(&config, &telemetry) {
         _ if stop.load(Ordering::Acquire) => {}
         Ok(io) => run_loop(
+            prewarmed_link,
             config,
             io,
             cmd_rx,
@@ -844,6 +855,7 @@ pub struct Pump {
     last_tick: Option<Instant>,
     program_bypass: SmoothedParam,
     output_mute: SmoothedParam,
+    output_volume: SmoothedParam,
     mute_tails_cleared: bool,
     preview: Option<Preview>,
     preview_config: PreviewConfig,
@@ -939,6 +951,7 @@ impl Pump {
             last_tick: None,
             program_bypass: SmoothedParam::new(0.0, 10.0, INTERNAL_RATE as f32),
             output_mute: SmoothedParam::new(0.0, 5.0, INTERNAL_RATE as f32),
+            output_volume: SmoothedParam::new(1.0, 10.0, INTERNAL_RATE as f32),
             mute_tails_cleared: false,
             preview: None,
             preview_config: PreviewConfig::default(),
@@ -1290,6 +1303,13 @@ impl Pump {
                         ns.converted_blocks,
                         ns.output_underruns,
                     );
+                    self.telemetry.publish_neural_ambient(
+                        ns.ambient_enabled,
+                        ns.ambient_open,
+                        ns.ambient_prob,
+                        ns.ambient_passed_blocks,
+                        ns.ambient_whisper_blocks,
+                    );
                     self.telemetry
                         .neural_latency_frames
                         .store(link.latency_frames() as u64, Ordering::Relaxed);
@@ -1392,10 +1412,15 @@ impl Pump {
             let output_delay_ms = p.output_delay_ms;
             let echo_enabled = p.echo_cancel;
             let output_mute = p.output_mute;
+            let output_volume = p.output_volume;
             drop(p);
             let mute_target = if output_mute { 1.0 } else { 0.0 };
             if (self.output_mute.target() - mute_target).abs() > f32::EPSILON {
                 self.output_mute.set(mute_target);
+            }
+            let volume_target = output_volume.clamp(0.0, 1.0);
+            if (self.output_volume.target() - volume_target).abs() > f32::EPSILON {
+                self.output_volume.set(volume_target);
             }
             self.sync_delay.set_delay_ms(output_delay_ms.clamp(0.0, 2000.0));
             self.telemetry
@@ -1457,8 +1482,10 @@ impl Pump {
                 // upstream of the delay so the user slider shifts the click.
                 let clicked = self.click.apply(main, self.internal_position + i as u64);
                 let delayed = self.sync_delay.process_frame(clicked);
-                let mute = self.output_mute.next();
-                let delayed = [delayed[0] * (1.0 - mute), delayed[1] * (1.0 - mute)];
+                // One shared program level: output mute ramp × output volume,
+                // the same factor for the main and monitor branches.
+                let level = (1.0 - self.output_mute.next()) * self.output_volume.next();
+                let delayed = [delayed[0] * level, delayed[1] * level];
                 main_drops += u64::from(!stage_frame(&mut self.mid_l, &mut self.mid_r, delayed));
                 // AEC reference: the signal actually rendered to the main
                 // output, post user-delay — this is what physically plays,
@@ -1501,7 +1528,7 @@ impl Pump {
                         bypass,
                     );
                     let frame = self.monitor_frame(direct, dry, base, main, remote);
-                    let frame = [frame[0] * (1.0 - mute), frame[1] * (1.0 - mute)];
+                    let frame = [frame[0] * level, frame[1] * level];
                     let m = self.mon.as_mut().unwrap();
                     monitor_drops += u64::from(!stage_frame(&mut m.mid_l, &mut m.mid_r, frame));
                 }
@@ -1762,6 +1789,7 @@ pub fn dispatch(cmd: EngineCommand, pump: &mut Pump, telemetry: &Arc<SharedTelem
 }
 
 fn run_loop(
+    prewarmed_link: Option<NeuralLink>,
     config: EngineConfig,
     io: LoopIo,
     cmd_rx: Receiver<EngineCommand>,
@@ -1817,7 +1845,9 @@ fn run_loop(
 
     // VOXTRIX: start the neural conversion worker/link. If startup itself
     // fails, keep the voice path fail-closed (silence) and record the cause.
-    if let Some(neural_cfg) = config.neural.clone() {
+    if let Some(prewarmed) = prewarmed_link {
+        pump.attach_neural(prewarmed);
+    } else if let Some(neural_cfg) = config.neural.clone() {
         match NeuralLink::start(neural_cfg) {
             Ok(link) => pump.attach_neural(link),
             Err(e) => {
@@ -1969,7 +1999,11 @@ fn apply_monitor_cmd(
     mon_handle: &mut Option<MonitorHandle>,
     generation: &mut u64,
 ) {
-    let wants_active = cfg.enabled && cfg.device.is_some();
+    // device None is a first-class selection: the worker resolves it to the
+    // system default output (device::find_output(None)), matching what the
+    // UI offers as "System default". Gating activation on device.is_some()
+    // here silently disabled monitoring for exactly that default choice.
+    let wants_active = cfg.enabled;
     let device_changed = cfg.device != mon_cfg.device;
 
     if !wants_active {

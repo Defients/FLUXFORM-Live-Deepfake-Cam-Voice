@@ -35,7 +35,6 @@ namespace Fluxform
         };
         private string identitySearch = "";
         private string identitySort = "modified";
-        private bool restoreIdentitySearchFocus;
         private readonly Dictionary<string, Image> identityPreviewCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);
 
         private string ActiveIdentityName()
@@ -77,79 +76,19 @@ namespace Fluxform
         private string PromptIdentityName(string title, string initial, bool offerCapture, bool offerVoice,
             out bool capturePreview, out bool includeVoice)
         {
-            capturePreview = false;
-            includeVoice = false;
-            int optionRows = (offerCapture ? 1 : 0) + (offerVoice ? 1 : 0);
-            int buttonTop = 118 + optionRows * 32;
-            int formHeight = buttonTop + 82;
-            using (var form = new Form {
-                Text = title, Width = 470, Height = formHeight,
-                StartPosition = FormStartPosition.CenterParent, BackColor = Ui.Obsidian,
-                ForeColor = Ui.Spectral, Font = Ui.Body, FormBorderStyle = FormBorderStyle.FixedDialog,
-                MaximizeBox = false, MinimizeBox = false, KeyPreview = true })
+            capturePreview = includeVoice = false;
+            var capture = offerCapture ? new FluxToggleRow { Checked = true, Font = Ui.Small,
+                Text = "Capture the current live transformed output as the identity preview", AccessibleName = "Capture transformed identity preview" } : null;
+            var voice = offerVoice ? new FluxToggleRow { Checked = true, Font = Ui.Small,
+                Text = "Include Voice settings (references the local model, never copies it)", AccessibleName = "Include voice conversion settings" } : null;
+            using (var form = new FluxInputDialog(title, "Identity name",
+                "Choose a wardrobe name. Replacing an identity requires confirmation.",
+                initial, "Save identity", IdentityStore.NormalizeName, capture, voice))
             {
-                BrandAssets.Apply(form);
-                var heading = new Label { Text = "IDENTITY NAME", Left = 18, Top = 15, Width = 410, Height = 18,
-                    Font = Ui.SmallStrong, ForeColor = Ui.Gold, UseMnemonic = false };
-                var input = new TextBox { Text = initial ?? "", Left = 18, Top = 39, Width = 410, Height = 28,
-                    BackColor = Ui.Carbon, ForeColor = Ui.Spectral, BorderStyle = BorderStyle.FixedSingle,
-                    Font = Ui.Body, AccessibleName = "Identity name" };
-                var note = new Label { Text = "Use a recognizable wardrobe name. Existing identities are never overwritten silently.",
-                    Left = 18, Top = 73, Width = 410, Height = 34, Font = Ui.Small, ForeColor = Ui.Muted,
-                    UseMnemonic = false };
-                var capture = new CheckBox { Text = "Capture the current live transformed output as the identity preview",
-                    Left = 18, Top = 108, Width = 410, Height = 30, Checked = offerCapture,
-                    Enabled = offerCapture, ForeColor = Ui.Spectral, BackColor = Ui.Obsidian,
-                    Font = Ui.Small, AccessibleName = "Capture transformed identity preview" };
-                var voice = new CheckBox { Text = "Include VOXTRIX voice settings (references the local model; never copies it)",
-                    Left = 18, Top = 108 + (offerCapture ? 32 : 0), Width = 410, Height = 30, Checked = offerVoice,
-                    Enabled = offerVoice, ForeColor = Ui.Spectral, BackColor = Ui.Obsidian,
-                    Font = Ui.Small, AccessibleName = "Include voice conversion settings" };
-                var save = new FluxButton { Text = "Save identity", Icon = FluxIcon.Save, Kind = FluxButtonKind.Primary,
-                    Left = 174, Top = buttonTop, Width = 138, Height = 32 };
-                var cancel = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost,
-                    Left = 320, Top = buttonTop, Width = 108, Height = 32 };
-                string result = null;
-                bool captureChosen = false;
-                bool voiceChosen = false;
-                save.Click += (s, e) => {
-                    try
-                    {
-                        result = IdentityStore.NormalizeName(input.Text);
-                        captureChosen = offerCapture && capture.Checked;
-                        voiceChosen = offerVoice && voice.Checked;
-                        form.DialogResult = DialogResult.OK;
-                        form.Close();
-                    }
-                    catch (FormatException error)
-                    {
-                        SetStatus(error.Message, true);
-                        input.Focus();
-                        input.SelectAll();
-                    }
-                };
-                cancel.Click += (s, e) => { form.DialogResult = DialogResult.Cancel; form.Close(); };
-                input.KeyDown += (s, e) => {
-                    if (e.KeyCode == Keys.Enter) { save.PerformClick(); e.SuppressKeyPress = true; }
-                };
-                form.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) cancel.PerformClick(); };
-                form.Controls.Add(heading);
-                form.Controls.Add(input);
-                form.Controls.Add(note);
-                if (offerCapture) form.Controls.Add(capture);
-                if (offerVoice) form.Controls.Add(voice);
-                form.Controls.Add(save);
-                form.Controls.Add(cancel);
-                form.AcceptButton = save;
-                form.CancelButton = cancel;
-                form.Shown += (s, e) => { input.Focus(); input.SelectAll(); };
-                if (form.ShowDialog(this) == DialogResult.OK)
-                {
-                    capturePreview = captureChosen;
-                    includeVoice = voiceChosen;
-                    return result;
-                }
-                return null;
+                if (form.ShowDialog(this) != DialogResult.OK) return null;
+                capturePreview = capture != null && capture.Checked;
+                includeVoice = voice != null && voice.Checked;
+                return form.Result;
             }
         }
 
@@ -315,7 +254,7 @@ namespace Fluxform
         {
             bool capture, includeVoice;
             var voiceState = VoiceCaptureState(true);
-            string name = PromptIdentityName("Save FLUX//IDENTITY", activeIdentity == null ? "New identity" : activeIdentity.Name + " variation",
+            string name = PromptIdentityName("Save Identity", activeIdentity == null ? "New identity" : activeIdentity.Name + " variation",
                 CanCaptureIdentityPreview(), voiceState != null, out capture, out includeVoice);
             if (name == null) return;
             TryIdentity(() => {
@@ -357,8 +296,8 @@ namespace Fluxform
                 else if (currentVoice != null && updated.Voice == null)
                 {
                     int voiceChoice = FluxDialog.Show(this, "Add voice to identity",
-                        "Include the current VOXTRIX voice settings in " + updated.Name + "?",
-                        "The identity will reference the selected local model and conversion settings. The model file itself is never copied or embedded.",
+                        "Include the current Voice settings in " + updated.Name + "?",
+                        "Saves conversion settings and a link to the local model. The model file stays separate.",
                         FluxIcon.Save,
                         new FluxDialog.ActionSpec { Text = "Add voice", Kind = FluxButtonKind.Primary, Default = true },
                         new FluxDialog.ActionSpec { Text = "Keep visual-only", Kind = FluxButtonKind.Secondary },
@@ -576,6 +515,7 @@ namespace Fluxform
                 activeIdentityAvatar = resolvedAvatar;
                 activeFile = null;
                 saved = Profiles.Clone(geometry);
+                ResetSymmetrixIdentityContext();
                 BeginIdentityMeasurement(kind, avatarChanged);
                 avatar = resolvedAvatar;
                 Remember();
@@ -595,6 +535,7 @@ namespace Fluxform
                 {
                     Clear("Identity ready · camera standby");
                 }
+                CompleteTip("identities");
                 Navigate(page);
             });
         }
@@ -622,11 +563,9 @@ namespace Fluxform
 
         private void RelinkIdentityAvatar(IdentityRecord record, string path)
         {
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Relink a source image you have consent to use",
-                Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp",
-                CheckFileExists = true,
-                RestoreDirectory = true })
+                Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 TryIdentity(() => {
@@ -658,11 +597,9 @@ namespace Fluxform
         private void RelinkIdentityVoiceModel(IdentityRecord record, string path)
         {
             if (record.Voice == null) return;
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Relink the local RVC voice model",
-                Filter = "RVC voice model (*.pth)|*.pth",
-                CheckFileExists = true,
-                RestoreDirectory = true })
+                Filter = "RVC voice model (*.pth)|*.pth" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 TryIdentity(() => {
@@ -694,11 +631,9 @@ namespace Fluxform
                 });
                 return;
             }
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Relink the voice retrieval index",
-                Filter = "Retrieval index (*.index)|*.index",
-                CheckFileExists = true,
-                RestoreDirectory = true })
+                Filter = "Retrieval index (*.index)|*.index" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 TryIdentity(() => {
@@ -713,7 +648,7 @@ namespace Fluxform
         {
             if (record.Voice == null) return;
             int choice = FluxDialog.Show(this, "Remove voice from identity",
-                "Remove VOXTRIX voice settings from " + record.Name + "?",
+                "Remove Voice settings from " + record.Name + "?",
                 "The identity becomes visual-only and schema-compatible with older voiceless readers. This does not delete the external voice model and does not stop conversion if it is already running.",
                 FluxIcon.Warning,
                 new FluxDialog.ActionSpec { Text = "Remove voice", Kind = FluxButtonKind.Danger, Default = true },
@@ -786,11 +721,10 @@ namespace Fluxform
                 new FluxDialog.ActionSpec { Text = "Configuration only", Kind = FluxButtonKind.Secondary },
                 new FluxDialog.ActionSpec { Text = "Cancel", Kind = FluxButtonKind.Ghost, Cancel = true });
             if (choice == 2) return;
-            using (var dialog = new SaveFileDialog {
-                Title = "Export FLUX//IDENTITY",
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) {
+                Title = "Export Identity",
                 Filter = "FLUXFORM identity JSON (*.json)|*.json",
                 FileName = record.Name + ".json",
-                RestoreDirectory = true,
                 InitialDirectory = Directory.Exists(IdentityStore.Folder(root)) ? IdentityStore.Folder(root) : root })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -803,11 +737,9 @@ namespace Fluxform
 
         private void ImportIdentity()
         {
-            using (var dialog = new OpenFileDialog {
-                Title = "Import FLUX//IDENTITY",
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
+                Title = "Import Identity",
                 Filter = "FLUXFORM identity JSON (*.json)|*.json",
-                CheckFileExists = true,
-                RestoreDirectory = true,
                 InitialDirectory = Directory.Exists(IdentityStore.Folder(root)) ? IdentityStore.Folder(root) : root })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -832,11 +764,9 @@ namespace Fluxform
 
         private void ImportProfileAsIdentity()
         {
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Import appearance profile as an identity",
-                Filter = "PORTAL appearance profile (*.json)|*.json",
-                CheckFileExists = true,
-                RestoreDirectory = true,
+                Filter = "FLUXFORM appearance profile (*.json)|*.json",
                 InitialDirectory = Directory.Exists(ProfilesFolder) ? ProfilesFolder : root })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
@@ -853,14 +783,6 @@ namespace Fluxform
             }
         }
 
-        private IdentityLibraryEntry FindEntry(IdentityRecord record, string path)
-        {
-            foreach (var entry in IdentityStore.List(root))
-                if (entry.Valid && (entry.Record.Id == record.Id || string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase)))
-                    return entry;
-            return null;
-        }
-
         private void ShowIdentityEditor(IdentityLibraryEntry entry)
         {
             if (entry == null || !entry.Valid) return;
@@ -869,12 +791,13 @@ namespace Fluxform
             const int formWidth = 600, bandHeight = 44;
             var hints = Ui.SharedTooltip();
             using (var form = new Form {
-                Text = "FLUX//IDENTITY  /  " + record.Name, Width = formWidth,
+                Text = "Identity  /  " + record.Name, Width = formWidth,
                 StartPosition = FormStartPosition.CenterParent, BackColor = Ui.Obsidian,
                 ForeColor = Ui.Spectral, Font = Ui.Body, FormBorderStyle = FormBorderStyle.None,
                 ShowInTaskbar = false, KeyPreview = true })
             {
                 BrandAssets.Apply(form);
+                WindowMotion.Enter(form);
 
                 // Borderless pop-out chrome consistent with FluxDialog: a void
                 // title band with the gold icon plate, structure separator and a
@@ -892,7 +815,7 @@ namespace Fluxform
                     }
                     FluxIcons.Draw(e.Graphics, FluxIcon.Profiles, new Rectangle(16, 16, 11, 11), Ui.Cyan, 1.4f);
                 };
-                var bandTitle = new Label { Text = "FLUX//IDENTITY  /  " + record.Name, Font = Ui.DialogTitle,
+                var bandTitle = new Label { Text = "Identity  /  " + record.Name, Font = Ui.DialogTitle,
                     ForeColor = Ui.Gold, Left = 42, Top = 0, Width = formWidth - 130, Height = bandHeight,
                     TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, BackColor = Ui.Void, AutoEllipsis = true };
                 var bandClose = new FluxButton { Icon = FluxIcon.Close, IconOnly = true, Kind = FluxButtonKind.Ghost,
@@ -1041,28 +964,6 @@ namespace Fluxform
             }
         }
 
-        private void DrawIdentities()
-        {
-            SectionBlock("FLUX//IDENTITY");
-            TextBlock(ActiveIdentityName() + (Dirty ? "  •  unsaved changes" : ""), Dirty ? Ui.Gold : Ui.Cyan);
-            TextBlock("A complete identity preserves the source reference, transformation and refinement parameters, makeup state, preset metadata, optional VOXTRIX voice settings and its authentic transformed-output preview. Camera hardware, audio endpoints and machine preferences remain global; voice model files are referenced, never embedded.", Ui.Muted, 8);
-            Add("Save identity as new", SaveIdentityAs).Kind = FluxButtonKind.Primary;
-            Add("Update active identity", UpdateActiveIdentity, activeIdentity != null && Dirty).Kind = FluxButtonKind.Accent;
-            Add("Revert to active identity", RevertActiveIdentity, activeIdentity != null && Dirty);
-            Add("Capture / recapture transformed preview", () => {
-                if (activeIdentity != null) CapturePreviewFor(activeIdentity, activeIdentityFile);
-            }, activeIdentity != null && CanCaptureIdentityPreview());
-            Add("Import identity", ImportIdentity);
-            Add("Export active identity", () => { if (activeIdentity != null) ExportIdentity(activeIdentity); }, activeIdentity != null);
-            Add("Edit active identity", () => {
-                var entry = activeIdentity == null ? null : FindEntry(activeIdentity, activeIdentityFile);
-                if (entry != null) ShowIdentityEditor(entry);
-            }, activeIdentity != null);
-            SectionBlock("Profile migration");
-            Add("Import profile as identity", ImportProfileAsIdentity);
-            TextBlock("Schema v1/v2 appearance profiles remain readable. They contain appearance parameters only; converting one creates a visual identity using the current source reference. Save a new identity after selecting a voice model to add VOXTRIX state.", Ui.Muted, 8);
-        }
-
         // Cache membership, not ownership: visible PictureBox controls hold the
         // same references across paints, so an evicted entry must never be
         // disposed here — finalization reclaims it once the last card rebuild
@@ -1099,209 +1000,5 @@ namespace Fluxform
             return image;
         }
 
-        private Image IdentityPreviewImage(IdentityLibraryEntry entry)
-        {
-            if (!entry.Valid)
-                return PlaceholderIdentityImage("invalid|" + entry.Path, "ERR", FluxIcon.Warning, Ui.Error);
-            var record = entry.Record;
-            string preview = IdentityStore.ResolvePreview(root, record);
-            if (string.IsNullOrEmpty(preview) || !File.Exists(preview))
-            {
-                string initials = record.Name.Length == 0 ? "ID" : record.Name.Substring(0, Math.Min(2, record.Name.Length)).ToUpperInvariant();
-                return PlaceholderIdentityImage("empty|" + record.Id, initials, FluxIcon.Profiles, Ui.Muted);
-            }
-            string key = preview + "|" + File.GetLastWriteTimeUtc(preview).Ticks.ToString(CultureInfo.InvariantCulture);
-            Image cached;
-            if (identityPreviewCache.TryGetValue(key, out cached)) return cached;
-            try
-            {
-                using (var stream = new FileStream(preview, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                using (var source = Image.FromStream(stream))
-                {
-                    var image = new Bitmap(164, 104);
-                    using (var graphics = Graphics.FromImage(image))
-                    {
-                        graphics.Clear(Ui.Void);
-                        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                        double scale = Math.Min(164.0 / source.Width, 104.0 / source.Height);
-                        int width = Math.Max(1, (int)(source.Width * scale));
-                        int height = Math.Max(1, (int)(source.Height * scale));
-                        graphics.DrawImage(source, (164 - width) / 2, (104 - height) / 2, width, height);
-                    }
-                    CacheIdentityPreview(key, image);
-                    return image;
-                }
-            }
-            catch (Exception)
-            {
-                return PlaceholderIdentityImage("broken|" + key, "ERR", FluxIcon.Warning, Ui.Warning);
-            }
-        }
-
-        private void DrawIdentitySurface()
-        {
-            SurfaceHeading("FLUX//IDENTITY", "A personal wardrobe of complete personas. Select a card to restore its source reference, transformation parameters, refinement state, makeup configuration and—when present—VOXTRIX voice conversion settings.");
-            int surfaceWidth = SurfaceWidth();
-            var tools = new Panel { Width = surfaceWidth, Height = 78, Margin = new Padding(0, 0, 0, 10), BackColor = Ui.Obsidian };
-            var save = new FluxButton { Text = "Save identity", Icon = FluxIcon.Save, Kind = FluxButtonKind.Primary,
-                Left = 0, Top = 3, Width = 126, Height = 32, AccessibleName = "Save current appearance as identity" };
-            save.Click += (s, e) => SaveIdentityAs();
-            var import = new FluxButton { Text = "Import", Icon = FluxIcon.External, Kind = FluxButtonKind.Secondary,
-                Left = 132, Top = 3, Width = 92, Height = 32, AccessibleName = "Import identity" };
-            import.Click += (s, e) => ImportIdentity();
-            var searchLabel = new Label { Text = "SEARCH", Left = 0, Top = 47, Width = 52, Height = 18,
-                Font = Ui.MonoSmall, ForeColor = Ui.Faint, UseMnemonic = false, BackColor = Ui.Obsidian };
-            var search = new TextBox { Left = 54, Top = 43, Width = Math.Max(70, tools.Width - 212),
-                Text = identitySearch, BackColor = Ui.Carbon, ForeColor = Ui.Spectral,
-                BorderStyle = BorderStyle.FixedSingle, Font = Ui.Small, AccessibleName = "Search identities" };
-            var sort = new FluxDropdown { Left = tools.Width - 150, Top = 41, Width = 146,
-                AccessibleName = "Sort identities" };
-            sort.Items.Add("modified");
-            sort.Items.Add("name");
-            sort.SelectedItem = identitySort;
-            sort.SelectionChangeCommitted += (s, e) => { identitySort = (string)sort.SelectedItem; RenderWorkspaceSurface("Identities"); };
-            var searchClock = new Timer { Interval = 280 };
-            searchClock.Tick += (s, e) => {
-                searchClock.Stop();
-                if (identitySearch == search.Text) { restoreIdentitySearchFocus = true; RenderWorkspaceSurface("Identities"); }
-            };
-            search.TextChanged += (s, e) => { identitySearch = search.Text; searchClock.Stop(); searchClock.Start(); };
-            search.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); restoreIdentitySearchFocus = true; RenderWorkspaceSurface("Identities"); e.SuppressKeyPress = true; }
-            };
-            tools.Disposed += (s, e) => { searchClock.Stop(); searchClock.Dispose(); };
-            tools.Resize += (s, e) => {
-                search.Width = Math.Max(70, tools.Width - 212);
-                sort.Left = tools.Width - 150;
-            };
-            hints.SetToolTip(search, "Filter identities by name.");
-            hints.SetToolTip(sort, "Sort by modification time or alphabetically.");
-            tools.Controls.Add(save);
-            tools.Controls.Add(import);
-            tools.Controls.Add(searchLabel);
-            tools.Controls.Add(search);
-            tools.Controls.Add(sort);
-            workspaceContent.Controls.Add(tools);
-            if (restoreIdentitySearchFocus)
-            {
-                restoreIdentitySearchFocus = false;
-                search.Focus();
-                search.SelectionStart = search.TextLength;
-            }
-
-            var entries = IdentityStore.List(root);
-            IEnumerable<IdentityLibraryEntry> filtered = entries;
-            if (!string.IsNullOrWhiteSpace(identitySearch))
-                filtered = filtered.Where(entry => entry.Valid && entry.Record.Name.IndexOf(identitySearch.Trim(), StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    !entry.Valid && Path.GetFileName(entry.Path).IndexOf(identitySearch.Trim(), StringComparison.OrdinalIgnoreCase) >= 0);
-            var ordered = filtered.OrderByDescending(entry => activeIdentity != null && entry.Valid && entry.Record.Id == activeIdentity.Id);
-            ordered = identitySort == "name"
-                ? ordered.ThenBy(entry => entry.Valid ? entry.Record.Name : Path.GetFileName(entry.Path), StringComparer.OrdinalIgnoreCase)
-                : ordered.ThenByDescending(entry => { try { return File.GetLastWriteTimeUtc(entry.Path).Ticks; } catch (Exception) { return 0L; } });
-            var shown = ordered.ToList();
-            if (shown.Count == 0)
-            {
-                SurfaceCard(string.IsNullOrWhiteSpace(identitySearch) ? "YOUR IDENTITY WARDROBE IS EMPTY" : "NO MATCHING IDENTITIES",
-                    string.IsNullOrWhiteSpace(identitySearch) ?
-                    "Configure an appearance, then save it as a complete identity. The first card you create becomes a one-click return point." :
-                    "No local identity name matches the current filter.", Ui.Warning);
-                var create = new FluxButton { Text = "Create first identity", Icon = FluxIcon.Save,
-                    Kind = FluxButtonKind.Primary, Width = 190, Height = 34, Margin = new Padding(0, 0, 0, 12) };
-                create.Click += (s, e) => SaveIdentityAs();
-                workspaceContent.Controls.Add(create);
-                return;
-            }
-
-            int columns = surfaceWidth >= 520 ? 2 : 1;
-            int cardWidth = Math.Max(230, (surfaceWidth - (columns - 1) * 10) / columns);
-            int rows = (shown.Count + columns - 1) / columns;
-            var grid = new TableLayoutPanel { Width = surfaceWidth, Height = rows * 218,
-                ColumnCount = columns, Margin = new Padding(0, 0, 0, 8), BackColor = Ui.Obsidian };
-            for (int c = 0; c < columns; c++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / columns));
-            for (int i = 0; i < shown.Count; i++)
-            {
-                var entry = shown[i];
-                var record = entry.Record;
-                bool valid = entry.Valid;
-                bool active = valid && activeIdentity != null && record.Id == activeIdentity.Id;
-                var missing = valid ? IdentityStore.MissingAssets(root, record) : new List<string>();
-                var missingVoice = valid ? IdentityStore.MissingVoiceAssets(root, record) : new List<string>();
-                var card = new SelectablePanel { Width = cardWidth, Height = 208, Margin = new Padding(0, 0, 9, 9),
-                    BackColor = active ? Ui.CarbonRaised : Ui.Carbon,
-                    Cursor = valid ? Cursors.Hand : Cursors.No,
-                    AccessibleName = valid ? record.Name + " identity" : Path.GetFileName(entry.Path) + " invalid identity" };
-                int imageX = Math.Max(10, (cardWidth - 164) / 2);
-                var picture = new PictureBox { Left = imageX, Top = 9, Width = 164, Height = 104,
-                    SizeMode = PictureBoxSizeMode.Zoom, Image = IdentityPreviewImage(entry), BackColor = Ui.Void };
-                string titleText = valid ? record.Name : Path.GetFileNameWithoutExtension(entry.Path);
-                var title = new Label { Text = titleText, Left = 10, Top = 119, Width = cardWidth - 20, Height = 20,
-                    Font = active ? Ui.BodyStrong : Ui.Body, ForeColor = active ? Ui.Gold : valid ? Ui.Spectral : Ui.Error,
-                    AutoEllipsis = true, UseMnemonic = false, TextAlign = ContentAlignment.MiddleCenter };
-                string detail;
-                if (!valid) detail = "Invalid identity document";
-                else
-                {
-                    string source = string.IsNullOrEmpty(record.AvatarReference) ? "camera-only" : Path.GetFileName(record.AvatarReference);
-                    string makeup = Profiles.GetBool(record.Appearance, "cosmetrix_enabled") ? record.MakeupPreset : "makeup off";
-                    string voice = record.Voice == null ? "visual-only" :
-                        "voice " + Path.GetFileNameWithoutExtension(record.Voice.ModelReference ?? "");
-                    detail = source + "  •  " + makeup + "  •  " + voice;
-                }
-                var meta = new Label { Text = detail, Left = 10, Top = 140, Width = cardWidth - 20, Height = 17,
-                    Font = Ui.Small, ForeColor = valid ? Ui.Muted : Ui.Error, AutoEllipsis = true,
-                    UseMnemonic = false, TextAlign = ContentAlignment.MiddleCenter };
-                string badgeText = active ? "ACTIVE" : !valid ? "INVALID" :
-                    missing.Count != 0 && missingVoice.Count != 0 ? "ASSETS MISSING" :
-                    missing.Count != 0 ? "SOURCE MISSING" : missingVoice.Count != 0 ? "VOICE MISSING" : "READY";
-                Color badgeColor = active ? Ui.Gold : !valid || missing.Count != 0 || missingVoice.Count != 0 ? Ui.Warning : Ui.Cyan;
-                var badge = new Label { Text = badgeText, Left = 10, Top = 158, Width = cardWidth - 20, Height = 16,
-                    Font = Ui.MonoSmall, ForeColor = badgeColor, AutoEllipsis = true, UseMnemonic = false,
-                    TextAlign = ContentAlignment.MiddleCenter };
-                var apply = new FluxButton { Text = "Apply", Kind = FluxButtonKind.Primary,
-                    Left = Math.Max(10, cardWidth / 2 - 76), Top = 176, Width = 72, Height = 25,
-                    Font = Ui.ButtonSmall, Enabled = valid && missing.Count == 0 && missingVoice.Count == 0 && !IdentityOperationInProgress(),
-                    AccessibleName = "Apply " + titleText };
-                var edit = new FluxButton { Text = "Edit", Kind = FluxButtonKind.Secondary,
-                    Left = Math.Max(88, cardWidth / 2 + 4), Top = 176, Width = 72, Height = 25,
-                    Font = Ui.ButtonSmall, Enabled = valid, AccessibleName = "Edit " + titleText };
-                card.Controls.Add(picture);
-                card.Controls.Add(title);
-                card.Controls.Add(meta);
-                card.Controls.Add(badge);
-                if (valid)
-                {
-                    card.Controls.Add(apply);
-                    card.Controls.Add(edit);
-                    var localEntry = entry;
-                    EventHandler choose = (s, e) => ApplyIdentityRecord(localEntry.Record, localEntry.Path, false);
-                    card.Click += choose;
-                    picture.Click += choose;
-                    title.Click += choose;
-                    meta.Click += choose;
-                    badge.Click += choose;
-                    apply.Click += (s, e) => ApplyIdentityRecord(localEntry.Record, localEntry.Path, false);
-                    edit.Click += (s, e) => ShowIdentityEditor(localEntry);
-                    var tooltipMissing = new List<string>(missing);
-                    tooltipMissing.AddRange(missingVoice);
-                    string tooltip = valid ? record.Name + "\r\n" + detail +
-                        (tooltipMissing.Count == 0 ? "" : "\r\nMissing: " + string.Join("; ", tooltipMissing.ToArray())) : entry.Error;
-                    hints.SetToolTip(card, tooltip);
-                    hints.SetToolTip(picture, string.IsNullOrEmpty(record.PreviewReference) ?
-                        "No transformed preview captured yet. Use Edit → Capture transformed preview while live output is active." :
-                        "Captured from real transformed output.");
-                }
-                card.Paint += (s, e) => {
-                    using (var pen = new Pen(active ? Ui.Gold : card.Focused ? Ui.Cyan : Ui.Structure, active ? 1.8f : 1f))
-                        e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
-                };
-                grid.Controls.Add(card, i % columns, i / columns);
-            }
-            workspaceContent.Controls.Add(grid);
-            var summary = new Label { Text = shown.Count + " identit" + (shown.Count == 1 ? "y" : "ies") +
-                "  •  configuration, makeup-only, face-model and full switching latency appear in FLUXSCOPE telemetry after use.",
-                Font = Ui.Small, ForeColor = Ui.Faint, Width = surfaceWidth, Height = 34,
-                Margin = new Padding(0, 0, 0, 10), UseMnemonic = false };
-            workspaceContent.Controls.Add(summary);
-        }
     }
 }

@@ -50,6 +50,27 @@ and nothing here may be represented as legal clearance.
    temporal stability, identity preservation, and memory qualification. Any
    production integration remains blocked until a candidate passes pre-registered
    gates and the owner approves the tradeoff.
+
+   **CHRONOTRIX addition 2026-12-11:** PGTFormer is now documented as the
+   leading *technical* offline temporal-restoration candidate in
+   `chronotrix/PGTFORMER-CANDIDATE.md`, but it is not preselected and is not
+   acquisition-eligible on current evidence. Its implementation is non-commercial
+   only; the Hugging Face checkpoint lacks a separate authoritative weights
+   grant; and VFHQ training-data terms are non-commercial research only with
+   original-owner copyright and derived-data restrictions. Acquiring even the
+   hash-pinned benchmark copy requires the same explicit owner approval as any
+   other successor candidate. Approval would authorize isolated measurement only,
+   never production integration or redistribution.
+
+   **OWNER DECISION 2026-12-11:** the owner explicitly approved acquiring the
+   hash-pinned PGTFormer implementation files and checkpoint solely for isolated
+   local non-commercial benchmarking. The approval is limited to exact pinned
+   bytes in `artifacts/chronotrix/pgtformer-benchmark/`, isolated overlay/runtime
+   work, compatibility smoke tests, and matched-clip measurement. It does not
+   authorize production integration, redistribution, public-core inclusion,
+   commercial use, public claims, or relaxation of the weights/VFHQ rights
+   blockers.
+
 2. **Restoration-absent product behavior** — **RESOLVED 2026-12-09 for the
    public core:** the owner approved transformation without neural restoration
    only as an explicitly labelled degraded SimSwap-only mode. The user must be

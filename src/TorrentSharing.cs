@@ -140,11 +140,6 @@ namespace Fluxform
             if (!state.Enabled || !state.ContinueAfterExit) StopSharingHelper();
         }
 
-        private static long SharingCacheBytes()
-        {
-            return 0;
-        }
-
         private long DirectoryBytes(string path)
         {
             long total = 0;

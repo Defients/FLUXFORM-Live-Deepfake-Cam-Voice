@@ -477,14 +477,24 @@ def run():
     check("zero-opacity stubble byte parity", np.array_equal(zero_opacity_out, off_out),
           "delta %.5f" % diff(zero_opacity_out, off_out))
 
-    # Master-off stubble configuration never executes, returning the exact
-    # input object like every other fully inactive cosmetic state.
-    master_off = cosmetrix.CosmetrixEngine()
-    master_off.configure({"facial_hair_stubble_enabled": True,
+    # Five O'Clock Shadow follows the Refinement master rather than the Makeup
+    # master. With refinement enabled it can execute even while decorative
+    # makeup is off; with refinement disabled it is fully inactive and returns
+    # the exact input object like every other inactive cosmetic state.
+    split_gate = cosmetrix.CosmetrixEngine()
+    split_gate.configure({"cosmetrix_enabled": False, "refinement_enabled": True,
+                          "facial_hair_stubble_enabled": True,
                           "facial_hair_stubble_density": 60, "facial_hair_stubble_opacity": 60})
+    check("stubble runs with makeup master off", split_gate.cosmetic_effective and
+          split_gate.facial_hair_effective and split_gate.execution_active)
+    split_gate.configure({"cosmetrix_enabled": True, "refinement_enabled": False,
+                          "facial_hair_stubble_enabled": True,
+                          "facial_hair_stubble_density": 60, "facial_hair_stubble_opacity": 60})
+    check("stubble follows refinement master off", not split_gate.facial_hair_effective and
+          not split_gate.execution_active)
     exact_input = source.copy()
-    master_off_out = master_off.apply(exact_input, points, True)
-    check("stubble master-off exact-input bypass", master_off_out is exact_input)
+    master_off_out = split_gate.apply(exact_input, points, True)
+    check("stubble refinement-off exact-input bypass", master_off_out is exact_input)
 
     cfg = {"cosmetrix_enabled": True, "complexion_foundation_enabled": True,
            "complexion_blush_enabled": True, "lip_color_enabled": True,

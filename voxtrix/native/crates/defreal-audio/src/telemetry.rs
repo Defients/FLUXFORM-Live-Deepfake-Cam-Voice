@@ -75,6 +75,19 @@ pub struct SharedTelemetry {
     /// touched in RT callbacks after the ready transition (same discipline
     /// as mon_meta).
     pub neural_load_text: std::sync::Mutex<String>,
+    /// ambient passthrough operator enable (mirrored from the conversion link)
+    pub neural_ambient_enabled: AtomicU32,
+    /// 1 while the most recent conversion block passed through unconverted —
+    /// operator-honesty telemetry: raw non-voice audio is on the wire exactly
+    /// when this reads 1
+    pub neural_ambient_open: AtomicU32,
+    /// highest speech probability the ambient gate measured, f32 bits
+    pub neural_ambient_prob: AtomicU32,
+    /// cumulative blocks passed through unconverted
+    pub neural_ambient_passed: AtomicU64,
+    /// cumulative blocks where the whisper-envelope evidence (not the RNNoise
+    /// probability) supplied the voice trigger — the hardening pass firing
+    pub neural_ambient_whisper: AtomicU64,
     in_fill: AtomicF32,   // 0..1 occupancy
     out_fill: AtomicF32,
     resample_ppm: AtomicF32,
@@ -200,6 +213,11 @@ impl SharedTelemetry {
             neural_worker_restarts: AtomicU64::new(0),
             neural_load_step: AtomicU32::new(0),
             neural_load_text: std::sync::Mutex::new(String::new()),
+            neural_ambient_enabled: AtomicU32::new(0),
+            neural_ambient_open: AtomicU32::new(0),
+            neural_ambient_prob: AtomicU32::new(0),
+            neural_ambient_passed: AtomicU64::new(0),
+            neural_ambient_whisper: AtomicU64::new(0),
             input_blocks: AtomicU64::new(0),
             output_blocks: AtomicU64::new(0),
             in_fill: AtomicF32(AtomicU64::new(0)),
@@ -379,6 +397,18 @@ impl SharedTelemetry {
         self.neural_infer_us.store(infer_us, Ordering::Relaxed);
         self.neural_blocks.store(blocks, Ordering::Relaxed);
         self.neural_underruns.store(underruns, Ordering::Relaxed);
+    }
+
+    /// Ambient-passthrough gate state, mirrored from the conversion link each
+    /// tick. Separate from publish_neural because the gate runs per conversion
+    /// block while the pump publishes per tick — the latest values are always
+    /// honest, never fabricated.
+    pub fn publish_neural_ambient(&self, enabled: bool, open: bool, prob: f32, passed: u64, whisper: u64) {
+        self.neural_ambient_enabled.store(enabled as u32, Ordering::Relaxed);
+        self.neural_ambient_open.store(open as u32, Ordering::Relaxed);
+        self.neural_ambient_prob.store(prob.to_bits(), Ordering::Relaxed);
+        self.neural_ambient_passed.store(passed, Ordering::Relaxed);
+        self.neural_ambient_whisper.store(whisper, Ordering::Relaxed);
     }
 
     pub fn snapshot(&self, error: Option<String>) -> TelemetrySnapshot {

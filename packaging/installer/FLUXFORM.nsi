@@ -10,13 +10,13 @@ Unicode true
 !endif
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "1.0.5"
+  !define PRODUCT_VERSION "2.0.0-rc.1"
 !endif
 !ifndef INSTALLER_VERSION
-  !define INSTALLER_VERSION "1.0.5.0"
+  !define INSTALLER_VERSION "2.0.0.0"
 !endif
 !ifndef MANIFEST_URL
-  !define MANIFEST_URL "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v1.0.5/fluxform-acquisition-manifest.json"
+  !define MANIFEST_URL "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0-rc.1/fluxform-acquisition-manifest.json"
 !endif
 !ifndef ACQUISITION_EXE
   !define ACQUISITION_EXE "..\..\dist\installer\FLUXFORM.Acquisition.exe"
@@ -40,6 +40,8 @@ UninstallIcon "${BRAND_ICON}"
 
 !define MUI_ICON "${BRAND_ICON}"
 !define MUI_UNICON "${BRAND_ICON}"
+!define MUI_WELCOMEPAGE_TITLE "Set up FLUXFORM"
+!define MUI_WELCOMEPAGE_TEXT "Build identities and send a clean video feed to OBS. Choose optional voice conversion and virtual camera support on the next page.$\r$\n$\r$\nVisual models and restoration components are separate. Render Studio downloads about 53 MiB directly from Python.org and PyPI.$\r$\n$\r$\nClose FLUXFORM before continuing."
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\app\FLUXFORM.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Launch FLUXFORM"
@@ -61,11 +63,14 @@ Page custom SharingPageCreate SharingPageLeave
 VIProductVersion "${INSTALLER_VERSION}"
 VIAddVersionKey /LANG=1033 "ProductName" "FLUXFORM"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${PRODUCT_VERSION}"
+VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright Deffy Pyah Urz"
 VIAddVersionKey /LANG=1033 "CompanyName" "Deffy Pyah Urz"
 VIAddVersionKey /LANG=1033 "FileDescription" "FLUXFORM bootstrap installer"
 VIAddVersionKey /LANG=1033 "FileVersion" "${INSTALLER_VERSION}"
 
 Var voiceArg
+Var renderArg
+Var vcamArg
 Var modeArg
 Var cmd
 Var sharingPolicyArgs
@@ -195,7 +200,13 @@ Function SharingPageLeave
   ${EndIf}
 FunctionEnd
 
-Section "VOXTRIX voice conversion add-on" SEC_VOICE
+Section "Voice conversion (optional)" SEC_VOICE
+SectionEnd
+
+Section "Render Studio (local video exports)" SEC_RENDER
+SectionEnd
+
+Section "Virtual camera (Windows 11)" SEC_VCAM
 SectionEnd
 
 Section "FLUXFORM core (required)" SEC_CORE
@@ -214,13 +225,26 @@ Section "FLUXFORM core (required)" SEC_CORE
     StrCpy $voiceArg "--select voice"
   ${EndIf}
 
+  SectionGetFlags ${SEC_RENDER} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  StrCpy $renderArg "--render-policy off"
+  ${If} $0 <> 0
+    StrCpy $renderArg "--render-policy on"
+  ${EndIf}
+  SectionGetFlags ${SEC_VCAM} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  StrCpy $vcamArg "--skip vcam"
+  ${If} $0 <> 0
+    StrCpy $vcamArg "--select vcam"
+  ${EndIf}
+
   ${If} ${Silent}
     StrCpy $modeArg "--quiet"
   ${Else}
     StrCpy $modeArg "--progress-ui"
   ${EndIf}
 
-  StrCpy $cmd '"$INSTDIR\FLUXFORM.Acquisition.exe" --manifest "${MANIFEST_URL}" --install-root "$INSTDIR" --result-json "$INSTDIR\install-result.json" --log "$INSTDIR\install.log" $modeArg $voiceArg $sharingPolicyArgs'
+  StrCpy $cmd '"$INSTDIR\FLUXFORM.Acquisition.exe" --manifest "${MANIFEST_URL}" --install-root "$INSTDIR" --result-json "$INSTDIR\install-result.json" --log "$INSTDIR\install.log" $modeArg $voiceArg $vcamArg $renderArg $sharingPolicyArgs'
   DetailPrint "Starting verified release acquisition"
   ExecWait $cmd $1
 
@@ -260,10 +284,17 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_VOICE} "Optional local VOXTRIX voice conversion runtime. Adds a large multi-GiB download; FLUXFORM video remains usable without it."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_RENDER} "Downloads verified Python, PyAV with FFmpeg and NumPy from Python.org and PyPI. AI models are separate."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_VCAM} "Optional Virtual camera (Windows 11) driver (~300 KiB). Registers a Windows camera device carrying the verified-or-black program output only while FLUXFORM runs. Selected by default — uncheck to skip."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "Required FLUXFORM portable core. The small bootstrap installer downloads, verifies, and installs the release payload."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
+  IfFileExists "$INSTDIR\app\vcam\Uninstall-Vcam.ps1" vcam_uninstall_present vcam_uninstall_done
+  vcam_uninstall_present:
+    DetailPrint "Unregistering FLUXFORM Camera driver"
+    ExecWait 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\app\vcam\Uninstall-Vcam.ps1"'
+  vcam_uninstall_done:
   IfFileExists "$INSTDIR\FLUXFORM.Acquisition.exe" run_engine_uninstall skip_engine_uninstall
   run_engine_uninstall:
     StrCpy $cmd '"$INSTDIR\FLUXFORM.Acquisition.exe" --uninstall --install-root "$INSTDIR" --result-json "$INSTDIR\uninstall-result.json" --log "$INSTDIR\uninstall.log" --quiet'

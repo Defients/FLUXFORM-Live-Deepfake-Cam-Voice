@@ -1,0 +1,104 @@
+{
+  "schema": 1,
+  "scope": "Windows x64 local development",
+  "distribution_verdict": "blocked",
+  "components": [
+    {
+      "artifact": "av-16.1.0-cp312-cp312-win_amd64.whl",
+      "source": "https://pypi.org/project/av/16.1.0/",
+      "sha256": "f49243b1d27c91cd8c66fdba90a674e344eb8eb917264f36117bf2b6879118fd",
+      "license_evidence": "Wheel METADATA and LICENSE.txt identify the Python wrapper as BSD-3-Clause. Its bundled native libraries require a separate audit.",
+      "disposition": "local development only"
+    },
+    {
+      "artifact": "FFmpeg and decoder/encoder DLL closure in the pinned PyAV wheel",
+      "source": "https://ffmpeg.org/legal.html",
+      "sha256_scope": "included in the pinned PyAV wheel",
+      "license_evidence": "avcodec_license() reports LGPL version 3 or later. Its configuration names libx264 and libx265. Verify exact linked dependency versions and notices, sources, and redistribution obligations before considering a package.",
+      "disposition": "distribution blocked pending audit of the complete wheel closure"
+    },
+    {
+      "artifact": "numpy-2.2.6-cp312-cp312-win_amd64.whl",
+      "source": "https://pypi.org/project/numpy/2.2.6/",
+      "sha256": "c1f9540be57940698ed329904db803cf7a402f3fc200bfe599334c9bd84a40b2",
+      "license_evidence": "NumPy source and bundled numerical libraries carry separate notices. Audit the wheel's complete notices for packaging.",
+      "disposition": "local development only"
+    },
+    {
+      "artifact": "Existing SimSwap, ArcFace, and parsing weights",
+      "source": "engine/dependencies.py and COMMERCIALIX_SBOM.json",
+      "sha256_scope": "installation-specific job snapshot pins all three visual dependencies",
+      "disposition": "existing private visual runtime only. Inherited public export rules apply"
+    },
+    {
+      "artifact": "GPEN and RetinaFace weights",
+      "source": "packaging/release_inventory.py and COMMERCIALIX_SBOM.json",
+      "disposition": "GPEN is explicitly disabled for the offline Transform adapter. No checkpoint included"
+    },
+    {
+      "artifact": "CodeFormer reference",
+      "source": "https://github.com/sczhou/CodeFormer/blob/master/LICENSE",
+      "license_evidence": "S-Lab License 1.0, qualifying non-commercial terms, commercial permission required",
+      "disposition": "not acquired or admitted"
+    },
+    {
+      "artifact": "PGTFormer candidate",
+      "source": "https://github.com/kepengxu/PGTFormer",
+      "reviewed_commit": "e78a26cd463182f4a5aa96b8681110da8615d44d",
+      "reviewed_tree": "a91c093bfb9119bc6791520954146ca7da213deb",
+      "license_sha256": "ee22939638676a11463b06884aba334302562a8d3b5185b924d4f2443f353576",
+      "weights_source": "https://huggingface.co/kepeng/pgtformer-base",
+      "weights_revision": "bc0b7e3ff10cfa0f2f335f5256919de20fe2b29d",
+      "weights_sha256": "37f9a42b9e35e0ccb89016ca6cea6728a7bf783e70b99e886ac52bb37c6855f3",
+      "weights_bytes": 521861436,
+      "license_evidence": "BSD-style implementation license limited to non-commercial redistribution/use; commercial use requires Xidian University/contributor permission. Hugging Face supplies no separate authoritative weights license. Training used VFHQ, whose project terms are non-commercial research only, preserve original video-owner copyright, and restrict exploitation of derived data. CodeFormer/BasicSR/Kakao Brain/VQFR file provenance and Python/native dependency obligations remain unaudited.",
+      "review_document": "chronotrix/PGTFORMER-CANDIDATE.md",
+      "dependency_lock_metadata": "chronotrix/pgtformer-py38-dependency-lock.json",
+      "disposition": "isolated local non-commercial benchmark copy acquired under explicit owner approval; production, redistribution, public-core, and commercial use blocked",
+      "acquisition_evidence": "artifacts/chronotrix/pgtformer-benchmark/acquisition.json",
+      "overlay_installation_evidence": "artifacts/chronotrix/pgtformer-benchmark/overlay/installation.json",
+      "smoke_evidence": "artifacts/chronotrix/pgtformer-benchmark/evidence/pgtformer-smoke.json",
+      "matched_benchmark_evidence": "artifacts/chronotrix/pgtformer-benchmark/evidence/matched-clips/run-20261211T213716Z/pgtformer-matched-benchmark.json",
+      "benchmark_outcome": "exact local execution succeeded, but synthetic reference fidelity did not improve in any case and materially worsened in five, ArcFace-proxy means fell in five of six cases, low-light error was not corrected, and throughput was about one crop-frame/s; not adopted"
+    },
+    {
+      "artifact": "SVFR candidate",
+      "source": "https://github.com/wangzhiyaoo/SVFR#license",
+      "license_evidence": "MIT implementation, non-commercial research-only provided pretrained models",
+      "disposition": "not acquired or admitted"
+    },
+    {
+      "artifact": "BasicVSR++ candidate",
+      "source": "https://github.com/ckkelvinchan/BasicVSR_PlusPlus/blob/master/LICENSE",
+      "license_evidence": "Repository Apache-2.0 terms, exact checkpoint and training artifact rights unverified",
+      "disposition": "not acquired or admitted"
+    },
+    {
+      "artifact": "Hyper-Realistic Restyle Python overlay (diffusers 0.39.0, transformers 4.57.6, accelerate 1.10.1, huggingface-hub 0.36.2, Pillow 12.3.0, opencv-python-headless 4.12.0.88, safetensors 0.8.0, sentencepiece 0.2.3, tokenizers 0.22.2, fal-client 1.0.3 and transitive dependencies)",
+      "source": "PyPI package indexes; installed only into artifacts/chronotrix/dev-deps for local development",
+      "sha256_scope": "not yet hash-locked as a complete overlay; torch 2.7.1+cu128 is supplied by the existing development runtime, not copied into the overlay",
+      "license_evidence": "package licenses not yet audited as a complete redistribution closure",
+      "disposition": "local development only; not copied into release payloads and distribution remains blocked"
+    },
+    {
+      "artifact": "Wan-AI/Wan2.1-VACE-1.3B-diffusers",
+      "source": "https://huggingface.co/Wan-AI/Wan2.1-VACE-1.3B-diffusers",
+      "reviewed_revision": "ec4d2cb062b548996b179d493fdd05340de702a1",
+      "license_evidence": "Apache-2.0 upstream model license; license copy acquired as LICENSE.upstream.txt beside the user-local model",
+      "disposition": "explicit user-acquired local model under %LOCALAPPDATA%/FLUXFORM/chronotrix/restyle-models; never shipped in application artifacts"
+    },
+    {
+      "artifact": "depth-anything/Depth-Anything-V2-Small-hf",
+      "source": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf",
+      "reviewed_revision": "5426e4f0f36572d16453bbda7a8389317b1bef99",
+      "license_evidence": "Apache-2.0 upstream model license",
+      "disposition": "explicit user-acquired local model for optional depth control; never shipped in application artifacts"
+    },
+    {
+      "artifact": "fal.ai ltx-2.3-quality/render-to-real optional cloud endpoint",
+      "source": "https://fal.ai/models/fal-ai/ltx-2.3-quality/render-to-real/api",
+      "license_evidence": "hosted commercial provider terms; no model artifact acquired or redistributed",
+      "disposition": "disabled unless the user configures FAL_KEY and explicitly authorizes video upload plus per-job charges for that job; no silent fallback"
+    }
+  ]
+}

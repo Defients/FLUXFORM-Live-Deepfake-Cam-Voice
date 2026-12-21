@@ -29,6 +29,7 @@ from dot.simswap.util.crease_smooth import (
     smooth_swapped_creases,
     smooth_target_creases,
 )
+from dot.simswap.util.witness import expression_amplitudes, ema, prepare_arcface_input
 from dot.stabilize import GeometryStabilizer
 from dot.color_match import match_color
 
@@ -118,6 +119,32 @@ class SimswapOption(ModelOption):
         self.philtrix_enabled = True
         self.liptrix_enabled = True
         self.crease_enabled = True
+        # FLUX//WITNESS observe-only instrumentation. None of this state ever
+        # alters a frame, a provenance bit or a publish decision; it exists so
+        # telemetry can report what the pipeline already computes.
+        # VERIDRIX: cosine similarity of the final swapped crop against the
+        # stored source embedding, sampled every witness_cadence frames.
+        self.witness_cadence = 8
+        self._witness_similarity = None
+        self._witness_similarity_ema = None
+        self._witness_samples = 0
+        self._witness_errors = 0
+        # KINETIC (measurement only): similarity-invariant expression ratios
+        # of the input mesh every frame, and of the swapped-crop mesh when
+        # the midline refinement path already detects one.
+        self._expr_input = {"mouth_open": None, "eye_open": None, "brow_raise": None}
+        self._expr_input_ema = {"mouth_open": None, "eye_open": None, "brow_raise": None}
+        self._expr_input_samples = 0
+        self._expr_output = {"mouth_open": None, "eye_open": None, "brow_raise": None}
+        self._expr_output_ema = {"mouth_open": None, "eye_open": None, "brow_raise": None}
+        self._expr_output_samples = 0
+        # HALO: magnitude of the correction the geometry stabilizer applies,
+        # in crop-matrix units (translation column and linear part).
+        self._strain_t_last = None
+        self._strain_t_ema = None
+        self._strain_t_max = None
+        self._strain_l_last = None
+        self._strain_l_ema = None
         self.gpen_enabled = True
         # PHILTRIX. All zero reproduces the pre-philtrum crop. Overwritten
         # by PipelineSettings. Width is signed.
@@ -469,6 +496,59 @@ class SimswapOption(ModelOption):
         source_image = source_image.detach()
         source_image = source_image / source_image.norm(dim=1, keepdim=True).clamp_min(1e-12)
         self.source_image = source_image
+        # VERIDRIX observe-only: a new identity means a new comparison target;
+        # the EMA must never blend evidence across identities.
+        self._witness_similarity = None
+        self._witness_similarity_ema = None
+        self._witness_samples = 0
+
+    def _witness_embed(self, swap_tensor):
+        """Observe-only VERIDRIX sample: embed the final swapped crop with the
+        already-resident ArcFace network and compare it with the stored source
+        embedding.  Measurement state only — the frame is never altered, and
+        a failure here must never cost a verified frame, so errors are counted
+        rather than raised."""
+        source = getattr(self, "source_image", None)
+        if source is None:
+            return
+        try:
+            with torch.inference_mode():
+                x = prepare_arcface_input(swap_tensor)
+                if x.device != source.device:
+                    x = x.to(source.device)
+                emb = self.model.netArc(x)
+                emb = emb / emb.norm(dim=1, keepdim=True).clamp_min(1e-12)
+                sim = float((emb * source).sum().clamp(-1.0, 1.0).item())
+        except Exception:
+            self._witness_errors += 1
+            scope = getattr(self, "fluxscope", None)
+            if scope is not None:
+                scope.count["witness_errors"] += 1
+            return
+        if not np.isfinite(sim):
+            return
+        self._witness_similarity = sim
+        self._witness_similarity_ema = ema(self._witness_similarity_ema, sim)
+        self._witness_samples += 1
+
+    def _expression_update(self, side, pts):
+        """Fold one mesh into the observe-only KINETIC amplitude series.
+        `side` is "input" (camera mesh) or "output" (swapped-crop mesh).
+        Arithmetic on landmarks already computed; never triggers detection."""
+        amp = expression_amplitudes(pts)
+        last = getattr(self, "_expr_" + side, None)
+        emas = getattr(self, "_expr_" + side + "_ema", None)
+        if last is None or emas is None:
+            return
+        for key in ("mouth_open", "eye_open", "brow_raise"):
+            value = amp.get(key)
+            if value is not None:
+                last[key] = value
+                emas[key] = ema(emas.get(key), value)
+        if side == "input":
+            self._expr_input_samples += 1
+        else:
+            self._expr_output_samples += 1
 
     def process_image(self, image: np.array, **kwargs) -> np.array:
         """Main process of simswap method. There are 3 main steps:
@@ -575,8 +655,25 @@ class SimswapOption(ModelOption):
                 else:
                     mat = np.asarray(mat, dtype=np.float32)
                     if self._stab is not None:
+                        raw_mat = mat
                         mat = self._stab.stabilize(fi, mat, t_now,
                                                    face_size=float(self.crop_size))
+                        # HALO observe-only: how far the stabilizer pulled this
+                        # matrix, split into translation (crop pixels) and the
+                        # linear part.  Large strain during legitimate fast
+                        # motion is expected — this is a trend signal, never
+                        # a hold or publish input.
+                        if fi == 0:
+                            delta = mat.astype(np.float64) - raw_mat.astype(np.float64)
+                            strain_t = float(np.max(np.abs(delta[:, 2])))
+                            strain_l = float(np.mean(np.abs(delta[:, :2])))
+                            if np.isfinite(strain_t) and np.isfinite(strain_l):
+                                self._strain_t_last = strain_t
+                                self._strain_t_ema = ema(self._strain_t_ema, strain_t)
+                                self._strain_t_max = (strain_t if self._strain_t_max is None
+                                                      else max(self._strain_t_max, strain_t))
+                                self._strain_l_last = strain_l
+                                self._strain_l_ema = ema(self._strain_l_ema, strain_l)
                     crop = cv2.warpAffine(image, mat, (self.crop_size, self.crop_size),
                                           borderValue=0.0)
                 stab_mat_list.append(mat)
@@ -590,6 +687,11 @@ class SimswapOption(ModelOption):
             # first face's landmarks are cached by detect_model; later faces
             # fall back to the canonical template inside crease_smooth.
             full_lm = self.detect_model.get_last_full_landmarks()
+            # KINETIC observe-only (input side): expression amplitude of the
+            # camera mesh that drives this frame.  Arithmetic on landmarks
+            # already in memory; no detection is ever triggered for this.
+            if full_lm is not None and not preview_warmup:
+                self._expression_update("input", full_lm)
             for face_idx, frame_align_crop in enumerate(frame_align_crop_list):
                 if use_ahead and face_idx == 0:
                     # crop upload, pre-crease and the swap dispatch already ran
@@ -635,6 +737,14 @@ class SimswapOption(ModelOption):
                     self._consumed_ahead_gpen = None
                 swap_result = self._refine_swapped_crop(swap_result, frame_align_crop, lm_crop, face_idx)
                 self._consumed_ahead_gpen = None
+                # VERIDRIX observe-only: embed the finished crop on a cadence
+                # and compare with the stored source embedding.  The warmup
+                # frame processes the avatar itself and would report a
+                # trivially perfect score, so it is excluded.  Telemetry only;
+                # publish behavior is untouched.
+                if (face_idx == 0 and not preview_warmup and self.witness_cadence > 0
+                        and self._frame_idx % self.witness_cadence == 0):
+                    run_stage(scope, "veridrix_embed", self._witness_embed, swap_result)
                 swap_result_list.append(swap_result)
                 frame_align_crop_tenor_list.append(frame_align_crop_tenor)
 
@@ -1067,6 +1177,14 @@ class SimswapOption(ModelOption):
             bgr, strength=midline_strength, face_idx=face_idx,
             philtrum=philtrum, lip=lip, **options,
         )
+        # KINETIC observe-only (output side): the mesh just detected on the
+        # pre-warp swapped crop answers "did the generator flatten the
+        # expression" independently of the post-warps.  No output measurement
+        # exists when this refinement path is off; telemetry stays null.
+        if face_idx == 0:
+            out_pts = (getattr(self._midline_aligner, "_last_pts", None) or {}).get(face_idx)
+            if out_pts is not None:
+                self._expression_update("output", out_pts)
         if eye_only and bgr is original:
             return swap_tensor
         self._philtrum_debug_view = philtrum.debug_view

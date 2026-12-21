@@ -6,7 +6,11 @@ use windows_sys::Win32::System::Memory::{CreateFileMappingW, MapViewOfFile, Unma
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 
 pub const MAGIC: u32 = 0x5056_4352;
-pub const PROTOCOL_VERSION: u32 = 1;
+/// Version 2 adds the per-block ambient-passthrough decision flag at offset
+/// 52. The check is strict equality on both sides, so host and worker always
+/// agree on whether raw non-voice audio may ever appear in the output — a
+/// half-deployed pair can never silently disagree about that semantic.
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const HEADER_BYTES: usize = 4096;
 pub const MAX_FRAMES: usize = 131072;
 pub const MAP_BYTES: usize = HEADER_BYTES + MAX_FRAMES * 4 * 2;
@@ -17,6 +21,13 @@ pub const STATUS_TEXT_BYTES: usize = 512;
 pub const STATUS_LOADING: i32 = 2;
 pub const STATUS_READY: i32 = 3;
 pub const STATUS_STOP: i32 = -2;
+/// Per-block ambient-passthrough decision (u32, protocol v2): 1 means the
+/// host-side classifier proved this block voice-free AND the operator enabled
+/// ambient passthrough, so the worker may substitute the input block for the
+/// conversion output. 0 means convert normally. The flag lives in the wire
+/// gap between the threshold float (ends at 52) and the inference-time
+/// telemetry float (56).
+pub const AMBIENT_OFFSET: usize = 52;
 /// Worker liveness counter (u32) in the reserved header region: the voice
 /// parameter block ends at offset 68 and the status text begins at 128, so
 /// 68..127 is unused wire space. Workers that write it tick once per second;

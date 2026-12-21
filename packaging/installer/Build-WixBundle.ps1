@@ -73,7 +73,13 @@ foreach ($asset in Get-ChildItem -LiteralPath $assetDir -File) {
 $cscArgs = @('/nologo','/target:library',"/out:$bootstrapperDll",'/reference:System.dll','/reference:System.Core.dll','/reference:System.Drawing.dll','/reference:System.Windows.Forms.dll','/reference:System.Web.Extensions.dll','/reference:System.Management.dll',"/reference:$bootstrapperCore") + $resourceArgs + @($bootstrapperSource)
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) { throw 'Managed bootstrapper compilation failed.' }
-$candleArgs = @('-nologo', '-ext', 'WixBalExtension', '-ext', 'WixUtilExtension', "-dVersion=$Version", "-dManifestUrl=$ManifestUrl", "-dAcquisitionExe=$acquisition", "-dIcon=$icon", "-dLogo=$logo", "-dBootstrapperDll=$bootstrapperDll", "-dBootstrapperConfig=$bootstrapperConfig", "-dSeederRuntime=$seederRuntime", '-out', $obj, $wxs)
+$burnVersion = ($Version -split '-')[0]
+if ($Version -match '^([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([0-9]+)$') {
+    $burnVersion = $Matches[1] + '.' + $Matches[2]
+} elseif ($Version -eq '2.0.0') { $burnVersion = '2.0.0.65535' }
+$installedCheck = 'FluxformInstalledVersion >= v' + $burnVersion
+if ($Version -match '-rc[.]') { $installedCheck = 'FluxformInstalledVersion = \"' + $Version + '\"' }
+$candleArgs = @('-nologo', '-ext', 'WixBalExtension', '-ext', 'WixUtilExtension', "-dVersion=$burnVersion", "-dInstalledVersionCheck=$installedCheck", "-dManifestUrl=$ManifestUrl", "-dAcquisitionExe=$acquisition", "-dIcon=$icon", "-dLogo=$logo", "-dBootstrapperDll=$bootstrapperDll", "-dBootstrapperConfig=$bootstrapperConfig", "-dSeederRuntime=$seederRuntime", '-out', $obj, $wxs)
 & $candle @candleArgs
 if ($LASTEXITCODE -ne 0) { throw 'candle failed.' }
 $lightArgs = @('-nologo', '-ext', 'WixBalExtension', '-ext', 'WixUtilExtension', '-out', $output, $obj)

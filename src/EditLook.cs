@@ -22,7 +22,6 @@ namespace Fluxform
         private StatusChip editDirty;
         private string refinementRegion = "Face shape";
         private bool refinementAllOpen;
-        private bool restoreRefinementSearchFocus;
 
         private sealed class RegionPresetSpec
         {
@@ -45,7 +44,7 @@ namespace Fluxform
             new RegionSpec { Name = "Face shape", Focus = "Appearance", Detail = "Jaw, chin and forehead proportions.",
                 Ids = new[] { "jaw_width", "jaw_taper", "chin_length", "chin_width", "forehead" },
                 SwitchIds = new[] { "neotrix_enabled", "refinement_enabled", "midline_enabled" },
-                Presets = new[] { new RegionPresetSpec("neotrix", "Face shape preset") } },
+                Presets = new[] { new RegionPresetSpec("neotrix_face", "Face shape preset") } },
             new RegionSpec { Name = "Eyes", Focus = "Eyes", Detail = "Eye size, spacing and brow shape.",
                 Ids = new[] { "eye_width", "eye_height", "eye_spacing", "eyebrow_geometry", "eye_fx_iris_size" },
                 SwitchIds = new[] { "oculatrix_enabled" },
@@ -53,7 +52,7 @@ namespace Fluxform
             new RegionSpec { Name = "Nose", Focus = "Appearance", Detail = "Nose and midface structure.",
                 Ids = new[] { "nose_width", "nose_length", "midface_compression", "cheek_volume" },
                 SwitchIds = new[] { "neotrix_enabled" },
-                Presets = new[] { new RegionPresetSpec("neotrix", "Nose preset") } },
+                Presets = new[] { new RegionPresetSpec("neotrix_nose", "Nose preset") } },
             new RegionSpec { Name = "Lips", Focus = "Lips", Detail = "Lip width, fullness and corners.",
                 Ids = new[] { "lip_width", "lip_upper_fullness", "lip_lower_fullness", "lip_corner_lift", "philtrum_shorten" },
                 SwitchIds = new[] { "liptrix_enabled", "philtrix_enabled", "crease_enabled" },
@@ -61,7 +60,7 @@ namespace Fluxform
                     new RegionPresetSpec("liptrix", "Lip preset"),
                     new RegionPresetSpec("philtrix", "Philtrum preset") } },
             new RegionSpec { Name = "Skin", Focus = "Skin", Detail = "Tone, evenness and face restoration.",
-                Ids = new[] { "look_brightness", "look_uniformity", "look_warmth", "look_redness", "gpen_strength" },
+                Ids = new[] { "look_brightness", "look_uniformity", "look_warmth", "look_redness", "gpen_strength", "facial_hair_stubble_enabled" },
                 SwitchIds = new[] { "gpen_enabled" },
                 Presets = new[] {
                     new RegionPresetSpec("fluxshadow", "Shadow preset"),
@@ -73,6 +72,8 @@ namespace Fluxform
             switch (group)
             {
                 case "neotrix":
+                case "neotrix_face":
+                case "neotrix_nose":
                     return Registry.Subsystem("neotrix_geometry")
                         .Concat(Registry.Subsystem("neotrix_complexion"))
                         .Select(Registry.Get).ToArray();
@@ -174,7 +175,7 @@ namespace Fluxform
                 Profiles.Set(geometry, p.Id, values.ContainsKey(p.Id) ? values[p.Id] : p.Neutral);
             if (name != "off" && name != "neutral")
             {
-                string enableKey = group == "neotrix" ? "neotrix_enabled" :
+                string enableKey = group == "neotrix" || group == "neotrix_face" || group == "neotrix_nose" ? "neotrix_enabled" :
                     group == "ocular" ? "oculatrix_enabled" :
                     group == "philtrix" ? "philtrix_enabled" :
                     group == "liptrix" ? "liptrix_enabled" : null;
@@ -223,7 +224,7 @@ namespace Fluxform
         private void BuildEditChrome()
         {
             editHeader = new Panel { BackColor = Ui.Void };
-            editBack = new FluxButton { Text = "Studio", Icon = FluxIcon.Back, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
+            editBack = new FluxButton { ReturnGlow = true, Text = "Studio", Icon = FluxIcon.Back, Kind = FluxButtonKind.Ghost, BackColor = Ui.Void,
                 TextAlignCenteredWithIcon = true, AccessibleName = "Back to Studio (Esc)" };
             editBack.Click += (s, e) => Navigate("Studio");
             hints.SetToolTip(editBack, "Return to the Studio overview (Esc). Edits are kept.");
@@ -232,7 +233,7 @@ namespace Fluxform
                 new PrismTabs.Item { Text = EditFace, Icon = FluxIcon.Camera, Description = "The face image used for transformation" },
                 new PrismTabs.Item { Text = EditRefinement, Icon = FluxIcon.Refinement, Description = "Face shape, eyes, nose, lips and skin" },
                 new PrismTabs.Item { Text = EditMakeup, Icon = FluxIcon.Makeup, Description = "Makeup presets, colors and features" },
-                new PrismTabs.Item { Text = "Lighting", Icon = FluxIcon.Wave, Description = "HYBRATRIX software lighting for the finished frame" });
+                new PrismTabs.Item { Text = "Lighting", Icon = FluxIcon.Sun, Description = "Software lighting for the finished frame" });
             editTabs.SelectedIndexChanged += (s, e) => Navigate(EditorPage(editTabs.SelectedText));
             editViewToggle = new FluxButton { Text = "Preview", Icon = FluxIcon.Camera, Kind = FluxButtonKind.Secondary, BackColor = Ui.Void,
                 TextAlignCenteredWithIcon = true, Visible = false, AccessibleName = "Show preview" };
@@ -246,7 +247,7 @@ namespace Fluxform
                 TextRenderer.DrawText(e.Graphics, "Edit look  ›  ", Prism.Tab, new Rectangle(x, 0, Ui.S(110), editHeader.Height), Ui.Muted,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                 int w = TextRenderer.MeasureText("Edit look  ›  ", Prism.Tab).Width;
-                TextRenderer.DrawText(e.Graphics, editor ?? "", Prism.TabStrong, new Rectangle(x + w, 0, Ui.S(160), editHeader.Height), Ui.Gold,
+                TextRenderer.DrawText(e.Graphics, editor == EditHybratrix ? "Lighting" : editor ?? "", Prism.TabStrong, new Rectangle(x + w, 0, Ui.S(160), editHeader.Height), Ui.Gold,
                     TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
             };
             body.Controls.Add(editHeader);
@@ -263,7 +264,7 @@ namespace Fluxform
             resetButton = new FluxButton { Text = "Reset", Icon = FluxIcon.Reset, Kind = FluxButtonKind.Ghost, BackColor = EditActionSurface(),
                 TextAlignCenteredWithIcon = true, AccessibleName = "Reset options" };
             resetButton.Click += (s, e) => ShowResetMenu();
-            hints.SetToolTip(resetButton, "Choose what to reset: this region, all refinement, or makeup. Every reset can be undone.");
+            hints.SetToolTip(resetButton, "Reset this region, all refinements or makeup. You can undo each reset.");
             editDirty = new StatusChip { BackColor = Prism.Panel, Font = Ui.Small, Framed = true, AccessibleName = "Appearance edit state" };
             saveIdentityButton = new FluxButton { Text = "Save identity", Icon = FluxIcon.Save, Kind = FluxButtonKind.Outline,
                 BackColor = Prism.Panel, Font = Prism.Tab, TextAlignCenteredWithIcon = true, AccessibleName = "Save identity" };
@@ -366,9 +367,9 @@ namespace Fluxform
                 "Current look is not saved as an identity" :
                 Dirty ? "Unsaved edits to identity " + activeIdentity.Name : "Identity " + activeIdentity.Name + " is saved";
             hints.SetToolTip(editDirty, activeIdentity == null ?
-                "This look is not an identity yet. Save as new identity stores the face source, refinement, makeup and optional voice." :
+                "Save as new identity keeps your face source, refinements, makeup and optional voice." :
                 Dirty ? "These edits are not written to the identity yet. Save identity updates " + activeIdentity.Name + " in place." :
-                "The current appearance matches the saved identity. New identity stores a separate copy.");
+                "Saved. Choose New identity to make a copy.");
             saveIdentityButton.Text = activeIdentity != null && Dirty ? "Save identity" : "New identity";
             saveIdentityButton.AccessibleName = activeIdentity != null && Dirty ?
                 "Save identity " + activeIdentity.Name : "Save as new identity";
@@ -408,6 +409,13 @@ namespace Fluxform
             var makeup = new ToolStripMenuItem("Reset makeup…");
             makeup.Click += (s, e) => ResetCosmetrix();
             menu.Items.Add(makeup);
+            if (editor == EditMakeup)
+            {
+                var pipeline = Registry.ForGroup("Appearance", "Makeup").ToArray();
+                var item = new ToolStripMenuItem("Reset makeup and Identity Swap switches") { Enabled = ModifiedIn(pipeline) != 0 };
+                item.Click += (s, e) => ResetParameterGroup(pipeline);
+                menu.Items.Add(item);
+            }
             if (activeIdentity != null)
             {
                 menu.Items.Add(new ToolStripSeparator());
@@ -443,6 +451,87 @@ namespace Fluxform
         }
 
         // ---------------- shared inspector pieces ----------------
+
+        private event Action LookEdited;
+        private void ObserveLookEdits(Control owner, Action update)
+        {
+            LookEdited += update;
+            owner.Disposed += delegate { LookEdited -= update; };
+        }
+
+        // Shared inspector hierarchy. The status stays aligned to the far edge
+        // while the divider absorbs changes in width.
+        private Label LookHeading(string title, FluxIcon icon, string detail = "", string masterId = null)
+        {
+            var row = new FluxPanel { Width = RowWidth, Height = Ui.S(40), Tag = "reflow_row",
+                BackColor = Prism.Panel, Margin = new Padding(0, Ui.S(4), 0, Ui.S(4)), AccessibleName = title };
+            var status = new Label { Text = detail, AutoEllipsis = true, Font = Ui.SmallStrong,
+                ForeColor = Ui.Muted, TextAlign = ContentAlignment.MiddleRight, UseMnemonic = false };
+            Control master = masterId == null ? null : BuildBoolParam(Registry.Get(masterId), true, true);
+            if (master != null)
+            {
+                row.Controls.Add(master);
+                if (editor == EditMakeup) SpectrixAttachParameter(master, masterId);
+            }
+            int left = Ui.S(32), titleW = TextRenderer.MeasureText(title, Ui.Subhead).Width;
+            Action arrange = () => {
+                int edge = row.Width - Ui.S(6);
+                if (master != null)
+                {
+                    master.SetBounds(row.Width - Ui.S(116), Ui.S(2), Ui.S(116), row.Height - Ui.S(4));
+                    edge = master.Left;
+                }
+                int w = Math.Min(Math.Max(0, edge - left - titleW - Ui.S(10)),
+                    TextRenderer.MeasureText(status.Text, status.Font).Width + Ui.S(6));
+                status.SetBounds(edge - w, 0, w, row.Height);
+                row.Invalidate();
+            };
+            row.Controls.Add(status);
+            row.Resize += (s, e) => arrange();
+            status.TextChanged += (s, e) => arrange();
+            arrange();
+            row.Paint += (s, e) => {
+                int mid = row.Height / 2;
+                FluxIcons.Draw(e.Graphics, icon, new Rectangle(Ui.S(6), mid - Ui.S(9), Ui.S(18), Ui.S(18)), Ui.GoldDim);
+                TextRenderer.DrawText(e.Graphics, title, Ui.Subhead, new Rectangle(left, 0, titleW, row.Height),
+                    Prism.Text, TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                int start = left + titleW + Ui.S(10);
+                if (status.Left > start + Ui.S(8))
+                    using (var pen = new Pen(Ui.StructureSoft))
+                        e.Graphics.DrawLine(pen, start, mid, status.Left - Ui.S(8), mid);
+            };
+            right.Controls.Add(row);
+            return status;
+        }
+
+        private void LookActions(params FluxButton[] buttons)
+        {
+            int gap = Ui.S(6), h = Ui.S(36);
+            var row = new Panel { Width = RowWidth, BackColor = Prism.Panel, Tag = "reflow_row",
+                Margin = new Padding(0, Ui.S(4), 0, Ui.S(6)) };
+            int min = 0;
+            foreach (var button in buttons)
+            {
+                button.Font = Ui.ButtonSmall;
+                button.TextAlignCenteredWithIcon = true;
+                button.BackColor = Prism.Panel;
+                if (button.Kind == FluxButtonKind.Ghost) button.RestingPlate = true;
+                min = Math.Max(min, TextRenderer.MeasureText(button.Text, button.Font).Width +
+                    Ui.S(button.Icon == FluxIcon.None ? 24 : 48));
+                row.Controls.Add(button);
+            }
+            Action arrange = () => {
+                int cols = buttons.Length;
+                while (cols > 1 && (row.Width + gap) / cols < min + gap) cols /= 2;
+                int w = (row.Width + gap) / cols - gap;
+                for (int i = 0; i < buttons.Length; i++)
+                    buttons[i].SetBounds(i % cols * (w + gap), i / cols * (h + gap), w, h);
+                row.Height = ((buttons.Length + cols - 1) / cols) * (h + gap) - gap;
+            };
+            row.Resize += (s, e) => arrange();
+            arrange();
+            right.Controls.Add(row);
+        }
 
         private Label InspectorTitle(string text, string detail)
         {
@@ -508,7 +597,7 @@ namespace Fluxform
 
         private void DrawFaceSourceEditor()
         {
-            InspectorTitle("Face source", "The face image FLUXFORM transforms you into. Use only images you have permission to use.");
+            InspectorTitle("Face source", "Choose a face image you have permission to use.");
             bool hasFace = !string.IsNullOrEmpty(avatar) && File.Exists(avatar);
             var current = new PortraitCard { Width = Math.Min(RowWidth, Ui.S(420)), Height = Ui.S(248), Margin = new Padding(0, 0, 0, Ui.S(10)),
                 BackColor = Prism.Panel, Active = hasFace, Title = hasFace ? Path.GetFileNameWithoutExtension(avatar) : "No face chosen",
@@ -600,17 +689,21 @@ namespace Fluxform
             // it scopes the whole inspector rather than living at the bottom
             // of every tab.  The All parameters disclosure seats at its right
             // edge because both controls own the full-registry surface.
-            var bar = new Panel { Width = RowWidth, Height = Ui.S(52), BackColor = Prism.Panel,
+            var bar = new FluxPanel { Width = RowWidth, Tag = "reflow_row", Height = Ui.S(48), BackColor = Prism.Panel,
                 Margin = new Padding(0, 0, 0, Ui.S(6)) };
             var expand = new FluxButton { Text = "All parameters", Icon = refinementAllOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
                 Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Height = Ui.S(36), Width = Ui.S(168),
                 AccessibleName = refinementAllOpen ? "Collapse all parameters" : "Expand all parameters (" + Registry.Params.Length + ")" };
-            expand.Click += (s, e) => { refinementAllOpen = !refinementAllOpen; Remember(); Navigate("Refinement"); };
-            hints.SetToolTip(expand, "Every refinement control with exact entry, favorites, modified filter and per-section resets.");
+            expand.Click += (s, e) => {
+                if (searching) refinementSearch = "";
+                else { refinementAllOpen = !refinementAllOpen; Remember(); }
+                Navigate("Refinement");
+            };
+            hints.SetToolTip(expand, "Enter exact values, filter by favorites or edits, and reset individual sections.");
             var search = new FluxTextBox { Text = refinementSearch, BorderStyle = BorderStyle.None,
                 BackColor = Ui.Carbon, ForeColor = Prism.Text, Font = Ui.Body,
                 AccessibleName = "Search parameters", CueBanner = "Search parameters" };
-            var field = new Panel { BackColor = Prism.Panel };
+            var field = new FluxPanel { BackColor = Prism.Panel };
             field.Paint += (s, e) => {
                 var r = new Rectangle(0, 0, field.Width - 1, field.Height - 1);
                 using (var path = Ui.Rounded(r, Ui.S(8)))
@@ -624,26 +717,29 @@ namespace Fluxform
             search.Enter += (s, e) => field.Invalidate();
             search.Leave += (s, e) => field.Invalidate();
             var searchClock = new Timer { Interval = 320 };
+            Action refreshResults = null;
             searchClock.Tick += (s, e) => {
                 searchClock.Stop();
                 if (!search.IsDisposed && refinementSearch == search.Text)
                 {
                     if (search.Text.Length != 0) refinementAllOpen = true;
-                    restoreRefinementSearchFocus = true;
-                    Navigate("Refinement");
+                    refreshResults();
                 }
             };
             search.TextChanged += (s, e) => { refinementSearch = search.Text; searchClock.Stop(); searchClock.Start(); };
             search.KeyDown += (s, e) => {
-                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); refinementAllOpen = true; restoreRefinementSearchFocus = true; Navigate("Refinement"); e.SuppressKeyPress = true; }
+                if (e.KeyCode == Keys.Enter) { searchClock.Stop(); refinementAllOpen = true; refreshResults(); e.SuppressKeyPress = true; }
                 else if (e.KeyCode == Keys.Escape && search.Text.Length != 0) { search.Text = ""; e.SuppressKeyPress = true; }
             };
             bar.Disposed += (s, e) => { searchClock.Stop(); searchClock.Dispose(); };
-            hints.SetToolTip(search, "Find any parameter by name, id, group or subsystem. Searching never changes values.");
+            hints.SetToolTip(search, "Search by name, ID, group or subsystem.");
             field.Controls.Add(search);
             bar.Controls.Add(field);
             bar.Controls.Add(expand);
             Action arrangeBar = () => {
+                expand.Width = Ui.S(bar.Width >= Ui.S(400) ? 152 : 100);
+                expand.Text = searching ? "Clear" : bar.Width >= Ui.S(400) ? "All parameters" : "All";
+                search.CueBanner = bar.Width >= Ui.S(390) ? "Search parameters" : "Search";
                 expand.SetBounds(Math.Max(Ui.S(4), bar.Width - expand.Width - Ui.S(4)), Ui.S(8), expand.Width, Ui.S(36));
                 field.SetBounds(Ui.S(4), Ui.S(8), Math.Max(Ui.S(60), expand.Left - Ui.S(10) - Ui.S(4)), Ui.S(36));
                 search.SetBounds(Ui.S(34), Math.Max(Ui.S(2), (field.Height - search.Height) / 2),
@@ -652,35 +748,106 @@ namespace Fluxform
             bar.Resize += (s, e) => arrangeBar();
             arrangeBar();
             right.Controls.Add(bar);
+            // Keep the native EDIT and IME context alive while replacing only results.
+            refreshResults = () => {
+                if (bar.IsDisposed || page != "Refinement") return;
+                SpectrixClearInteraction();
+                right.SuspendLayout();
+                try
+                {
+                    foreach (Control row in right.Controls.Cast<Control>().Where(c => c != bar).ToArray()) row.Dispose();
+                    searching = refinementSearch.Length != 0;
+                    expand.Icon = searching ? FluxIcon.Close : refinementAllOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight;
+                    expand.AccessibleName = searching ? "Clear parameter search" : refinementAllOpen ? "Collapse all parameters" : "Expand all parameters";
+                    hints.SetToolTip(expand, searching ? "Clear search" : "Browse every parameter and filter by favorites or edits.");
+                    arrangeBar();
+                    DrawRefinementResults(region, focus, searching);
+                }
+                finally { right.ResumeLayout(true); }
+                rightScroll.ResetScroll();
+                RefreshEditChrome();
+                LayoutShell();
+            };
 
             if (searching)
             {
-                int matches = Registry.Params.Count(p => ParameterMatches(p, refinementSearch));
-                string crumb = matches == 0 ?
-                    "No parameters match \u201c" + refinementSearch + "\u201d. Searching never changes values." :
-                    matches + (matches == 1 ? " result" : " results") + " for \u201c" + refinementSearch +
-                    "\u201d across all parameters. Clear the search to return to " + region.Name + ".";
-                var crumbRow = new Panel { Width = RowWidth, Height = Ui.S(34), BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(6)) };
-                var crumbLabel = new Label { Text = crumb, Font = Ui.Small, ForeColor = matches == 0 ? Ui.Warning : Ui.Muted,
-                    BackColor = Prism.Panel, AutoSize = false, UseMnemonic = false, TextAlign = ContentAlignment.MiddleLeft };
-                var clear = new FluxButton { Text = "Clear", Kind = FluxButtonKind.Ghost, Icon = FluxIcon.Close,
-                    BackColor = Prism.Panel, Height = Ui.S(26), Width = Ui.S(84), AccessibleName = "Clear parameter search" };
-                clear.Click += (s2, e2) => { refinementSearch = ""; Navigate("Refinement"); };
-                crumbRow.Controls.Add(crumbLabel);
-                crumbRow.Controls.Add(clear);
-                Action arrangeCrumb = () => {
-                    clear.SetBounds(Math.Max(Ui.S(40), crumbRow.Width - clear.Width - Ui.S(2)), Ui.S(4), clear.Width, Ui.S(26));
-                    crumbLabel.SetBounds(Ui.S(2), 0, Math.Max(Ui.S(40), clear.Left - Ui.S(8)), crumbRow.Height);
+                expand.Icon = FluxIcon.Close;
+                expand.AccessibleName = "Clear parameter search";
+                hints.SetToolTip(expand, "Clear search and return to " + region.Name + ".");
+            }
+            DrawRefinementResults(region, focus, searching);
+        }
+
+        private void DrawRefinementResults(RegionSpec region, string focus, bool searching)
+        {
+            if (!searching)
+            {
+                DrawRegionChips(region);
+                DrawRegionPresetsAndSwitches(region);
+                var regionStatus = LookHeading("Adjustments", FluxIcon.Refinement);
+                var ids = RegionAllParameterIds(region);
+                Action refresh = () => {
+                    int count = ids.Count(id => IsParameterModified(Registry.Get(id)));
+                    regionStatus.Text = count == 0 ? "" : count + " modified";
                 };
-                crumbRow.Resize += (s2, e2) => arrangeCrumb();
-                arrangeCrumb();
-                right.Controls.Add(crumbRow);
+                refresh();
+                ObserveLookEdits(regionStatus, refresh);
+                var grid = new Panel { Width = RowWidth, BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(4)), Tag = "param_grid" };
+                foreach (string id in region.Ids)
+                {
+                    ParamDef p;
+                    if (!Registry.TryGet(id, out p)) continue;
+                    var control = BuildParamControl(p, Live(p));
+                    SpectrixAttachParameter(control, p.Id);
+                    grid.Controls.Add(control);
+                }
+                LayoutParamGrid(grid);
+                right.Controls.Add(grid);
+                if (region.Name == "Skin" && !refinementAllOpen && focus == null)
+                {
+                    bool rendered = AddRefinementSection("DERMATRIX Blemish Removal",
+                        Registry.ForGroup("Skin", "DERMATRIX Blemish Removal"), null);
+                    if (rendered) AddBlemishManualControls();
+                }
+                var bottomExpand = new FluxButton { Text = refinementAllOpen ? "Hide all parameters" : "More adjustments", Tag = "reflow_row",
+                    Icon = refinementAllOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight, Kind = FluxButtonKind.Secondary,
+                    BackColor = Prism.Panel, Width = RowWidth, Height = Ui.S(38), Margin = new Padding(0, Ui.S(4), 0, Ui.S(8)),
+                    TextAlignCenteredWithIcon = true, AccessibleName = refinementAllOpen ? "Collapse all parameters" : "Expand all parameters (" + Registry.Params.Length + ")" };
+                bottomExpand.Click += (s, e) => { refinementAllOpen = !refinementAllOpen; Remember(); Navigate("Refinement"); };
+                hints.SetToolTip(bottomExpand, "Enter exact values, filter by favorites or edits, and reset individual sections.");
+                right.Controls.Add(bottomExpand);
             }
 
-            var chips = new PrismTabs { Style = PrismTabStyle.Chips, Width = RowWidth, Height = Ui.S(44), BackColor = Prism.Panel,
+            // A legacy area route (Appearance/Eyes/Lips/Skin) opens the full
+            // list filtered to that area without changing the saved disclosure.
+            if (refinementAllOpen || refinementSearch.Length != 0 || focus != null)
+                DrawRefinement(refinementFocus);
+
+            var anatomy = ToggleRow("Anatomy preview", null,
+                spectrixEnabled, value => { spectrixEnabled = value; Remember(); SpectrixResolve(); }, "Show anatomy in the offline preview");
+            anatomy.Tag = "reflow_row";
+            hints.SetToolTip(anatomy, "Highlights the affected area in the offline preview only.");
+
+        }
+
+        private void FocusRegionChips()
+        {
+            foreach (Control control in right.Controls)
+                if (control is PrismTabs) { control.Focus(); return; }
+        }
+
+        private void DrawRegionChips(RegionSpec region)
+        {
+            var chips = new PrismTabs { RegionIcons = true, Style = PrismTabStyle.Chips, Width = RowWidth, Height = Ui.S(44), BackColor = Prism.Panel,
                 Margin = new Padding(0, 0, 0, Ui.S(6)), AccessibleName = "Refinement region" };
             chips.SetItems(Regions.Select(r => new PrismTabs.Item { Text = r.Name, Description = r.Detail }).ToArray());
+            chips.Tag = "reflow_row";
+            chips.Stretch = RowWidth >= Ui.S(510);
             chips.Height = chips.PreferredHeight(RowWidth);
+            chips.Resize += (s, e) => {
+                chips.Stretch = chips.Width >= Ui.S(510);
+                chips.Height = chips.PreferredHeight(chips.Width);
+            };
             chips.SelectedIndex = Array.IndexOf(Regions, region);
             chips.SelectedIndexChanged += (s, e) => {
                 refinementRegion = chips.SelectedText;
@@ -699,55 +866,6 @@ namespace Fluxform
             chips.ItemHovered += showRegion;
             chips.ItemFocused += showRegion;
             right.Controls.Add(chips);
-
-            if (!searching)
-            {
-                var allRegionIds = RegionAllParameterIds(region);
-                int modified = allRegionIds.Count(id => IsParameterModified(Registry.Get(id)));
-                InspectorTitle(region.Name, region.Detail + (modified == 0 ? "" : "  " + modified + " changed from neutral."));
-                DrawRegionPresetsAndSwitches(region);
-                var grid = new Panel { Width = RowWidth, BackColor = Prism.Panel, Margin = new Padding(0, 0, 0, Ui.S(4)), Tag = "param_grid" };
-                foreach (string id in region.Ids)
-                {
-                    ParamDef p;
-                    if (!Registry.TryGet(id, out p)) continue;
-                    var control = BuildParamControl(p, Live(p));
-                    SpectrixAttachParameter(control, p.Id);
-                    grid.Controls.Add(control);
-                }
-                LayoutParamGrid(grid);
-                right.Controls.Add(grid);
-                if (region.Name == "Skin" && !refinementAllOpen && focus == null)
-                {
-                    bool rendered = AddRefinementSection("DERMATRIX Blemish Removal",
-                        Registry.ForGroup("Skin", "DERMATRIX Blemish Removal"), null);
-                    if (rendered) AddBlemishManualControls();
-                }
-            }
-
-            // A legacy area route (Appearance/Eyes/Lips/Skin) opens the full
-            // list filtered to that area without changing the saved disclosure.
-            if (refinementAllOpen || refinementSearch.Length != 0 || focus != null)
-                DrawRefinement(refinementFocus);
-
-            ToggleRow("Show anatomy", "Highlights the region a control affects while the camera is off. SPECTRIX stays out of the output.",
-                spectrixEnabled, value => { spectrixEnabled = value; Remember(); SpectrixResolve(); }, "Show anatomy");
-
-            if (restoreRefinementSearchFocus)
-            {
-                restoreRefinementSearchFocus = false;
-                BeginInvoke(new Action(() => {
-                    if (search.IsDisposed) return;
-                    search.Focus();
-                    search.SelectionStart = search.TextLength;
-                }));
-            }
-        }
-
-        private void FocusRegionChips()
-        {
-            foreach (Control control in right.Controls)
-                if (control is PrismTabs) { control.Focus(); return; }
         }
 
         private void DrawRegionPresetsAndSwitches(RegionSpec region)
@@ -769,10 +887,10 @@ namespace Fluxform
                     }
                     var row = new Panel { Width = RowWidth, Height = Ui.S(38), BackColor = Prism.Panel,
                         Margin = new Padding(0, Ui.S(2), 0, Ui.S(3)), Tag = "reflow_row" };
-                    int labelW = Ui.S(128);
-                    var label = new Label { Text = localPreset.Label, Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                        BackColor = Prism.Panel, AutoSize = false, Left = Ui.S(2), Top = Ui.S(8),
-                        Width = labelW, Height = Ui.S(22), UseMnemonic = false, AutoEllipsis = true };
+                    int labelW = Ui.S(region.Presets.Length == 1 ? 78 : 112);
+                    var label = new Label { Text = region.Presets.Length == 1 ? "Preset" : localPreset.Label.Replace(" preset", ""), Font = Ui.SmallStrong, ForeColor = Ui.Muted,
+                        BackColor = Prism.Panel, AutoSize = false, Left = Ui.S(8), Top = Ui.S(8),
+                        Width = labelW - Ui.S(6), Height = Ui.S(22), UseMnemonic = false, AutoEllipsis = true };
                     var box = new FluxDropdown { Left = labelW + Ui.S(6), Top = Ui.S(4),
                         Width = Math.Max(Ui.S(120), row.Width - labelW - Ui.S(10)),
                         Enabled = !synthetic || targets.Any(p => !p.ReplaceOnly),
@@ -780,6 +898,7 @@ namespace Fluxform
                     var names = Registry.PresetNames(localPreset.Group).ToList();
                     string current = DetectSubsystemPreset(localPreset.Group);
                     if (current == "Custom" && !names.Contains("Custom")) names.Insert(0, "Custom");
+                    box.OptionLabel = FluxDropdown.OptionCaption;
                     foreach (string item in names) box.Items.Add(item);
                     box.SelectedItem = current;
                     box.SelectionChangeCommitted += (s, e) => ApplySubsystemPreset(localPreset.Group, (string)box.SelectedItem);
@@ -809,6 +928,7 @@ namespace Fluxform
             }
             if (region.SwitchIds != null && region.SwitchIds.Length != 0)
             {
+                var switches = new Panel { Width = RowWidth, Tag = "switch_grid", Margin = Padding.Empty, BackColor = Prism.Panel };
                 foreach (string switchId in region.SwitchIds)
                 {
                     ParamDef p;
@@ -817,8 +937,10 @@ namespace Fluxform
                     control.Width = RowWidth;
                     control.Tag = "reflow_row";
                     SpectrixAttachParameter(control, p.Id);
-                    right.Controls.Add(control);
+                    switches.Controls.Add(control);
                 }
+                LayoutParamGrid(switches);
+                right.Controls.Add(switches);
             }
         }
 
@@ -841,33 +963,17 @@ namespace Fluxform
 
         private void DrawMakeupStudio()
         {
-            InspectorTitle("Makeup", "Choose a preset and turn makeup on or off. Customize opens colors, intensity and per-feature controls.");
-            right.Controls.Add(MakeCosmetrixHeader());
-            bool swap = Profiles.GetBool(geometry, "cosmetrix_identity_swap");
-            bool active = Profiles.GetBool(geometry, "cosmetrix_enabled");
-            string effective = EffectiveStage("cosmetrix");
-            string state = !active ? "Makeup is off. Your preset and colors are kept." :
-                engine == null ? "Configured — applied when the camera starts." :
-                effective == null ? "Waiting for the engine to confirm makeup." :
-                effective == "bypass" ? "Configured, but not applied yet (no tracked face)." :
-                effective == "camera-only" ? "Active on your original camera image (camera-only)." : "Active on the transformed face.";
-            TextBlock(state, active ? Ui.Cyan : Ui.Muted, 9);
-            if (!swap)
-                TextBlock("Camera-only makeup is on: face replacement is off and your real camera image is shown. Turn on Identity Swap in Customize › Pipeline to transform again.", Ui.Warning, 8);
-            var row = new FlowLayoutPanel { Width = RowWidth, Height = Ui.S(48), BackColor = Prism.Panel, WrapContents = false,
-                Margin = new Padding(0, Ui.S(6), 0, Ui.S(4)) };
+            DrawCosmetrixHeader();
             var customize = new FluxButton { Text = "Customize", Icon = makeupCustomizeOpen ? FluxIcon.ChevronDown : FluxIcon.ChevronRight,
                 Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = Ui.S(150), Height = Ui.S(40),
                 AccessibleName = makeupCustomizeOpen ? "Collapse makeup customization" : "Customize makeup colors and features" };
             customize.Click += (s, e) => { makeupCustomizeOpen = !makeupCustomizeOpen; Navigate("Makeup"); };
             var skin = new FluxButton { Text = "Skin & blemishes", Icon = FluxIcon.Refinement, Kind = FluxButtonKind.Ghost,
                 BackColor = Prism.Panel, Width = Ui.S(170), Height = Ui.S(40), AccessibleName = "Open skin and blemish editing" };
-            skin.Click += (s, e) => { refinementRegion = "Skin"; Navigate("Refinement"); };
-            hints.SetToolTip(skin, "Complexion and DERMATRIX blemish removal live in Refinement › Skin.");
-            row.Controls.Add(customize);
-            row.Controls.Add(skin);
-            right.Controls.Add(row);
-            if (makeupCustomizeOpen) DrawMakeup(false);
+            skin.Click += (s, e) => { refinementSearch = ""; refinementRegion = "Skin"; Navigate("Refinement"); };
+            hints.SetToolTip(skin, "Complexion and blemish removal live in Refinement › Skin.");
+            LookActions(customize, skin);
+            if (makeupCustomizeOpen) DrawMakeup();
         }
     }
 }

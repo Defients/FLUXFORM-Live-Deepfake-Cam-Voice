@@ -54,9 +54,10 @@ namespace Fluxform
             spectrixSurface.Visible = active;
             preview.Visible = !active;
             screenshotButton.Enabled = !active;
-            previewTitle.Text = active ? "FLUX//SPECTRIX" : "LIVE TRANSFORM";
+            previewTitle.Text = active ? "Anatomy" : "LIVE TRANSFORM";
             previewTitle.ForeColor = active ? Ui.SpectrixCrimson : Ui.Cyan;
-            if (active) previewMeta.Text = "canonical anatomy  •  offline inspection";
+            if (active) previewMeta.Text = engine == null ? "Anatomy preview  •  camera off" : "Anatomy preview";
+            LayoutPreviewHeader();
         }
 
         private void SpectrixEnsureClock()
@@ -192,12 +193,6 @@ namespace Fluxform
             if (spectrixResolveClock != null) spectrixResolveClock.Stop();
         }
 
-        private SpectrixInfluence SpectrixActiveParameterInfluence(out string parameterId)
-        {
-            parameterId = spectrixAdjustmentParameter ?? spectrixHoverParameter ?? spectrixFocusParameter;
-            return parameterId == null ? null : SpectrixCatalog.For(parameterId);
-        }
-
         private void SpectrixShowParameter(string id)
         {
             var influence = SpectrixCatalog.For(id);
@@ -233,7 +228,7 @@ namespace Fluxform
             }
             if (!SpectrixCatalog.Available)
             {
-                spectrixSurface.SetUnavailable("SPECTRIX influence registry failed validation: " + SpectrixCatalog.LoadError);
+                spectrixSurface.SetUnavailable("Anatomy influence registry failed validation: " + SpectrixCatalog.LoadError);
                 return;
             }
             // Deterministic directive priority: active adjustment, hovered
@@ -262,18 +257,6 @@ namespace Fluxform
                 return;
             }
             spectrixSurface.ClearInfluence();
-        }
-
-        private void SpectrixEndLiveRequest()
-        {
-            spectrixVisualLiveRequested = false;
-            SpectrixClearInteraction();
-            SpectrixResolve();
-        }
-
-        private bool IsRefinementWorkspace(string name)
-        {
-            return name == "Refinement";
         }
 
     }

@@ -19,9 +19,12 @@ namespace Fluxform
             Profiles.Set(geometry, key, coerced);
             if (key == "gpen_strength")
                 gpen = (decimal)Convert.ToDouble(coerced, System.Globalization.CultureInfo.InvariantCulture);
+            NotifySymmetrixDirectParameterEdited(key);
+            if (LookEdited != null) LookEdited();
             Changed();
             if (key.StartsWith("complexion_blemish", StringComparison.Ordinal) || key == "cosmetrix_enabled")
                 UpdateBlemishControlState();
+            RefreshSymmetrixQuickControls();
         }
 
         private bool Live(ParamDef p)
@@ -38,17 +41,12 @@ namespace Fluxform
                 Width = Math.Max(240, RowWidth - 12) };
             control.SetControlEnabled(!synthetic);
             control.ValueCommitted += (key, number) => {
-                decimal value = (decimal)number;
-                gpen = value;
-                geometry["gpen_strength"] = (double)value;
+                // Unified setter: record history, update canonical draft and
+                // mirror, preserve two-decimal precision, and schedule one
+                // debounced apply without duplicate Remember calls.
+                decimal value = Math.Round((decimal)number, 2);
+                ParamChanged("gpen_strength", (double)value);
                 Remember();
-                Title();
-                if (engine != null)
-                {
-                    applyBarrier = applyBarrier || synthetic || strictApplyBlackout;
-                    applyClock.Stop();
-                    applyClock.Start();
-                }
             };
             right.Controls.Add(control);
         }
@@ -67,7 +65,7 @@ namespace Fluxform
         private string RenderEffectiveConfig()
         {
             var lines = new List<string>();
-            lines.Add("FLUXFORM HEARTLINK  •  effective configuration");
+            lines.Add("FLUXFORM  •  effective configuration");
             lines.Add("");
             if (engine == null)
             {

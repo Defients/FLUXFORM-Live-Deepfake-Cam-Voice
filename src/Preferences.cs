@@ -16,7 +16,9 @@ namespace Fluxform
         private string testPrefsFile;
         private string PrefsFile { get { return testPrefsFile ?? Path.Combine(root, "settings", "heartlink.xml"); } }
         private bool automaticDiscovery;
+        private bool virtualCameraEnabled;
         private bool onboardingCompleted, onboardingSkipped;
+        private bool voiceSetupCompleted, voiceSetupSkipped;
 
         private string PortablePath(string value)
         {
@@ -32,9 +34,11 @@ namespace Fluxform
             return Path.GetFullPath(Path.IsPathRooted(value) ? value : Path.Combine(root, value));
         }
 
-        private void Remember()
+        private void Remember() { SaveVoicePreferences(); }
+
+        private bool SaveVoicePreferences()
         {
-            if (testRun && testPrefsFile == null) return;
+            if (testRun && testPrefsFile == null) return true;
             // Invariant: the active voice model is always present in the recent
             // library.  Enforcement lives here so every voiceModelPath write
             // funnel — including future ones — is covered without reordering
@@ -64,9 +68,13 @@ namespace Fluxform
                 { "spectrix_enabled", spectrixEnabled ? "true" : "false" },
                 { "collapsed_refinement_sections", string.Join(",", collapsedRefinementSections.OrderBy(x => x, StringComparer.Ordinal)) },
                 { "onboarding_completed", onboardingCompleted ? "true" : "false" },
+                { "voice_setup_completed", voiceSetupCompleted ? "true" : "false" },
+                { "voice_setup_skipped", voiceSetupSkipped ? "true" : "false" },
                 { "onboarding_skipped", onboardingSkipped ? "true" : "false" },
                 { "voice_model", PortablePath(voiceModelPath) }, { "voice_index", PortablePath(voiceIndexPath) },
                 { "voice_model_history", SerializeVoiceModelHistory() },
+                { "voice_indexes", VoiceIndexMap() }, { "voice_identity_pair", voiceIdentityPair ? "true" : "false" },
+                { "virtual_camera", virtualCameraEnabled ? "true" : "false" },
                 { "voice_pitch", voicePitch.ToString(CultureInfo.InvariantCulture) },
                 { "voice_formant", voiceFormant.ToString(CultureInfo.InvariantCulture) },
                 { "voice_index_rate", voiceIndexRate.ToString(CultureInfo.InvariantCulture) },
@@ -79,16 +87,20 @@ namespace Fluxform
                 { "voice_monitor_muted", voiceMonitorMuted ? "true" : "false" },
                 { "voice_echo_cancel", voiceEchoCancel ? "true" : "false" },
                 { "voice_noise_suppress", voiceNoiseSuppress ? "true" : "false" },
+                { "voice_ambient_passthrough", voiceAmbientPassthrough ? "true" : "false" },
+                { "voice_prewarm", voicePrewarmEnabled ? "1" : "0" },
                 { "voice_output_delay_ms", voiceOutputDelayMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_resonant_mode", voiceResonantMode ?? "legacy" },
                 { "voice_acoustic_authored", voiceAcousticAuthored ? "true" : "false" },
                 { "voice_output_mute", voiceOutputMute ? "true" : "false" },
+                { "voice_output_volume", voiceOutputVolume.ToString(CultureInfo.InvariantCulture) },
                 { "voice_codec_preview", voiceCodecPreview ? "true" : "false" },
                 { "voice_tuning_detail", voiceTuningSimple ? "simple" : "advanced" },
                 { "voice_presence_expanded", voicePresenceExpanded ? "true" : "false" },
                 { "voice_acoustic_preset", voiceAcousticPreset ?? "" },
                 { "voice_acoustic_json", voiceAcousticAuthored && voiceAcousticChain != null ? new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(voiceAcousticChain) : "" },
                 { "video_delay_ms", CleanOutputHost.VideoDelayMs.ToString(CultureInfo.InvariantCulture) },
+                { "clean_output_bounds", FormatOutputBounds() },
                 { "voice_block_ms", voiceBlockMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_crossfade_ms", voiceCrossfadeMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_extra_ms", voiceExtraMs.ToString(CultureInfo.InvariantCulture) },
@@ -96,6 +108,9 @@ namespace Fluxform
                 { "identity_cues", SerializeDirectorCues() },
                 { "director_cues_expanded", directorCuesExpanded ? "true" : "false" },
                 { "split_compare_position", splitComparePosition.ToString("0.###", CultureInfo.InvariantCulture) },
+                { "update_check_auto", updateCheckAutomatic ? "true" : "false" },
+                { "symmetrix_pins", symmetrixPinsPreferencePresent ? (symmetrixPinsPreference ?? "") : "" },
+                { "symmetrix_quick_expanded", symmetrixQuickExpanded ? "true" : "false" },
                 { "tips_enabled", tipsEnabled ? "true" : "false" },
                 { "tips_seen", string.Join(",", seenTips.OrderBy(x => x, StringComparer.Ordinal)) }
             };
@@ -119,11 +134,13 @@ namespace Fluxform
                 }
                 if (File.Exists(path)) File.Replace(temp, path, path + ".bak");
                 else File.Move(temp, path);
+                return true;
             }
             catch (Exception error)
             {
                 if (!(error is IOException || error is UnauthorizedAccessException)) throw;
-                SetStatus("Could not save PORTAL preferences. Check the settings folder permissions.", true);
+                SetStatus("Could not save preferences. Check the settings folder permissions.", true);
+                return false;
             }
             finally { if (temp != null) { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
         }
@@ -137,6 +154,34 @@ namespace Fluxform
                 throw new FormatException("Preferences " + name + " received '" + value +
                     "'. Expected an integer from " + min + " to " + max + ".");
             return result;
+        }
+
+        // "x,y,width,height" invariant-culture serialization for the remembered
+        // clean-output placement.  Machine-local cosmetic state in the same
+        // class as the inspector width: malformed content is ignored rather
+        // than rejecting the whole preference file.
+        private static string FormatOutputBounds()
+        {
+            int x, y, width, height;
+            if (!CleanOutputHost.TryGetSavedBounds(out x, out y, out width, out height)) return "";
+            return string.Join(",", new[] {
+                x.ToString(CultureInfo.InvariantCulture), y.ToString(CultureInfo.InvariantCulture),
+                width.ToString(CultureInfo.InvariantCulture), height.ToString(CultureInfo.InvariantCulture) });
+        }
+
+        internal static bool ParseOutputBounds(string text, out int x, out int y, out int width, out int height)
+        {
+            x = y = width = height = 0;
+            if (string.IsNullOrEmpty(text)) return false;
+            string[] parts = text.Split(',');
+            if (parts.Length != 4) return false;
+            int[] numbers = new int[4];
+            for (int i = 0; i < 4; i++)
+                if (!int.TryParse(parts[i], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out numbers[i]))
+                    return false;
+            if (numbers[2] <= 0 || numbers[3] <= 0) return false;
+            x = numbers[0]; y = numbers[1]; width = numbers[2]; height = numbers[3];
+            return true;
         }
 
         private void ReadPreferences(string path)
@@ -158,10 +203,11 @@ namespace Fluxform
             }
             string selected = values["preset"];
             string backend = values["backend"], id = values["camera"];
-            if (!new[] { "Performance", "Balanced", "Fidelity", "Custom" }.Contains(selected) ||
+            if (!new[] { "Performance", "Balanced", "Quality", "Fidelity", "Custom" }.Contains(selected) ||
                 !new[] { "", "msmf", "dshow" }.Contains(backend) ||
                 id.Length > 0 && !System.Text.RegularExpressions.Regex.IsMatch(id, "^cam-[0-9a-f]{24}$"))
                 throw new FormatException("Invalid saved capture preset or camera.");
+            if (selected == "Fidelity") selected = "Quality";
             int w = PreferenceNumber(values, "width", 320, 1920);
             int h = PreferenceNumber(values, "height", 240, 1080);
             int rate = PreferenceNumber(values, "fps", 1, 60);
@@ -172,10 +218,10 @@ namespace Fluxform
                 throw new FormatException("Preferences gpen must be a percentage from 0 to 100.");
             // v1 files predate these elements — absent means the defaults.
             string savedPolicy;
-            OutputPolicy parsedPolicy = OutputPolicy.Balanced;
+            OutputPolicy parsedPolicy = OutputPolicy.Adaptive;
             if (values.TryGetValue("output_policy", out savedPolicy) &&
                 (!Enum.TryParse(savedPolicy, out parsedPolicy) || !Enum.IsDefined(typeof(OutputPolicy), parsedPolicy)))
-                throw new FormatException("Preferences output_policy must be Strict, Balanced, Continuity, Persistent or Passthrough.");
+                throw new FormatException("Preferences output_policy must be Strict, Balanced, Continuity, Persistent, Passthrough or Adaptive.");
             int savedHold = 750;
             string holdText;
             if (values.TryGetValue("continuity_hold_ms", out holdText) &&
@@ -230,13 +276,19 @@ namespace Fluxform
             else voiceModelHistory.Clear();
             if (!string.IsNullOrEmpty(voiceModelPath) && VoiceModelIndex(voiceModelPath) < 0)
                 RememberVoiceModel(voiceModelPath);
+            RestoreVoiceIndexes(values);
             if (values.TryGetValue("voice_synthetic", out voiceText)) voiceSynthetic = voiceText != "false";
-            double savedMonGain = -12, savedDelay = 0, savedBlock = 130, savedCrossfade = 80, savedExtra = 2000;
+            double savedMonGain = -12, savedDelay = 0, savedBlock = 130, savedCrossfade = 80, savedExtra = 2000, savedOutVolume = 90;
             int savedLatencyBlocks = 2;
             if (values.TryGetValue("voice_monitor_gain_db", out voiceText) &&
                 (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
                     CultureInfo.InvariantCulture, out savedMonGain) || savedMonGain < -40 || savedMonGain > 0))
                 throw new FormatException("Preferences voice_monitor_gain_db must be dB from -40 to 0.");
+            // v1/v2 preference files predate the output level — absent means the 90% default.
+            if (values.TryGetValue("voice_output_volume", out voiceText) &&
+                (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out savedOutVolume) || savedOutVolume < 0 || savedOutVolume > 100))
+                throw new FormatException("Preferences voice_output_volume must be a percentage from 0 to 100.");
             if (values.TryGetValue("voice_output_delay_ms", out voiceText) &&
                 (!double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
                     CultureInfo.InvariantCulture, out savedDelay) || savedDelay < 0 || savedDelay > 2000))
@@ -262,7 +314,16 @@ namespace Fluxform
                 double.TryParse(voiceText, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign,
                     CultureInfo.InvariantCulture, out savedVideo) && savedVideo >= 0 && savedVideo <= 5000)
                 CleanOutputHost.VideoDelayMs = (int)savedVideo;
-            voiceMonitorGainDb = savedMonGain; voiceOutputDelayMs = savedDelay;
+            // v1 files predate clean-output placement — absent means the
+            // centered 960×540 default in MakeWindow.
+            string savedBounds;
+            if (values.TryGetValue("clean_output_bounds", out savedBounds))
+            {
+                int boundsX, boundsY, boundsWidth, boundsHeight;
+                if (ParseOutputBounds(savedBounds, out boundsX, out boundsY, out boundsWidth, out boundsHeight))
+                    CleanOutputHost.SetSavedBounds(boundsX, boundsY, boundsWidth, boundsHeight);
+            }
+            voiceMonitorGainDb = savedMonGain; voiceOutputDelayMs = savedDelay; voiceOutputVolume = savedOutVolume;
             voiceBlockMs = savedBlock; voiceCrossfadeMs = savedCrossfade; voiceExtraMs = savedExtra;
             voiceLatencyBlocks = savedLatencyBlocks;
             if (values.TryGetValue("voice_input_device", out voiceText)) voiceInputDevice = voiceText.Length == 0 ? null : voiceText;
@@ -272,6 +333,8 @@ namespace Fluxform
             if (values.TryGetValue("voice_monitor_muted", out voiceText)) voiceMonitorMuted = voiceText == "true";
             if (values.TryGetValue("voice_echo_cancel", out voiceText)) voiceEchoCancel = voiceText == "true";
             if (values.TryGetValue("voice_noise_suppress", out voiceText)) voiceNoiseSuppress = voiceText == "true";
+            if (values.TryGetValue("voice_ambient_passthrough", out voiceText)) voiceAmbientPassthrough = voiceText == "true";
+            if (values.TryGetValue("voice_prewarm", out voiceText)) voicePrewarmEnabled = voiceText != "0";
             if (values.TryGetValue("voice_resonant_mode", out voiceText) && voiceText.Length != 0)
             {
                 if (voiceText != "legacy" && voiceText != "acoustic" && voiceText != "conversion" && voiceText != "resonance")
@@ -306,6 +369,9 @@ namespace Fluxform
             if (hasCompleted) onboardingCompleted = onboardingText == "true";
             bool hasSkipped = values.TryGetValue("onboarding_skipped", out onboardingText);
             if (hasSkipped) onboardingSkipped = onboardingText == "true";
+            string voiceSetupText;
+            if (values.TryGetValue("voice_setup_completed", out voiceSetupText)) voiceSetupCompleted = voiceSetupText == "true";
+            if (values.TryGetValue("voice_setup_skipped", out voiceSetupText)) voiceSetupSkipped = voiceSetupText == "true";
             if (!hasCompleted && !hasSkipped && (!string.IsNullOrEmpty(savedIdentity) || !string.IsNullOrEmpty(savedProfile) || !string.IsNullOrEmpty(values["camera"])))
                 onboardingCompleted = true;
             width = w; height = h; fps = rate; gpen = restoration; preset = selected;
@@ -336,6 +402,8 @@ namespace Fluxform
                 refinementFilter = uiText;
             if (values.TryGetValue("identity_cues", out uiText)) ParseDirectorCues(uiText);
             directorCuesExpanded = values.TryGetValue("director_cues_expanded", out uiText) && uiText == "true";
+            virtualCameraEnabled = values.TryGetValue("virtual_camera", out uiText) && uiText == "true";
+            VirtualCameraProbe.PreferenceEnabled = virtualCameraEnabled;
             if (values.TryGetValue("split_compare_position", out uiText))
             {
                 double savedSplitPosition;
@@ -353,6 +421,15 @@ namespace Fluxform
                 foreach (string item in uiText.Split(','))
                     if (!string.IsNullOrWhiteSpace(item) && item.Length <= 96)
                         collapsedRefinementSections.Add(item);
+            if (values.TryGetValue("update_check_auto", out uiText))
+                updateCheckAutomatic = uiText != "false";
+            string symmetrixPinsText;
+            symmetrixPinsPreferencePresent = values.TryGetValue("symmetrix_pins", out symmetrixPinsText) &&
+                !string.IsNullOrEmpty(symmetrixPinsText);
+            symmetrixPinsPreference = symmetrixPinsPreferencePresent ? symmetrixPinsText : null;
+            symmetrixPinLayout = null;
+            if (values.TryGetValue("symmetrix_quick_expanded", out uiText))
+                symmetrixQuickExpanded = uiText != "false";
             // v1/v2 preference files predate first-run tips — absent means the
             // feature default (tips shown).
             if (values.TryGetValue("tips_enabled", out uiText))
@@ -400,11 +477,11 @@ namespace Fluxform
                 try
                 {
                     ReadPreferences(path + ".bak");
-                    SetStatus("Recovered the prior PORTAL preferences.", false);
+                    SetStatus("Recovered the prior preferences.", false);
                 }
                 catch (Exception)
                 {
-                    SetStatus("Could not load saved PORTAL preferences. " + error.Message, true);
+                    SetStatus("Could not load saved preferences. " + error.Message, true);
                 }
             }
         }
@@ -421,8 +498,9 @@ namespace Fluxform
             if (seenTips.Add(id)) Remember();
         }
 
-        // A page tip counts as seen only once the user closes it; replacing it
-        // with another tip leaves it unseen so it appears again later.
+        // A page tip counts as seen once the user closes it or completes the
+        // action it teaches; replacing it with another tip leaves it unseen so
+        // it appears again later.
         private void ShowFirstTip(string id, string text, Control anchor)
         {
             if (testRun || anchor == null || !anchor.Visible) return;
@@ -430,7 +508,40 @@ namespace Fluxform
             if (tip == null) return;
             if (activeTip != null && !activeTip.IsDisposed) activeTip.Close();
             activeTip = FluxTipBubble.ShowAt(this, anchor.RectangleToScreen(anchor.ClientRectangle), tip);
-            activeTip.Dismissed += () => MarkTipSeen(id);
+            activeTipId = id;
+            pendingTips.Add(id);
+            var shownTip = activeTip;
+            activeTip.Dismissed += () => {
+                pendingTips.Remove(id);
+                MarkTipSeen(id);
+                if (ReferenceEquals(activeTip, shownTip))
+                {
+                    activeTip = null;
+                    activeTipId = null;
+                }
+            };
+        }
+
+        private void CompleteTip(string id)
+        {
+            if (string.IsNullOrEmpty(id) || !pendingTips.Contains(id)) return;
+            if (activeTip != null && !activeTip.IsDisposed && string.Equals(activeTipId, id, StringComparison.Ordinal))
+            {
+                activeTip.FadeOutAndClose();
+                return;
+            }
+            pendingTips.Remove(id);
+            MarkTipSeen(id);
+        }
+
+        internal void CompleteSliderResetTip()
+        {
+            CompleteTip(TipSliderReset);
+        }
+
+        internal void CompleteRefinementOverrangeTip()
+        {
+            CompleteTip("refinement_overrange");
         }
 
         internal void ShowSliderResetTip(Control anchor)
@@ -441,8 +552,18 @@ namespace Fluxform
         // "Show tips" governs the dismissible first-run teaching bubbles.  Hover
         // help is persistent control documentation and remains available even
         // after those bubbles are disabled.
+        private void RetirePageTips()
+        {
+            var old = activeTip;
+            activeTip = null;
+            activeTipId = null;
+            pendingTips.Clear();
+            if (old != null && !old.IsDisposed) old.Close();
+        }
+
         private void ApplyTipsPreference()
         {
+            if (!tipsEnabled) RetirePageTips();
             hints.Active = true;
             Ui.SharedTooltip().Active = true;
         }
@@ -480,9 +601,9 @@ namespace Fluxform
 
         private void ChooseConsentedAvatar()
         {
-            using (var dialog = new OpenFileDialog {
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) {
                 Title = "Choose an avatar image you have consent to use",
-                Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp", RestoreDirectory = true })
+                Filter = "Images|*.png;*.jpg;*.jpeg;*.webp;*.bmp" })
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     string chosen = ImportAvatarToLibrary(dialog.FileName);
@@ -503,18 +624,5 @@ namespace Fluxform
                 }
         }
 
-        private void DrawAvatars()
-        {
-            TextBlock(avatar == null ? "Select a source image you have consent to use." :
-                Path.GetFileName(avatar) + (File.Exists(avatar) ? "" : " (file missing)"), Theme.Gold);
-            Add("Choose consented avatar", ChooseConsentedAvatar, !synthetic && !querying);
-            Add("Forget saved avatar", () => {
-                avatar = null;
-                Remember();
-                Navigate(page);
-            }, avatar != null && engine == null && !querying);
-            TextBlock("Choosing an avatar while the engine runs hot-swaps it live with an " +
-                "immediate privacy blackout during the switch. Disclose transformed video when sharing.", Theme.Ash);
-        }
     }
 }

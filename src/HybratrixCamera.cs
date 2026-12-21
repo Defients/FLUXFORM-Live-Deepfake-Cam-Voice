@@ -31,7 +31,7 @@ namespace Fluxform
         public CameraControlSession(string root, string python, string worker, string source, string deviceId, Control ui)
         {
             if (!File.Exists(python)) throw new FileNotFoundException("Choose an existing Python executable.");
-            if (!File.Exists(worker)) throw new FileNotFoundException("The PORTAL worker is missing.");
+            if (!File.Exists(worker)) throw new FileNotFoundException("The camera worker is missing.");
             DeviceId = deviceId;
             this.ui = ui;
             var start = new ProcessStartInfo {
@@ -139,10 +139,142 @@ namespace Fluxform
         private string hardwareTargetId;
         private Dictionary<string, Dictionary<string, object>> hardwareCaps;
         private Dictionary<string, object> hardwareSnapshot;
-        private string hardwareStatus = "Choose a physical camera to read its controls.";
+        private string hardwareStatus = "";
         private string hardwareWriteSummary;
         private bool hardwareReading;
         private bool settingsDialogOpen;
+
+        // ---------------- camera rigs ----------------
+        // Named machine-local snapshots of the physical camera's driver values.
+        // A rig is applied only by an explicit operator action through the same
+        // restore op as "Restore previous settings" — never by identity apply
+        // or a Director cue — and the write+readback summary is the same proof
+        // the session already shows.  Device mismatch refuses: driver units are
+        // not portable across endpoints.
+        private sealed class CameraRig
+        {
+            public string Name, Device, DeviceName, SavedUtc;
+            public Dictionary<string, object> Snapshot;
+        }
+
+        private readonly List<CameraRig> cameraRigs = new List<CameraRig>();
+        private bool rigsLoaded, rigCaptureRequested;
+
+        private string CameraRigStorePath { get { return Path.Combine(root, "settings", "camera-rigs.json"); } }
+
+        private static Dictionary<string, object> CloneJson(Dictionary<string, object> source)
+        {
+            var serializer = new JavaScriptSerializer { MaxJsonLength = 1024 * 1024 };
+            return serializer.Deserialize<Dictionary<string, object>>(serializer.Serialize(source));
+        }
+
+        private void LoadCameraRigs()
+        {
+            rigsLoaded = true;
+            cameraRigs.Clear();
+            string path = CameraRigStorePath;
+            if (!File.Exists(path)) return;
+            try
+            {
+                var body = new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 }
+                    .Deserialize<Dictionary<string, object>>(File.ReadAllText(path));
+                if (body == null || !body.ContainsKey("rigs")) return;
+                foreach (var item in (System.Collections.IEnumerable)body["rigs"])
+                {
+                    var row = item as Dictionary<string, object>;
+                    if (row == null || !(row["snapshot"] is Dictionary<string, object>)) continue;
+                    cameraRigs.Add(new CameraRig {
+                        Name = Convert.ToString(row["name"], CultureInfo.InvariantCulture),
+                        Device = Convert.ToString(row["device"], CultureInfo.InvariantCulture),
+                        DeviceName = Convert.ToString(row.ContainsKey("device_name") ? row["device_name"] : "", CultureInfo.InvariantCulture),
+                        SavedUtc = Convert.ToString(row.ContainsKey("saved_utc") ? row["saved_utc"] : "", CultureInfo.InvariantCulture),
+                        Snapshot = (Dictionary<string, object>)row["snapshot"] });
+                }
+                cameraRigs.RemoveAll(rig => string.IsNullOrEmpty(rig.Name) || string.IsNullOrEmpty(rig.Device));
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException || error is InvalidOperationException ||
+                      error is ArgumentException)) throw;
+                hardwareStatus = "Could not read the saved camera rigs.";
+            }
+        }
+
+        private void SaveCameraRigs()
+        {
+            string path = CameraRigStorePath;
+            string temp = null;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path));
+                var rows = new List<Dictionary<string, object>>();
+                foreach (var rig in cameraRigs)
+                    rows.Add(new Dictionary<string, object> {
+                        { "name", rig.Name }, { "device", rig.Device }, { "device_name", rig.DeviceName ?? "" },
+                        { "saved_utc", rig.SavedUtc ?? "" }, { "snapshot", rig.Snapshot } });
+                temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                File.WriteAllText(temp, new JavaScriptSerializer { MaxJsonLength = 4 * 1024 * 1024 }.Serialize(
+                    new Dictionary<string, object> { { "schema_version", 1 }, { "rigs", rows } }));
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            catch (Exception error)
+            {
+                if (!(error is IOException || error is UnauthorizedAccessException)) throw;
+                SetStatus("Could not save the camera rigs. Check the settings folder permissions.", true);
+            }
+            finally { if (temp != null) { try { File.Delete(temp); } catch (IOException) { } catch (UnauthorizedAccessException) { } } }
+        }
+
+        // Capture flow: the opening snapshot is reserved for "Restore previous
+        // settings", so a rig requests a fresh driver read; the response is
+        // routed here instead of the first-snapshot slot.
+        private void HybratrixSaveRig()
+        {
+            if (hardware == null || HardwareBusy()) return;
+            rigCaptureRequested = true;
+            hardwareStatus = "Reading the current driver values for the rig…";
+            HybratrixSubmit("snapshot", null);
+        }
+
+        private void CompleteRigCapture(Dictionary<string, object> snapshot)
+        {
+            var target = HardwareTarget();
+            if (target == null) return;
+            bool unused, unusedVoice;
+            string name = PromptIdentityName("Save camera rig", target.Name + " rig", false, false, out unused, out unusedVoice);
+            if (name == null) { hardwareStatus = "Rig not saved."; RedrawHybratrix(); return; }
+            cameraRigs.RemoveAll(rig => rig.Device == target.Id && rig.Name == name);
+            cameraRigs.Add(new CameraRig {
+                Name = name, Device = target.Id, DeviceName = target.Name,
+                SavedUtc = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+                Snapshot = CloneJson(snapshot) });
+            SaveCameraRigs();
+            hardwareStatus = "Rig '" + name + "' saved — " + snapshot.Count.ToString(CultureInfo.InvariantCulture) + " controls.";
+            RedrawHybratrix();
+        }
+
+        private void HybratrixApplyRig(CameraRig rig)
+        {
+            var target = HardwareTarget();
+            if (hardware == null || target == null || HardwareBusy()) return;
+            if (rig.Device != target.Id)
+            {
+                hardwareStatus = "Rig '" + rig.Name + "' belongs to " + (string.IsNullOrEmpty(rig.DeviceName) ? "another camera" : rig.DeviceName) +
+                    ". Driver units are not portable — nothing was written.";
+                RedrawHybratrix();
+                return;
+            }
+            hardwareStatus = "Applying rig '" + rig.Name + "'…";
+            HybratrixSubmit("restore", new Dictionary<string, object> { { "snapshot", CloneJson(rig.Snapshot) } });
+        }
+
+        private void HybratrixDeleteRig(CameraRig rig)
+        {
+            cameraRigs.Remove(rig);
+            SaveCameraRigs();
+            RedrawHybratrix();
+        }
 
         // Hardware writes are deliberately delayed a split second after the
         // committed value, and repeated commits coalesce into one write.
@@ -182,6 +314,7 @@ namespace Fluxform
             hardwareCaps = null;
             hardwareSnapshot = null;
             hardwareReading = false;
+            rigCaptureRequested = false;
             ClearAutotune();
             autotuneNote = reverted;
         }
@@ -219,10 +352,10 @@ namespace Fluxform
         private void HybratrixReadControls()
         {
             var target = HardwareTarget();
-            if (target == null) { hardwareStatus = "No physical camera is connected."; RedrawHybratrix(); return; }
+            if (target == null) { hardwareStatus = "No physical camera connected."; RedrawHybratrix(); return; }
             if (HardwareOwnedByEngine(target))
             {
-                hardwareStatus = "The running camera owns this device. Stop the camera to adjust its hardware controls.";
+                hardwareStatus = "Stop the camera to edit hardware settings.";
                 RedrawHybratrix();
                 return;
             }
@@ -359,6 +492,7 @@ namespace Fluxform
             hardwareReading = false;
             if (status != "ok")
             {
+                rigCaptureRequested = false;
                 string reason = body.ContainsKey("reason") ? Convert.ToString(body["reason"], CultureInfo.InvariantCulture) : status;
                 hardwareStatus = status == "stale" ? "That request targeted a different camera. Nothing was written." :
                     "Not applied: " + reason;
@@ -373,6 +507,12 @@ namespace Fluxform
             }
             else if (op == "snapshot")
             {
+                if (rigCaptureRequested)
+                {
+                    rigCaptureRequested = false;
+                    CompleteRigCapture((Dictionary<string, object>)body["snapshot"]);
+                    return;
+                }
                 if (hardwareSnapshot == null)
                     hardwareSnapshot = (Dictionary<string, object>)body["snapshot"];
             }
@@ -408,17 +548,13 @@ namespace Fluxform
         private void DrawHybratrixCamera()
         {
             var target = HardwareTarget();
-            TextBlock("VIDEO INPUT", Ui.Muted, 8);
-            TextBlock(camera == null ? "None selected" : camera.Name + " · " + (camera.Class == "physical" ? "physical" : "virtual feed"),
-                Prism.Text, 9);
-            if (camera != null && camera.Class != "physical")
-                TextBlock("This feed is virtual, so its processing cannot be controlled. Hardware controls act on the physical camera below.", Ui.Warning, 8);
-
-            TextBlock("CAMERA BEING ADJUSTED", Ui.Muted, 8);
+            if (camera != null)
+                TextBlock("Input · " + camera.Name + (camera.Class == "physical" ? "" : " · Virtual feed"),
+                    camera.Class == "physical" ? Ui.Muted : Ui.Warning, 9);
             var choices = PhysicalChoices();
             if (choices.Count == 0)
             {
-                TextBlock("No physical camera is connected.", Ui.Muted, 8);
+                TextBlock("No physical camera connected.", Ui.Muted, 8);
                 return;
             }
             var targetButton = new FluxButton {
@@ -427,13 +563,15 @@ namespace Fluxform
                 Enabled = choices.Count > 1 && !HardwareBusy(),
                 AccessibleName = "Camera being adjusted: " + (target == null ? "none" : target.Name) };
             targetButton.Click += (s, e) => HybratrixCycleTarget();
-            hints.SetToolTip(targetButton, "Choose which physical camera receives hardware changes. Changing it discards any pending change.");
+            hints.SetToolTip(targetButton, "Choose a physical camera. Switching discards pending changes.");
+            if (camera != null && camera.Class != "physical")
+                TextBlock("Only the physical camera below can be adjusted.", Ui.Warning, 8);
             right.Controls.Add(targetButton);
 
             if (target == null) return;
             if (HardwareOwnedByEngine(target))
             {
-                TextBlock("The running camera owns this device. Stop the camera to adjust its hardware controls.", Ui.Warning, 8);
+                TextBlock("Stop the camera to edit hardware settings.", Ui.Warning, 8);
                 return;
             }
             if (hardware == null || hardware.DeviceId != target.Id)
@@ -442,7 +580,7 @@ namespace Fluxform
                     BackColor = Prism.Panel, Width = RowWidth, Height = Ui.S(44), TextAlignCenteredWithIcon = true,
                     Enabled = !HardwareBusy(), AccessibleName = "Read camera controls for " + target.Name };
                 read.Click += (s, e) => HybratrixReadControls();
-                hints.SetToolTip(read, "Opens a read-only control session. Nothing is written to the camera until you change a control.");
+                hints.SetToolTip(read, "Camera settings stay unchanged until you edit a control.");
                 right.Controls.Add(read);
             }
             else if (hardwareCaps != null)
@@ -453,28 +591,55 @@ namespace Fluxform
                     if (!hardwareCaps.TryGetValue(name, out entry)) continue;
                     DrawHardwareControl(name, entry);
                 }
-                var deviceSettings = new FluxButton { Text = "Open device settings", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
+                var deviceSettings = new FluxButton { Text = "Device settings", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
                     Width = RowWidth, Height = Ui.S(34), Enabled = !HardwareBusy(),
                     AccessibleName = "Open the driver's own settings window for " + target.Name };
                 deviceSettings.Click += (s, e) => HybratrixOpenDeviceSettings();
-                hints.SetToolTip(deviceSettings, "Opens the camera's own settings window, the same one its driver shows in other applications. Values refresh when it closes.");
-                right.Controls.Add(deviceSettings);
-                var restore = new FluxButton { Text = "Restore previous settings", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
+                hints.SetToolTip(deviceSettings, "Open driver settings. Values refresh when you close the window.");
+                var restore = new FluxButton { Text = "Restore previous", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
                     Width = RowWidth, Height = Ui.S(40), Enabled = hardwareSnapshot != null && !HardwareBusy(),
                     AccessibleName = "Restore the settings recorded before your first change" };
                 restore.Click += (s, e) => HybratrixSubmit("restore", new Dictionary<string, object> { { "snapshot", hardwareSnapshot } });
-                hints.SetToolTip(restore, "Returns each control to the value and automatic/manual state recorded when you opened the controls.");
-                right.Controls.Add(restore);
+                hints.SetToolTip(restore, "Restore values and auto/manual modes from when you opened these controls.");
+                LookActions(deviceSettings, restore);
                 if (HardwareSnapshotHasAutomatic())
-                    TextBlock("Restore returns each control's mode and reported value. This driver hides a manual value kept under automatic exposure, so that hidden value may not come back.", Ui.Warning, 8);
+                    TextBlock("Auto exposure hides the manual value. Restore may not recover it.", Ui.Warning, 8);
                 var defaults = new FluxButton { Text = "Driver defaults", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
                     Width = RowWidth, Height = Ui.S(40), Enabled = !HardwareBusy(), AccessibleName = "Set controls to the driver's defaults" };
                 defaults.Click += (s, e) => HybratrixSubmit("defaults", null);
                 hints.SetToolTip(defaults, "Sets each control to the default the driver advertises.");
-                right.Controls.Add(defaults);
+                var saveRig = new FluxButton { Text = "Save rig…", Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
+                    Width = RowWidth, Height = Ui.S(40), Enabled = !HardwareBusy(),
+                    AccessibleName = "Save the camera's current driver values as a named rig" };
+                saveRig.Click += (s, e) => HybratrixSaveRig();
+                hints.SetToolTip(saveRig, "Records the driver values this camera reports right now under a name you choose. Rigs are machine-local; applying one writes every control back on purpose and shows the readback.");
+                LookActions(defaults, saveRig);
+            }
+            if (!rigsLoaded) LoadCameraRigs();
+            if (cameraRigs.Count != 0)
+            {
+                LookHeading("Saved rigs", FluxIcon.Save);
+                foreach (var rig in cameraRigs.ToArray())
+                {
+                    bool mine = target != null && rig.Device == target.Id;
+                    var row = new FluxButton { Text = rig.Name + (mine ? "" : "  ·  " + (string.IsNullOrEmpty(rig.DeviceName) ? "another camera" : rig.DeviceName)),
+                        Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel, Width = RowWidth, Height = Ui.S(40),
+                        Enabled = hardware != null && hardware.DeviceId == target.Id && mine && !HardwareBusy(),
+                        AccessibleName = "Apply camera rig " + rig.Name };
+                    var captured = rig;
+                    row.Click += (s, e) => HybratrixApplyRig(captured);
+                    var menu = new ContextMenuStrip();
+                    menu.Items.Add("Delete this rig").Click += (s, e) => HybratrixDeleteRig(captured);
+                    Ui.StyleMenu(menu);
+                    row.ContextMenuStrip = menu;
+                    hints.SetToolTip(row, mine ?
+                        "Writes every recorded control to this camera on purpose and reads each one back. Saved " + rig.SavedUtc + ". Right-click to delete." :
+                        "This rig belongs to " + (string.IsNullOrEmpty(rig.DeviceName) ? "another camera" : rig.DeviceName) + ". Driver units are not portable, so it cannot be applied here. Right-click to delete.");
+                    right.Controls.Add(row);
+                }
             }
             if (hardwareCaps != null) DrawAutotune(target);
-            TextBlock(hardwareStatus, Ui.Muted, 8);
+            if (!string.IsNullOrEmpty(hardwareStatus)) TextBlock(hardwareStatus, Ui.Muted, 8);
         }
 
         // Automatic mode flag is bit 1 (AUTO) in the recorded snapshot flags.
@@ -511,6 +676,7 @@ namespace Fluxform
                 var precision = new PrecisionControl("hardware_" + name, PropertyLabel(name), low, high, current, fallback, 0,
                     "Driver units. Released value is written to the camera and read back." + unit) {
                     Width = Math.Max(250, RowWidth - 24) };
+                precision.UseLookLayout();
                 precision.ValueCommitted += (key, number) => HybratrixQueueWrite(name, number, false);
                 precision.AdjustmentStarted += (s, e) => hybratrixAdjusting = true;
                 precision.AdjustmentEnded += (s, e) => {

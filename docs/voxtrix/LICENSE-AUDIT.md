@@ -73,6 +73,66 @@ Status: **not cleared for redistribution**. This is the current inventory with b
   but still formally open: the upstream repo licenses its *code* MIT and
   distributes the weights without an explicit separate weights grant.
 
+## DeepFilterNet input-conditioning candidate audit (2026-12-10, P2-E)
+
+Scope: the only redistribution forms under evaluation are (a) Rust inference code
+statically linked into the native host plus the DeepFilterNet3 weight artifacts,
+or (b) the same weight artifacts shipped as data beside the native host. Python
+reference code and third-party VST/plugin wrappers are measurement tooling only
+and are not redistribution candidates.
+
+### Upstream license verdict
+
+- Current upstream `Rikorose/DeepFilterNet` `main` at commit
+  `7b14b895fe7fc42cab72b4a4c1e49c982bd6404b` (2026-11-06) states explicitly that
+  **all code and model weights** are dual-licensed MIT OR Apache-2.0 at the
+  recipient's option. That commit is a README-only license clarification; its
+  parent is the previously measured code state `d375b2d8309e0935d165700c91da9de862a99c31`.
+- The older `v0.5.6` README says only "all code"; it does not explicitly cover
+  weight binaries. Do not rely on the tag alone for weight redistribution. Pin
+  provenance to the post-clarification commit or to artifact bytes identical to
+  the current upstream files.
+- No AGPL/LGPL/copyleft rows were found in the resolved Rust dependency closures
+  inspected for the candidate implementations. The AGPL hits sometimes associated
+  with DeepFilterNet are third-party VST/application wrappers (for example
+  `Rygtx/DeepFilterNet-VST`), not upstream DeepFilterNet. Those wrappers are not
+  used.
+- Verdict: licensing is **clean enough to proceed to measurement** under the
+  Apache-2.0 or MIT arm, provided both upstream license texts and attribution
+  notices ship with any integrated artifact. No AGPL isolation boundary is
+  required because no AGPL artifact would be redistributed. This remains an
+  engineering audit, not legal advice; owner release sign-off is still required.
+
+### Implementation artifact facts measured during the audit
+
+- crates.io `deep_filter` is stale at 0.2.5 (2022) and is not the current
+  inference runtime. The usable upstream crate is the git `libDF` package at the
+  pinned commit above. Its default-model feature embeds
+  `models/DeepFilterNet3_onnx.tar.gz` (7,983,136 bytes, sha256
+  `c94d91f70911001c946e0fabb4aa9adc37045f45a03b56008cb0c8244cb63616`).
+- Upstream `deep_filter` at that commit is bit-rotted against unconstrained
+  current crates: resolving tract 0.21.20 fails to compile (tract API drift plus
+  an ndarray 0.15/0.16 type split). Holding the four direct tract dependencies
+  at exactly 0.21.4 compiles in release mode. A dependency closure resolved for
+  the direct upstream form contained 141 packages including build/proc-macro
+  dependencies and no copyleft license rows.
+- `deep-filter-rt` 0.2.0 is a separate crates.io maintenance slice of the same
+  upstream inference runtime (MIT OR Apache-2.0), updated to current tract and
+  with the model embedded uncompressed. Its resolved closure contained 123
+  packages including build/proc-macro dependencies and no copyleft license rows.
+  Its NOTICE correctly identifies the upstream provenance and the 2026-11-06
+  weights-license clarification. The embedded model files were byte-compared
+  against the pinned upstream tar member bytes:
+  - `enc.onnx` 1,954,042 bytes, sha256 `7c5399d3da8a50ebef1c1a0ae421b33376aa5e45d0e92df16da7e83c9c131916` — identical
+  - `erb_dec.onnx` 3,292,397 bytes, sha256 `ab669a1d10afe20911728b33053a452071042317a90581092b325da7b2f9d895` — identical
+  - `df_dec.onnx` 3,340,803 bytes, sha256 `23114ce3b0f6464b763ee62f7bb8aab6b2a129a21eabd5bcfe59413db05f278a` — identical
+  - `config.ini` sha256 `415eb925d44990d938fb739f514aa3662c1ec0ea836cff044fa1291b82cb4290` — identical
+- Supply-chain tradeoff: direct upstream code is the cleaner provenance but is
+  unmaintained against current dependency resolution unless the tract versions
+  are pinned; `deep-filter-rt` is current and inference-only but introduces a
+  single-maintainer downstream fork as an additional trust boundary. If either
+  is integrated, pin exact versions and retain this audit's hashes.
+
 ## Required actions before release
 
 - LA-1: owner release-license sign-off for MIT-with-attribution ContentVec-500

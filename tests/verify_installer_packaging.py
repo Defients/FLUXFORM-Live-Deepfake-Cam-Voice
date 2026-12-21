@@ -68,9 +68,12 @@ def check_static_sources():
             fail("Acquisition.cs missing expected implementation token " + token)
     if "AllowAnyHttp" in acq or "http://*" in acq:
         fail("Acquisition.cs appears to permit unrestricted plain HTTP")
+    for token in ["VcamPolicy", "--vcam-policy", "TryRegisterVcamDriver", 'completedComponents.Contains("vcam")', "Install-Vcam.ps1"]:
+        if token not in acq:
+            fail("Acquisition.cs missing virtual-camera component token " + token)
 
     nsi = text(INSTALLER / "FLUXFORM.nsi")
-    for token in ["FLUXFORM.Acquisition.exe", "--manifest", "--select voice", "--skip voice", "ExecWait", "WriteUninstaller", "SharingCountdown", "/TORRENTSHARING=", "Help distribute FLUXFORM release packages", "EnableWindow $sharingNextHandle 0", "InstallDir \"$PROGRAMFILES64", "RequestExecutionLevel admin", "SetShellVarContext all", "HKLM \"Software"]:
+    for token in ["FLUXFORM.Acquisition.exe", "--manifest", "--select voice", "--skip voice", "SEC_VCAM", "--select vcam", "--skip vcam", "Virtual camera (Windows 11)", "Uninstall-Vcam.ps1", "ExecWait", "WriteUninstaller", "SharingCountdown", "/TORRENTSHARING=", "Help distribute FLUXFORM release packages", "EnableWindow $sharingNextHandle 0", "InstallDir \"$PROGRAMFILES64", "RequestExecutionLevel admin", "SetShellVarContext all", "HKLM \"Software"]:
         if token not in nsi:
             fail("NSIS script missing " + token)
     engine_copy = nsi.find('File "/oname=FLUXFORM.Acquisition.exe"')
@@ -80,15 +83,22 @@ def check_static_sources():
         fail("NSIS uninstall ordering does not invoke the acquisition engine before removing it")
 
     wxs = text(INSTALLER / "FLUXFORM.Bundle.wxs")
-    for token in ["<Bundle", "ManagedBootstrapperApplicationHost", "$(var.BootstrapperDll)", "BootstrapperCore.config", "<ExePackage", "bal:Overridable", "FluxformInstallState", "--uninstall", "TorrentSharing", "TorrentContinueAfterExit", "TorrentStartAtLogon", "--progress-json", "--cancel-file", "--operation-id", "--quiet", "PerMachine=\"yes\"", "Root=\"HKLM\"", "Win64=\"yes\"", "[ProgramFiles64Folder]FLUXFORM", "InstallCancelFile", "InstallOperationId", "CommonAppDataFolder"]:
+    for token in ["<Bundle", "ManagedBootstrapperApplicationHost", "InstallVcam", "--vcam-policy", "$(var.BootstrapperDll)", "BootstrapperCore.config", "<ExePackage", "bal:Overridable", "FluxformInstallState", "--uninstall", "TorrentSharing", "TorrentContinueAfterExit", "TorrentStartAtLogon", "--progress-json", "--cancel-file", "--operation-id", "--quiet", "PerMachine=\"yes\"", "Root=\"HKLM\"", "Win64=\"yes\"", "[ProgramFiles64Folder]FLUXFORM", "InstallCancelFile", "InstallOperationId", "CommonAppDataFolder"]:
         if token not in wxs:
             fail("WiX bundle source missing custom managed bootstrapper or sharing token " + token)
+    if wxs.count("--vcam-policy") < 2:
+        fail("WiX bundle must pass --vcam-policy on both install and repair commands")
     if "WixStandardBootstrapperApplication" in wxs:
         fail("stock WiX bootstrapper cannot implement the required delayed sharing consent UI")
     if "<MsiPackage" in wxs:
         fail("WiX bootstrapper should chain the acquisition engine, not an MSI package")
     if "CustomAction" in wxs:
         fail("complex network acquisition must not be implemented as an MSI custom action")
+
+    boot = text(INSTALLER / "FluxformBootstrapper.cs")
+    for token in ["vcamT", "InstallVcam", "vcamT.Checked=true", 'ReadBytes(json,"vcam"', 'vcamT.Text="Virtual camera"']:
+        if token not in boot:
+            fail("bootstrapper missing virtual-camera checkbox token " + token)
 
     nsis_build = text(INSTALLER / "Build-NSIS.ps1")
     wix_build = text(INSTALLER / "Build-WixBundle.ps1")
@@ -102,8 +112,13 @@ def check_static_sources():
         if "ManifestUrl must be HTTPS" not in script:
             fail("installer build script lacks HTTPS manifest policy")
 
+    vcam_builder = text(ROOT / "packaging" / "build_vcam_addon.py")
+    for token in ["fluxform-vcam-addon", "vcam-portable-v1", "FLUXFORM/vcam/", "FluxformVcamSource.dll", "Install-Vcam.ps1", "Uninstall-Vcam.ps1"]:
+        if token not in vcam_builder:
+            fail("vcam payload builder missing " + token)
+
     manifest_builder = text(ROOT / "packaging" / "build_acquisition_manifest.py")
-    for token in ["schema_version", "preserve_user_state", "bittorrent", "loopback", "--enable-bittorrent", "torrent_base64", "url-list"]:
+    for token in ["schema_version", "preserve_user_state", "bittorrent", "loopback", "--enable-bittorrent", "torrent_base64", "url-list", "vcam", "FLUXFORM Camera virtual camera", "--vcam"]:
         if token not in manifest_builder:
             fail("manifest builder missing " + token)
 
@@ -113,7 +128,7 @@ def check_static_sources():
         if token not in seeder:
             fail("Seeder.cs missing trust/lifecycle token " + token)
     bootstrapper = text(INSTALLER / "FluxformBootstrapper.cs")
-    for token in ["countdownTicks=30", "shareT.Checked=false", "TorrentSharing", "Continue sharing after FLUXFORM exits", "Start the sharing helper when I sign in to Windows", "FLUX//INITIATRIX", "YOUR FORM", "awaits.", "T.Editorial", "T.Mono", "setup-assisted", "SystemParametersInfo", "FluxformManifestUrl", "existingInstall"]:
+    for token in ["countdownTicks=30", "shareT.Checked=false", "TorrentSharing", "Continue sharing after FLUXFORM exits", "Start the sharing helper when I sign in to Windows", "FLUXFORM   /   SETUP", "RENDER STUDIO", "YOUR FORM", "awaits.", "T.Editorial", "T.Mono", "checkpoint-free", 'renderT.Checked=true', 'InstallRender"]=renderT.Checked?"on":"off"' , "SystemParametersInfo", "FluxformManifestUrl", "existingInstall"]:
         if token not in bootstrapper:
             fail("custom Burn bootstrapper missing delayed default-off consent token " + token)
     if "Prepare-InitiatrixAssets.ps1" not in wix_build or "Fluxform.Initiatrix" not in wix_build or "installer-icon.ico" not in wix_build:
@@ -192,8 +207,12 @@ def check_real_manifest():
     if ((data.get("product") or {}).get("version")) != product_version():
         fail("real manifest product version does not match AssemblyInformationalVersion")
     components = {c["id"]: c for c in data["components"]}
-    if set(components) != {"core", "voice"}:
-        fail("real manifest must contain exactly the core and voice components")
+    if "core" not in components:
+        fail("real manifest must contain the core component")
+    if not set(components) <= {"core", "voice", "vcam"}:
+        fail("real manifest contains unexpected components: " + repr(sorted(components)))
+    if "vcam" in components and components["vcam"].get("default_selected") is not True:
+        fail("vcam component must be default-selected (owner decision: opt-out, not opt-in)")
     for c in components.values():
         if sum(p["bytes"] for p in c["parts"]) != c["archive"]["bytes"]:
             fail("part byte counts do not add up for " + c["id"])
@@ -201,9 +220,12 @@ def check_real_manifest():
 
 
 def main():
+    global DIST
     parser = argparse.ArgumentParser()
+    parser.add_argument('--dist', type=Path, default=DIST, help='Installer staging directory with manifest-test subdirectory')
     parser.add_argument("--require-artifacts", action="store_true")
     args = parser.parse_args()
+    DIST = args.dist.resolve()
     os.chdir(str(ROOT))
     check_static_sources()
     check_artifacts(args.require_artifacts)

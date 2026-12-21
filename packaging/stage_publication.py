@@ -34,6 +34,13 @@ DEFAULT_VENDOR = ROOT / "vendor"
 # Allowlist: files copied verbatim (src_rel -> dst_rel, None keeps the name).
 # ---------------------------------------------------------------------------
 ROOT_FILES = [
+    "chronotrix/README.md", "chronotrix/requirements.txt", "chronotrix/dependency-inventory.json",
+    "chronotrix/worker.py",
+    "chronotrix/media.py",
+    "chronotrix/transform.py",
+    "chronotrix/subjects.py",
+    "chronotrix/checksubjects.py",
+    "chronotrix/restyle.py",
     "AGENTS.md", "BUILDING.md", "Build.ps1", "Build-Portable.ps1",
     "README.txt", "THIRD-PARTY.txt", "THIRD_PARTY_NOTICES", "FLUXIDENTITY.md",
     "README.md", "CONTRIBUTING.md", "SECURITY.md", "LICENSE", "NOTICE",
@@ -67,6 +74,9 @@ TREE_COPIES = [
     (".github", ".github", ()),
     ("voxtrix/worker", "voxtrix/worker", ()),
     ("voxtrix/native", "voxtrix/native", ("target",)),
+    # Native virtual-camera source is publishable MIT-derived first-party work,
+    # but NuGet package payloads and every local x64 build/intermediate tree are not.
+    ("vcam", "vcam", ("x64", "packages", ".vs")),
 ]
 
 GENERIC_EXCLUDES = ("__pycache__", "*.pyc", "*.pyo", "*.bak", ".DS_Store", "Thumbs.db")
@@ -168,6 +178,8 @@ REQUIRED = [
     "voxtrix/native/Cargo.toml", "profiles/Neutral.json",
     ".github/workflows/ci.yml", "packaging/privacy_markers.py",
     "docs/screenshots/README.md", "docs/RESPONSIBLE-USE.md",
+    "vcam/Build-Vcam.ps1", "vcam/native/VCAMSAMPLE_UPSTREAM_LICENSE",
+    "vcam/native/FluxformVcamSource/FluxformVcamSource.vcxproj",
 ]
 
 GITIGNORE = """\

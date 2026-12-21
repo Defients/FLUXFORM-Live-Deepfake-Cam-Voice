@@ -17,17 +17,17 @@ namespace Fluxform
 
         private FluxButton BuildSmallFavoriteButton(ParamDef p)
         {
-            var star = new FluxButton { Icon = FluxIcon.Star, IconOnly = true,
-                Kind = FluxButtonKind.Ghost, Width = 20, Height = 20,
-                ForeColor = favoriteParams.Contains(p.Id) ? Ui.Gold : Ui.Faint,
+            var star = new FluxButton { Icon = FluxIcon.Star, IconOnly = true, IconSize = 14,
+                Kind = FluxButtonKind.Ghost, Width = Ui.S(20), Height = Ui.S(20),
+                ForeColor = favoriteParams.Contains(p.Id) ? Ui.Gold : Ui.Decor,
                 HoverForeColor = Ui.GoldDim,
                 BackColor = Ui.Obsidian, AccessibleName = "Toggle favorite for " + p.Label };
-            hints.SetToolTip(star, "Add or remove " + p.Label + " in Favorites.");
+            hints.SetToolTip(star, "Favorite");
             star.Click += (s, e) => {
                 bool starred;
                 if (favoriteParams.Contains(p.Id)) { favoriteParams.Remove(p.Id); starred = false; }
                 else { favoriteParams.Add(p.Id); starred = true; }
-                star.ForeColor = starred ? Ui.Gold : Ui.Faint;
+                star.ForeColor = starred ? Ui.Gold : Ui.Decor;
                 star.Invalidate();
                 Remember();
             };
@@ -36,24 +36,23 @@ namespace Fluxform
 
         private FluxButton BuildSmallResetButton(ParamDef p)
         {
-            var reset = new FluxButton { Icon = FluxIcon.Reset, IconOnly = true,
-                Kind = FluxButtonKind.Ghost, Width = 20, Height = 20,
+            var reset = new FluxButton { Icon = FluxIcon.Reset, IconOnly = true, IconSize = 15,
+                Kind = FluxButtonKind.Ghost, Width = Ui.S(20), Height = Ui.S(20),
                 BackColor = Ui.Obsidian, AccessibleName = "Reset " + p.Label };
             hints.SetToolTip(reset, "Reset " + p.Label + " to neutral.");
             reset.Click += (s, e) => ParamChanged(p.Id, p.Neutral);
             return reset;
         }
 
-        private Control BuildBoolParam(ParamDef p, bool enabled)
+        private Control BuildBoolParam(ParamDef p, bool enabled, bool inHeading = false)
         {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 48,
-                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, 3) };
-            var label = new Label { Text = FunctionalLabel(p), Font = Ui.Body, ForeColor = Ui.Spectral,
-                Left = 2, Top = 12, Width = panel.Width - 104, Height = 23, UseMnemonic = false, AutoEllipsis = true };
-            var toggle = new FluxToggle { Left = panel.Width - 43, Top = 13, Checked = Profiles.GetBool(geometry, p.Id),
+            var panel = new Panel { Width = RowWidth, Height = Ui.S(36), BackColor = Prism.Panel,
+                Margin = new Padding(0, 0, 0, Ui.S(2)), Tag = "reflow_row" };
+            var label = new Label { Text = FunctionalLabel(p), Visible = !inHeading, Font = Ui.Body, ForeColor = Ui.Spectral,
+                TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true };
+            var toggle = new FluxToggle { Checked = Profiles.GetBool(geometry, p.Id),
                 Enabled = enabled, AccessibleName = FunctionalLabel(p) };
-            if (!string.Equals(FunctionalLabel(p), p.Label, StringComparison.Ordinal))
-                hints.SetToolTip(label, p.Label);
+            hints.SetToolTip(label, p.Label + " · " + Ui.ParameterCopy(p.Description));
             var reset = BuildSmallResetButton(p);
             var star = BuildSmallFavoriteButton(p);
             reset.Enabled = enabled;
@@ -63,35 +62,45 @@ namespace Fluxform
                 label.ForeColor = modified ? Ui.Gold : Ui.Spectral;
                 reset.Visible = modified;
             };
-            toggle.CheckedChanged += (s, e) => { ParamChanged(p.Id, toggle.Checked); syncModified(); };
-            reset.Click += (s, e) => syncModified();
-            hints.SetToolTip(toggle, p.Description);
+            toggle.CheckedChanged += (s, e) => {
+                if (Profiles.GetBool(geometry, p.Id) != toggle.Checked) ParamChanged(p.Id, toggle.Checked);
+                syncModified();
+            };
+            reset.Click += (s, e) => {
+                if (!toggle.IsDisposed) toggle.Checked = Profiles.GetBool(geometry, p.Id);
+                syncModified();
+            };
+            hints.SetToolTip(toggle, Ui.ParameterCopy(p.Description));
             panel.Controls.Add(label);
             panel.Controls.Add(toggle);
             panel.Controls.Add(reset);
             panel.Controls.Add(star);
-            panel.Resize += (s, e) => {
-                label.Width = panel.Width - 104;
-                toggle.Left = panel.Width - 43;
-                reset.SetBounds(panel.Width - 68, 14, 20, 20);
-                star.SetBounds(panel.Width - 91, 14, 20, 20);
+            Action arrange = () => {
+                int mid = panel.Height / 2;
+                star.SetBounds(panel.Width - Ui.S(30), mid - Ui.S(11), Ui.S(22), Ui.S(22));
+                toggle.Location = new Point(star.Left - Ui.S(14) - toggle.Width, mid - toggle.Height / 2);
+                reset.SetBounds(toggle.Left - Ui.S(34), mid - Ui.S(11), Ui.S(22), Ui.S(22));
+                label.SetBounds(Ui.S(8), 0, Math.Max(Ui.S(40), reset.Left - Ui.S(10)), panel.Height);
             };
+            panel.Resize += (s, e) => arrange();
+            arrange();
             syncModified();
             return panel;
         }
 
         private Control BuildEnumParam(ParamDef p, bool enabled)
         {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 62,
-                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, 3) };
+            var panel = new Panel { Width = RowWidth, Height = Ui.S(44),
+                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, Ui.S(3)) };
             var label = new Label { Text = p.Label, Font = Ui.Body, ForeColor = Ui.Spectral,
-                Left = 2, Top = 2, Width = panel.Width - 8, Height = 21, UseMnemonic = false };
-            var box = new FluxDropdown { Left = 2, Top = 27, Width = Math.Max(150, panel.Width - 82),
+                TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
+            var box = new FluxDropdown { Left = Ui.S(2), Top = Ui.S(27), Width = Math.Max(Ui.S(150), panel.Width - Ui.S(82)),
                 Enabled = enabled, AccessibleName = p.Label };
             var reset = BuildSmallResetButton(p);
             var star = BuildSmallFavoriteButton(p);
             reset.Enabled = enabled;
             star.Enabled = enabled;
+            box.OptionLabel = FluxDropdown.OptionCaption;
             box.Items.AddRange(p.Options.Select(o => (object)o).ToArray());
             box.SelectedItem = Profiles.GetString(geometry, p.Id);
             Action syncModified = () => {
@@ -104,42 +113,38 @@ namespace Fluxform
                 box.SelectedItem = Convert.ToString(p.Neutral, CultureInfo.InvariantCulture);
                 syncModified();
             };
-            hints.SetToolTip(box, p.Description);
+            hints.SetToolTip(box, Ui.ParameterCopy(p.Description));
             panel.Controls.Add(label);
             panel.Controls.Add(box);
             panel.Controls.Add(reset);
             panel.Controls.Add(star);
-            panel.Resize += (s, e) => {
-                label.Width = panel.Width - 8;
-                box.Width = Math.Max(150, panel.Width - 82);
-                reset.SetBounds(panel.Width - 48, 30, 20, 20);
-                star.SetBounds(panel.Width - 25, 30, 20, 20);
-            };
+            LayoutChoiceRow(panel, label, reset, star, (x, y, w) =>
+                box.SetBounds(x, y, w, Ui.S(30)));
             syncModified();
             return panel;
         }
 
         private Control BuildColorParam(ParamDef p, bool enabled)
         {
-            var panel = new Panel { Width = Math.Max(250, RowWidth - 4), Height = 62,
-                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, 3) };
+            var panel = new Panel { Width = RowWidth, Height = Ui.S(44),
+                BackColor = Ui.Obsidian, Margin = new Padding(0, 0, 0, Ui.S(3)) };
             string hex = Profiles.GetString(geometry, p.Id);
             var label = new Label { Text = p.Label, Font = Ui.Body, ForeColor = Ui.Spectral,
-                Left = 2, Top = 2, Width = panel.Width - 8, Height = 21, UseMnemonic = false };
-            var swatch = new Panel { Left = 2, Top = 28, Width = 30, Height = 23,
+                TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true, UseMnemonic = false };
+            var swatch = new FluxPanel { Left = Ui.S(2), Top = Ui.S(28), Width = Ui.S(30), Height = Ui.S(23),
                 BackColor = ColorTranslator.FromHtml(hex) };
-            var text = new TextBox { Left = 40, Top = 28, Width = 86, Text = hex,
-                BackColor = Ui.Carbon, ForeColor = Ui.Spectral, BorderStyle = BorderStyle.FixedSingle,
+            var text = new FluxTextBox { Left = Ui.S(40), Top = Ui.S(28), Width = Ui.S(86), Text = hex,
+                BackColor = Ui.Carbon, ForeColor = Ui.Spectral, BorderStyle = BorderStyle.None,
                 Font = Ui.MonoSmall, Enabled = enabled, AccessibleName = p.Label + " hex" };
-            var pick = new FluxButton { Text = "Pick", Left = 134, Top = 26, Width = 58, Height = 25, Enabled = enabled };
+            var pick = new FluxButton { Text = "Pick", Left = Ui.S(134), Top = Ui.S(26), Width = Ui.S(58), Height = Ui.S(25), Enabled = enabled };
             var reset = BuildSmallResetButton(p);
             var star = BuildSmallFavoriteButton(p);
             reset.Enabled = enabled;
             star.Enabled = enabled;
             pick.Click += (s, e) => {
-                using (var dialog = new ColorDialog { Color = swatch.BackColor, FullOpen = true })
+                using (var dialog = new FluxColorDialog(swatch.BackColor))
                     if (dialog.ShowDialog(this) == DialogResult.OK)
-                        text.Text = string.Format("#{0:x2}{1:x2}{2:x2}", dialog.Color.R, dialog.Color.G, dialog.Color.B);
+                        text.Text = string.Format("#{0:x2}{1:x2}{2:x2}", dialog.SelectedColor.R, dialog.SelectedColor.G, dialog.SelectedColor.B);
             };
             Action syncModified = () => {
                 bool modified = IsParameterModified(p);
@@ -157,19 +162,54 @@ namespace Fluxform
                 text.Text = Convert.ToString(p.Neutral, CultureInfo.InvariantCulture);
                 syncModified();
             };
-            hints.SetToolTip(text, p.Description + " Enter #RRGGBB.");
+            hints.SetToolTip(text, Ui.ParameterCopy(p.Description) + " Enter #RRGGBB.");
             panel.Controls.Add(label);
             panel.Controls.Add(swatch);
-            panel.Controls.Add(text);
+            var well = new FluxInputWell(text) { Width = Ui.S(88) };
+            panel.Controls.Add(well);
+            pick.Kind = FluxButtonKind.Secondary;
+            pick.AccessibleName = "Choose " + p.Label;
+            swatch.Cursor = enabled ? Cursors.Hand : Cursors.Default;
+            swatch.Click += (s, e) => { if (enabled) pick.PerformClick(); };
+            hints.SetToolTip(swatch, "Choose " + p.Label);
+            swatch.Paint += (s, e) => {
+                var g = e.Graphics;
+                g.Clear(Prism.Panel);
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                using (var brush = new SolidBrush(swatch.BackColor))
+                using (var pen = new Pen(Ui.Blend(swatch.BackColor, Ui.Spectral, .38)))
+                {
+                    g.FillEllipse(brush, 1, 1, swatch.Width - 3, swatch.Height - 3);
+                    g.DrawEllipse(pen, 1, 1, swatch.Width - 3, swatch.Height - 3);
+                }
+            };
             panel.Controls.Add(pick);
             panel.Controls.Add(reset);
             panel.Controls.Add(star);
-            panel.Resize += (s, e) => {
-                reset.SetBounds(panel.Width - 48, 28, 20, 20);
-                star.SetBounds(panel.Width - 25, 28, 20, 20);
-            };
+            LayoutChoiceRow(panel, label, reset, star, (x, y, w) => {
+                swatch.SetBounds(x, y + Ui.S(2), Ui.S(26), Ui.S(26));
+                well.SetBounds(swatch.Right + Ui.S(6), y, Ui.S(88), Ui.S(30));
+                pick.SetBounds(well.Right + Ui.S(6), y, Math.Min(Ui.S(76), w - Ui.S(126)), Ui.S(30));
+            });
             syncModified();
             return panel;
+        }
+
+        private static void LayoutChoiceRow(Panel panel, Label label, FluxButton reset, FluxButton star,
+            Action<int, int, int> place)
+        {
+            Action arrange = () => {
+                bool inline = panel.Width >= Ui.S(450);
+                panel.Height = Ui.S(inline ? 44 : 66);
+                int y = Ui.S(inline ? 7 : 30);
+                star.SetBounds(panel.Width - Ui.S(30), y + Ui.S(4), Ui.S(22), Ui.S(22));
+                reset.SetBounds(star.Left - Ui.S(26), star.Top, star.Width, star.Height);
+                int x = Ui.S(inline ? 174 : 8);
+                label.SetBounds(Ui.S(8), Ui.S(2), inline ? Ui.S(162) : panel.Width - Ui.S(16), Ui.S(inline ? 40 : 26));
+                place(x, y, Math.Max(Ui.S(166), reset.Left - x - Ui.S(6)));
+            };
+            panel.Resize += (s, e) => arrange();
+            arrange();
         }
 
         // User-facing names for execution switches.  Persisted ids and registry
@@ -187,7 +227,15 @@ namespace Fluxform
                 case "crease_enabled": return "Smile lines";
                 case "gpen_enabled": return "Face restoration";
                 case "hybratrix_lighting_enabled": return "Lighting";
-                default: return p.Label;
+                case "hybratrix_brightness": return "Brightness";
+                case "hybratrix_warmth": return "Warmth";
+                case "hybratrix_contrast": return "Contrast";
+                case "gpen_strength": return "Restoration blend";
+                case "fluxshadow_strength": return "Shadow strength";
+                case "eyebrow_geometry": return "Brow shape";
+                case "eye_fx_strength": return "Eye strength";
+                case "neotrix_strength": return "Shape strength";
+                default: return Ui.ParameterCopy(p.Label);
             }
         }
 
@@ -199,9 +247,10 @@ namespace Fluxform
                 double neutral = Convert.ToDouble(p.Neutral, CultureInfo.InvariantCulture);
                 double value = p.Type == "int" ? Profiles.GetInt(geometry, p.Id) : Profiles.GetDouble(geometry, p.Id);
                 var precision = new PrecisionControl(p.Id, FunctionalLabel(p), p.Min, p.Max, value, neutral,
-                    p.Type == "int" ? 0 : Math.Max(1, p.Precision), p.Description) {
-                    Width = Math.Max(250, RowWidth - 24)
+                    p.Type == "int" ? 0 : Math.Max(1, p.Precision), Ui.ParameterCopy(p.Description), p.EntryMin, p.EntryMax) {
+                    Width = Math.Max(Ui.S(250), RowWidth - Ui.S(24))
                 };
+                precision.UseLookLayout();
                 precision.ValueCommitted += (key, number) =>
                     ParamChanged(key, p.Type == "int" ? (object)(int)Math.Round(number) : (object)number);
                 precision.SetControlEnabled(enabled);
@@ -220,8 +269,8 @@ namespace Fluxform
                     Remember();
                     precisionControl.Favorite = starred;
                 };
-                inner.Width = Math.Max(250, RowWidth - 4);
-                inner.Margin = new Padding(0, 0, 0, Ui.S(6));
+                inner.Width = Math.Max(Ui.S(250), RowWidth - Ui.S(4));
+                inner.Margin = new Padding(0, 0, 0, Ui.S(2));
             }
             return inner;
         }
@@ -229,7 +278,8 @@ namespace Fluxform
         private bool ParameterMatches(ParamDef p, string needle)
         {
             if (string.IsNullOrWhiteSpace(needle)) return true;
-            return p.Label.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
+            return FunctionalLabel(p).IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                p.Label.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
                 p.Id.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
                 p.Group.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
                 p.Subsystem.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0;
@@ -269,11 +319,22 @@ namespace Fluxform
         private bool AddRefinementSection(string title, IEnumerable<ParamDef> rows, string description)
         {
             var allRows = rows.ToArray();
-            var list = allRows.Where(ParameterVisible).ToArray();
+            // Search and filters belong to the expanded refinement browser.
+            var list = editor == EditRefinement && (refinementAllOpen || refinementSearch.Length != 0 || refinementFocus != null)
+                ? allRows.Where(ParameterVisible).ToArray() : allRows;
             if (list.Length == 0) return false;
-            var section = new FluxSection(title) { Width = Math.Max(250, RowWidth - 4),
-                Margin = new Padding(0, 0, 0, 7) };
+            var section = new FluxSection(title) { Width = Math.Max(Ui.S(250), RowWidth - Ui.S(4)),
+                Margin = new Padding(0, 0, 0, Ui.S(7)) };
+            // Keep the original title as the stored disclosure and SPECTRIX key.
+            section.AccessibleName = Ui.ParameterCopy(title);
+            section.DisplayTitle = title == "Geometry Eyes" ? "Eye shape" :
+                title == "OCULATRIX Master" ? "Eye effects" :
+                title == "OCULATRIX Morph" ? "Eyes · Contour" :
+                title == "PHILTRIX" ? "Philtrum" : title == "LIPTRIX" ? "Lip shape" :
+                title == "DERMATRIX Blemish Removal" ? "Blemish removal" :
+                Ui.ParameterCopy(title).Replace("OCULATRIX ", "Eyes · ");
             int modified = ModifiedIn(allRows);
+            section.ItemCount = allRows.Length;
             section.ModifiedCount = modified;
             section.Expanded = !collapsedRefinementSections.Contains(title);
             section.ExpansionChanged += (s, e) => {
@@ -288,32 +349,50 @@ namespace Fluxform
                 control.Width = section.Width - 4;
                 SpectrixAttachParameter(control, p.Id);
                 section.Body.Controls.Add(control);
+                string why;
+                if (refinementFilter == "favorites" && favoriteParams.Contains(p.Id) && SymmetrixPinCatalog.EligibleParameter(p, out why))
+                {
+                    string id = SymmetrixPinCatalog.RegistryPin(p.Id);
+                    var pin = new FluxButton { Width = Ui.S(128), Height = Ui.S(30), Kind = FluxButtonKind.Outline,
+                        Margin = new Padding(Ui.S(6), 0, 0, Ui.S(8)), BackColor = Ui.Obsidian };
+                    Action update = () => {
+                        bool set = SymmetrixPins().Pins.Contains(id);
+                        pin.Text = set ? "\u2713 Pinned" : "Add to pins";
+                        pin.AccessibleName = pin.Text + " - " + p.Label;
+                        pin.Enabled = !set;
+                    };
+                    pin.Click += (sender, args) => AddSymmetrixPin(id, pin);
+                    pinLayoutChanged += update;
+                    pin.Disposed += delegate { pinLayoutChanged -= update; };
+                    update();
+                    section.Body.Controls.Add(pin);
+                }
             }
-            if (!string.IsNullOrEmpty(description))
-            {
-                var note = new Label { Text = description, Font = Ui.Small, ForeColor = Ui.Muted,
-                    Width = section.Width - 8, Height = 28, Margin = new Padding(0, 0, 0, 5), UseMnemonic = false };
-                section.Body.Controls.Add(note);
-            }
-            string resetTitle = "Reset " + title;
-            var reset = new FluxButton { Text = resetTitle, Icon = FluxIcon.Reset,
-                Kind = FluxButtonKind.Ghost,
-                Width = TextRenderer.MeasureText(resetTitle, Ui.Button).Width + 58,
-                Height = 27, Margin = new Padding(0, 0, 0, 4),
-                BackColor = Ui.Obsidian, Enabled = modified != 0 };
-            hints.SetToolTip(reset, modified == 0 ? title + " is already at neutral." :
-                "Reset every control in " + title + " to neutral as one undoable edit.");
-            reset.Click += (s, e) => {
-                var before = Profiles.Clone(geometry);
-                foreach (var p in allRows)
-                    Profiles.Set(geometry, p.Id, p.Neutral);
-                RecordAppearanceSnapshot(before, geometry);
-                Changed();
-                Navigate(page);
+            if (!string.IsNullOrEmpty(description)) section.SetHeaderTip(hints, description);
+            var reset = new FluxButton { AccessibleName = "Reset " + title, Icon = FluxIcon.Reset,
+                IconOnly = true, Kind = FluxButtonKind.Ghost, BackColor = Ui.Obsidian, Enabled = modified != 0, Visible = modified != 0 };
+            hints.SetToolTip(reset, "Reset " + title + " to neutral. You can undo this.");
+            Action refresh = () => {
+                int count = ModifiedIn(allRows);
+                if (count == modified) return;
+                modified = count;
+                section.ModifiedCount = count;
+                reset.Visible = reset.Enabled = count != 0;
             };
-            section.Body.Controls.Add(reset);
+            ObserveLookEdits(section, refresh);
+            reset.Click += (s, e) => ResetParameterGroup(allRows);
+            section.AddReset(reset);
             right.Controls.Add(section);
             return true;
+        }
+
+        private void ResetParameterGroup(IEnumerable<ParamDef> rows)
+        {
+            var before = Profiles.Clone(geometry);
+            foreach (var p in rows) Profiles.Set(geometry, p.Id, p.Neutral);
+            RecordAppearanceSnapshot(before, geometry);
+            Changed();
+            Navigate(page);
         }
 
         private void ResetAllRefinement()
@@ -340,8 +419,8 @@ namespace Fluxform
         // bar owns search and the edit bar owns save/undo/reset.
         private void DrawRefinement(string focus)
         {
-            var areas = new FluxSegmented { Width = Math.Max(250, RowWidth - 4), Height = 31,
-                Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian, Accent = Ui.Rupture,
+            var areas = new FluxSegmented { Tag = "reflow_row", Width = Math.Max(Ui.S(250), RowWidth - Ui.S(4)), Height = Ui.S(31),
+                Margin = new Padding(0, 0, 0, Ui.S(7)), BackColor = Ui.Obsidian, Accent = Ui.Rupture,
                 AccessibleName = "Refinement area" };
             areas.SetItems(new[] { "All", "Appearance", "Eyes", "Skin", "Lips" });
             int selectedArea = 0;
@@ -364,8 +443,8 @@ namespace Fluxform
 
             int favoriteCount = Registry.Params.Count(p => favoriteParams.Contains(p.Id));
             int modifiedCount = Registry.Params.Count(IsParameterModified);
-            var modes = new FluxSegmented { Width = Math.Max(250, RowWidth - 4), Height = 31,
-                Margin = new Padding(0, 0, 0, 7), BackColor = Ui.Obsidian, Accent = Ui.Rupture,
+            var modes = new FluxSegmented { Tag = "reflow_row", Width = Math.Max(Ui.S(250), RowWidth - Ui.S(4)), Height = Ui.S(31),
+                Margin = new Padding(0, 0, 0, Ui.S(7)), BackColor = Ui.Obsidian, Accent = Ui.Rupture,
                 AccessibleName = "Refinement parameter filter" };
             modes.SetItems(new[] {
                 "All  " + Registry.Params.Length,
@@ -378,22 +457,21 @@ namespace Fluxform
                 Remember();
                 Navigate(page);
             };
-            hints.SetToolTip(modes, "Choose whether the inspector shows all controls, starred favorites, or only values different from neutral. Arrow keys move between modes.");
             right.Controls.Add(modes);
 
-            TextBlock("Gold labels mark values different from neutral. Click a number to type an exact value.", Ui.Muted, 8);
+            hints.SetToolTip(modes, "Gold is above neutral, cyan below. Click a number for exact entry.");
 
             int contentBefore = right.Controls.Count;
             if (focus == "Appearance" || focus == null)
             {
                 AddRefinementSection("Master", Registry.ForGroup("Appearance", "Master"),
-                    "Global NEOTRIX strength, Pose Guard, geometry stage and midline alignment.");
+                    "Global Face shape strength, Pose Guard, geometry stage and midline alignment.");
                 AddRefinementSection("Structure", Registry.ForGroup("Appearance", "Jaw & Chin"),
                     "Facial proportions, jaw, chin, forehead and temple geometry.");
                 AddRefinementSection("Nose & Midface", Registry.ForGroup("Appearance", "Midface & Nose"),
                     "Nose, cheek and midface structure.");
                 AddRefinementSection("Geometry Eyes", Registry.ForGroup("Appearance", "Upper Face & Eyes"),
-                    "NEOTRIX eye and brow geometry. OCULATRIX optical refinement follows below.");
+                    "Face shape eye and brow geometry. Eye effects optical refinement follows below.");
             }
             if (focus == "Eyes" || focus == null)
             {
@@ -420,17 +498,36 @@ namespace Fluxform
             if (right.Controls.Count == contentBefore)
             {
                 string message = refinementFilter == "favorites" ?
-                    "No favorite controls match. Star a parameter or return to All." :
+                    "No favorites here. Star a control to add it." :
                     refinementFilter == "modified" ?
-                    "No modified controls match. Values are currently at neutral for this view." :
-                    "No refinement controls match the current search.";
+                    "No edits here." :
+                    "No matching controls.";
                 TextBlock(message, Ui.Faint, 9);
             }
         }
 
-        private void DrawSettingsWorkspace(string requested)
+        private void DrawInterfaceSettings()
         {
-            SectionBlock("Workspace");
+            TextBlock("Interface motion", Theme.Gold);
+            var motion = Combo("Interface motion");
+            motion.Items.AddRange(new object[] { "Living", "Reduced", "Static" });
+            motion.SelectedItem = Motion.Mode.ToString();
+            Action<MotionMode> setMotion = mode => {
+                if (Motion.Mode == mode) return;
+                Motion.ApplyMode(mode);
+                motion.SelectedItem = mode.ToString();
+                RenderWorkspaceSurface("Interface");
+                Invalidate(true);
+                Remember();
+            };
+            motion.SelectionChangeCommitted += (s, e) => {
+                MotionMode selectedMotion;
+                if (Enum.TryParse((string)motion.SelectedItem, out selectedMotion))
+                {
+                    setMotion(selectedMotion);
+                }
+            };
+            SectionBlock("Layout and guidance");
             Add("Reset layout preferences", () => {
                 refinementRegion = "Face shape";
                 refinementAllOpen = false;
@@ -439,20 +536,26 @@ namespace Fluxform
                 Remember();
                 SetStatus("Layout preferences reset.", false);
             });
-            Add("Replay first-run guide", () => ShowFirstTransformationWizard(true));
-            Toggle("Show tips", tipsEnabled, v => { tipsEnabled = v; ApplyTipsPreference(); Remember(); });
-            TextBlock("Tips explain a feature the first time you meet it — like the camera backend guidance in the capture picker. Turning tips off also hides hover hints on controls.", Theme.Ash);
+
+            Toggle("Show tips", tipsEnabled, v => { tipsEnabled = v; ApplyTipsPreference(); Remember(); RenderWorkspaceSurface("Interface"); });
+            TextBlock("Show first-use guidance as you explore new tools.", Theme.Ash);
             var refreshTips = Add("Refresh tips", () => {
+                RetirePageTips();
                 seenTips.Clear();
                 Remember();
                 SetStatus("Tips refreshed — each one will appear again the first time you reach its feature.", false);
-                Navigate(requested);
+                Navigate("Interface");
             }, seenTips.Count > 0);
             hints.SetToolTip(refreshTips, seenTips.Count > 0 ? "Show every tip again the next time you reach its feature." :
                 "Available after you close a tip.");
+        }
+
+        private void DrawSettingsWorkspace(string requested)
+        {
+            SectionBlock("Updates");
+            DrawUpdateSettings();
             SectionBlock("Runtime & diagnostics");
             DrawAdvanced();
-            SectionBlock("About FLUXFORM");
             DrawAbout();
         }
     }

@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 
 from dot.simswap.mediapipe.utils.mediapipe_landmarks import MediaPipeLandmarks
+from dot.fluxscope import run_stage
 
 # Recommended starting points. "off" is the backward-compatible baseline.
 PRESETS = {
@@ -445,23 +446,25 @@ def _debug_view(before, after, region, info):
     }
 
 
-def _emit(image, disp, landmarks, lip, pose_gate):
+def _emit(image, disp, landmarks, lip, pose_gate, instrument_scope=None):
     """One resample, with LIPTRIX composed onto ``disp`` when it is active."""
     from dot.simswap.util.liptrix import lip_is_active, render_lips
     if lip_is_active(lip):
-        return render_lips(image, landmarks, lip, pose_gate=pose_gate, base_disp=disp)
+        return run_stage(instrument_scope, "lip_render_total", render_lips,
+                         image, landmarks, lip, pose_gate=pose_gate, base_disp=disp, instrument_scope=instrument_scope)
     if disp is None:
         return image
     dx, dy = disp
     h, w = image.shape[:2]
     full_y, full_x = np.mgrid[:h, :w].astype(np.float32)
-    return cv2.remap(
+    return run_stage(
+        instrument_scope, "mouth_shared_remap", cv2.remap,
         image, full_x + dx, full_y + dy,
         interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT_101,
     )
 
 
-def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, lip=None):
+def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, lip=None, instrument_scope=None):
     """Photometric pass, then one remap of philtrum plus optional extra displacement.
 
     ``extra_disp`` is an optional (disp_x, disp_y) pair already in sampling
@@ -476,22 +479,23 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
         disp_x, disp_y = extra_disp
     else:
         if not philtrum_is_active(params):
-            return _emit(image, extra_disp, landmarks, lip, pose_gate)
+            return _emit(image, extra_disp, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
         caller = params
         params = params.clamped()
-        region = analyze_philtrum(landmarks)
+        region = run_stage(instrument_scope, "philtrum_analyze", analyze_philtrum, landmarks)
         if region is None:
             if caller.debug:
                 caller.debug_view = {"confidence": 0.0, "atten": 0.0, "preview": None,
                                      "influence_max": 0.0, "photo_max": 0.0, "disp_max": 0.0}
             if extra_disp is None:
-                return _emit(image, None, landmarks, lip, pose_gate)
+                return _emit(image, None, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
             disp_x, disp_y = extra_disp
             region = None
         else:
             before = image if caller.debug else None
-            image, photo_max = apply_photometric(image, region, params)
-            geom = geometry_displacement(image.shape[0], image.shape[1], region, params, pose_gate)
+            image, photo_max = run_stage(instrument_scope, "philtrum_photometric", apply_photometric, image, region, params)
+            geom = run_stage(instrument_scope, "philtrum_geometry", geometry_displacement,
+                             image.shape[0], image.shape[1], region, params, pose_gate)
             if extra_disp is None and geom is None:
                 if caller.debug and before is not None:
                     caller.debug_view = _debug_view(before, image, region, {
@@ -500,7 +504,7 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                         "photo_max": photo_max,
                         "disp_max": 0.0,
                     })
-                return _emit(image, None, landmarks, lip, pose_gate)
+                return _emit(image, None, landmarks, lip, pose_gate, instrument_scope=instrument_scope)
             if geom is None:
                 disp_x, disp_y = extra_disp
             elif extra_disp is None:
@@ -509,7 +513,7 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                 disp_x = extra_disp[0] + geom[0]
                 disp_y = extra_disp[1] + geom[1]
             disp_peak = float(max(np.max(np.abs(disp_x)), np.max(np.abs(disp_y))))
-            warped = _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate)
+            warped = _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate, instrument_scope=instrument_scope)
             if caller.debug and before is not None:
                 caller.debug_view = _debug_view(before, warped, region, {
                     "confidence": region["confidence"],
@@ -519,4 +523,4 @@ def refine_philtrum(image, landmarks, params, pose_gate=1.0, extra_disp=None, li
                 })
             return warped
 
-    return _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate)
+    return _emit(image, (disp_x, disp_y), landmarks, lip, pose_gate, instrument_scope=instrument_scope)

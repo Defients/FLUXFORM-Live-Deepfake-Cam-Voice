@@ -42,7 +42,7 @@ def scan_zip(path):
     result = {"path": str(path), "name": path.name, "sha256": sha256(path), "bytes": path.stat().st_size,
               "file_count": 0, "uncompressed_bytes": 0, "user_state_entries": [], "machine_path_markers": [],
               "root_executable_entries": [], "voice_payload_entries": 0,
-              "visual_checkpoint_entries": 0, "restricted_gpen_entries": 0}
+              "visual_checkpoint_entries": 0, "restricted_gpen_entries": 0, "chronotrix_entries": 0}
     text_ext = (".py", ".json", ".txt", ".xml", ".cfg", ".pth", ".md", ".toml", ".ini", ".yaml", ".yml")
     with zipfile.ZipFile(str(path)) as archive:
         infos = archive.infolist()
@@ -57,6 +57,8 @@ def scan_zip(path):
                 result["root_executable_entries"].append(name)
             if name.startswith("FLUXFORM/voxtrix/") and not name.endswith("/"):
                 result["voice_payload_entries"] += 1
+            if name.startswith("FLUXFORM/chronotrix/") and not name.endswith("/"):
+                result["chronotrix_entries"] += 1
             if name.startswith("FLUXFORM/vendor/dot/saved_models/") and not name.endswith(("README.txt", "/")):
                 result["visual_checkpoint_entries"] += 1
             if name.startswith("FLUXFORM/vendor/dot/src/dot/gpen/") and \
@@ -113,7 +115,7 @@ def main():
     args = parser.parse_args()
     root = args.candidate.resolve()
     archives = []
-    for name in ("FLUXFORM-Portable-Win64.zip", "FLUXFORM-VOXTRIX-Addon-Win64.zip"):
+    for name in ("FLUXFORM-Portable-Win64.zip", "FLUXFORM-VOXTRIX-Addon-Win64.zip", "FLUXFORM-VCam-Addon-Win64.zip"):
         path = root / name
         if path.is_file():
             archives.append(scan_zip(path))
@@ -140,6 +142,9 @@ def main():
             if archive["voice_payload_entries"]:
                 hygiene_failures.append(archive["name"] + ": base archive contains inherited VOXTRIX payload (%d files)" %
                                         archive["voice_payload_entries"])
+            if archive["chronotrix_entries"]:
+                hygiene_failures.append(archive["name"] + ": base archive contains undecided development Render Studio payload (%d files)" %
+                                        archive["chronotrix_entries"])
             if checkpoint_free and archive["visual_checkpoint_entries"]:
                 hygiene_failures.append(archive["name"] + ": public-core archive contains visual checkpoints (%d files)" %
                                         archive["visual_checkpoint_entries"])

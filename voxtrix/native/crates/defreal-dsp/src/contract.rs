@@ -113,6 +113,7 @@ pub fn install_preset(current: &ChainParams, incoming: ChainParams) -> ChainPara
     params.echo_cancel = current.echo_cancel;
     params.output_delay_ms = current.output_delay_ms;
     params.output_mute = current.output_mute;
+    params.output_volume = current.output_volume;
     params.program_bypass = false;
     params
 }

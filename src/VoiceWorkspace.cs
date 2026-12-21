@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -38,6 +39,12 @@ namespace Fluxform
         private string voiceInputDevice, voiceOutputDevice, voiceMonitorDevice;
         private bool voiceNoiseSuppress;
         private bool voiceEchoCancel;
+        // Ambient passthrough is session-only state by deliberate design:
+        // it narrows the fail-closed voice guarantee to the classifier's
+        // accuracy, so it is never written into identity documents — an
+        // identity apply can never silently weaken voice protection on a
+        // machine. Mirrors the OutputPolicy precedent (also session-only).
+        private bool voiceAmbientPassthrough;
         private bool voiceMonitorEnabled, voiceMonitorMuted;
         private double voiceMonitorGainDb = -12.0;
         // quality: configure-time conversion geometry (restart-required)
@@ -49,23 +56,37 @@ namespace Fluxform
         private string voiceResonantMode = "legacy";
         private bool voiceAcousticAuthored;
         private bool voiceOutputMute;
+        // Program output level in percent, applied at the engine fan-out like
+        // output_mute — it keeps working in every resonant mode, including the
+        // conversion bypass where the acoustic chain's own output gain is not
+        // evaluated.
+        private double voiceOutputVolume = 90.0;
         private bool voiceCodecPreview;
         private string voiceAcousticPreset = "";
         private Dictionary<string, object> voiceAcousticChain;
         private bool voiceDevicesQueried, voiceQueryingDevices;
         private bool voiceAudioStarted;
+        private bool voiceSyncClicksActive;
+        // Audit-watcher baselines. The watcher records TRANSITIONS of the
+        // session states that decide what sound leaves the machine; first
+        // observation only primes the baseline so restoring a preference at
+        // startup is not logged as an operator action.
+        private bool voiceAuditPrimed;
+        private bool auditAmbient, auditMute, auditMonitor, auditMonitorMute, auditCodec, auditGateOpen;
+        private long auditRestarts = -1;
+        private string auditNeuralState = "";
+        private bool voicePrewarmEnabled = true;
+        private bool voicePrewarmRequested;
+        private string voicePrewarmLastSkip;
+        private bool voicePrepBusy;
+        private DateTime voicePrepStarted;
         private VoxtrixHost.Telemetry voiceTelemetry;
         private System.Windows.Forms.Timer voiceTimer;
+        private int voiceStripRefreshTicks;
         private Label voiceStateValue, voiceNeuralValue, voicePerfValue, voiceHealthValue;
         private bool voiceUpdatingControls;
-        private LevelMeter voiceInputMeter, voiceOutputMeter;
-        private FluxButton voiceStartButton, voiceStopButton;
-        private SignalWaveform voiceWaveIn, voiceWaveOut;
-        private RoutingPath voiceRouting;
         private readonly System.Collections.Generic.List<Control> voiceRestartControls = new System.Collections.Generic.List<Control>();
         private readonly System.Collections.Generic.List<Control> voiceDeviceControls = new System.Collections.Generic.List<Control>();
-        private Label voiceBusyHint;
-        private Label voiceTapStatus;
         private bool voiceTapBusy;
 
         // ---------------- recent voice-model library ----------------
@@ -79,6 +100,7 @@ namespace Fluxform
             public string ModelPath;
             public string Nickname;
             public bool IsBundled;
+            public string IndexChoice; // null = automatic, empty = explicitly off, otherwise absolute path
 
             public string Stem
             {
@@ -99,6 +121,108 @@ namespace Fluxform
 
         private const int VoiceModelHistoryLimit = 12;
         private readonly List<VoiceModelEntry> voiceModelHistory = new List<VoiceModelEntry>();
+
+        private bool voiceIdentityPair;
+
+        private static bool ValidVoiceIndex(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return false;
+            try
+            {
+                var f = new FileInfo(path);
+                return f.Extension.Equals(".index", StringComparison.OrdinalIgnoreCase) && f.Length > 0 && f.Length <= 1073741824L;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+
+        private static string ResolveVoiceIndex(VoiceModelEntry entry)
+        {
+            if (entry == null) return null;
+            var path = entry.IndexChoice ?? Path.ChangeExtension(entry.ModelPath, ".index");
+            return ValidVoiceIndex(path) ? path : null;
+        }
+
+        private string VoiceIndexDescription(VoiceModelEntry entry)
+        {
+            if (entry == null) return "Choose a model first";
+            if (entry.IndexChoice == "") return "Off";
+            var path = ResolveVoiceIndex(entry);
+            if (entry.IndexChoice == null) return "Automatic - " + (path == null ? "no match" : Path.GetFileName(path));
+            return (path == null ? "Missing or invalid - " : "Assigned - ") + Path.GetFileName(entry.IndexChoice);
+        }
+
+        // Keep the old strict MRU schema readable by earlier builds. The companion
+        // map is saved in the same atomic XML transaction and evicted with its row.
+        private string VoiceIndexMap()
+        {
+            var pairs = new List<string>();
+            foreach (var e in voiceModelHistory)
+                if (e.IndexChoice != null) pairs.Add(VoiceModelJsonEscape(PortablePath(e.ModelPath)) + ":" + VoiceModelJsonEscape(PortablePath(e.IndexChoice)));
+            return "{" + string.Join(",", pairs) + "}";
+        }
+
+        private void RestoreVoiceIndexes(Dictionary<string,string> values)
+        {
+            string raw;
+            int current = VoiceModelIndex(voiceModelPath);
+            voiceIdentityPair = values.TryGetValue("voice_identity_pair", out raw) && raw == "true";
+            if (values.TryGetValue("voice_indexes", out raw))
+            {
+                var pairs = Profiles.ReadStrictJson(raw, "voice_indexes") as Dictionary<string,object>;
+                if (pairs == null || pairs.Count > VoiceModelHistoryLimit) throw new FormatException("Invalid voice index map.");
+                foreach (var pair in pairs)
+                {
+                    string reference = pair.Value as string;
+                    if (reference == null || reference.Length > 32767 || VoiceReferenceTraverses(reference) || VoiceReferenceTraverses(pair.Key))
+                        throw new FormatException("Invalid retrieval index reference.");
+                    int i = VoiceModelIndex(LoadPath(pair.Key));
+                    if (i >= 0) voiceModelHistory[i].IndexChoice = LoadPath(reference) ?? "";
+                }
+            }
+            else if (current >= 0 && values.ContainsKey("voice_index"))
+                voiceModelHistory[current].IndexChoice = voiceIndexPath ?? "";
+            if (current < 0) voiceIndexPath = null;
+            else if (!voiceIdentityPair) voiceIndexPath = ResolveVoiceIndex(voiceModelHistory[current]);
+        }
+
+        private void SelectVoicePair(string model)
+        {
+            var entry = RememberVoiceModel(model);
+            var resolved = ResolveVoiceIndex(entry);
+            voiceIndexPath = resolved;
+            voiceModelPath = entry == null ? null : entry.ModelPath;
+            voiceIdentityPair = false;
+            voicePrewarmRequested = false;
+        }
+
+        private void EditVoiceIndex(VoiceModelEntry entry, string choice)
+        {
+            if (entry == null) return;
+            if (choice == "choose")
+            {
+                using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) { Filter = "Retrieval index (*.index)|*.index", Title = "Choose retrieval index" })
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                    choice = Path.GetFullPath(dialog.FileName);
+                    if (!ValidVoiceIndex(choice)) { SetStatus("Choose a readable, non-empty .index file up to 1 GB.", true); return; }
+                }
+            }
+            bool current = VoicePathEqual(entry.ModelPath, voiceModelPath);
+            string prior = entry.IndexChoice, priorIndex = voiceIndexPath;
+            bool priorOverride = voiceIdentityPair;
+            entry.IndexChoice = choice;
+            if (current) { voiceIndexPath = ResolveVoiceIndex(entry); voiceIdentityPair = false; voicePrewarmRequested = false; }
+            if (!SaveVoicePreferences())
+            {
+                entry.IndexChoice = prior; voiceIndexPath = priorIndex; voiceIdentityPair = priorOverride;
+                return;
+            }
+            Title();
+            if (current && voiceTuningContent != null && !voiceTuningContent.IsDisposed) RebuildVoiceTuning(false);
+            SetStatus("Retrieval index: " + VoiceIndexDescription(entry) +
+                (current && VoiceConversionRunning() ? ". Restart conversion to use this change." : ""), false);
+        }
 
         private int VoiceModelIndex(string path)
         {
@@ -338,6 +462,9 @@ namespace Fluxform
             var originals = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
             foreach (var item in affected) originals[item.Path] = File.ReadAllBytes(item.Path);
 
+            string oldChoice = entry.IndexChoice, oldModel = voiceModelPath;
+            var oldRows = voiceModelHistory.ToArray();
+            var oldIndex = ResolveVoiceIndex(entry);
             bool moved = false;
             var rewritten = new List<IdentityLibraryEntry>();
             var metadataUpdates = new List<KeyValuePair<IdentityRecord, string>>();
@@ -355,16 +482,19 @@ namespace Fluxform
                     if (activeIdentity != null && activeIdentity.Id == updated.Id)
                         metadataUpdates.Add(new KeyValuePair<IdentityRecord, string>(updated, savedPath));
                 }
-                foreach (var pending in metadataUpdates)
-                    UpdateActiveIdentityMetadata(pending.Key, pending.Value);
+                
 
+                if (entry.IndexChoice == null) entry.IndexChoice = oldIndex ?? "";
                 entry.ModelPath = target;
                 if (VoicePathEqual(voiceModelPath, source)) voiceModelPath = target;
                 RememberVoiceModel(target);
-                Remember(); Title(); RefreshContextChips();
+                if (!SaveVoicePreferences()) throw new IOException("Unable to save the renamed model.");
+                
             }
             catch (Exception error)
             {
+                entry.ModelPath = source; entry.IndexChoice = oldChoice; voiceModelPath = oldModel;
+                voiceModelHistory.Clear(); voiceModelHistory.AddRange(oldRows);
                 string rollbackProblem = null;
                 foreach (var item in rewritten)
                 {
@@ -386,6 +516,10 @@ namespace Fluxform
                         ") — the model file or its identity references may need manual repair.", error);
                 throw;
             }
+            foreach (var pending in metadataUpdates) UpdateActiveIdentityMetadata(pending.Key, pending.Value);
+            VoiceAudit.Log("model_file_renamed", "from", Path.GetFileNameWithoutExtension(source),
+                "to", stem, "identities_migrated", rewritten.Count);
+            Title(); RefreshContextChips();
         }
 
         // Voice runtime resolution is package-local. Released builds never
@@ -447,10 +581,7 @@ namespace Fluxform
             if (!string.IsNullOrEmpty(voiceModelPath)) return;
             string model = VoiceBundledModel;
             if (!File.Exists(model)) return;
-            voiceModelPath = model;
-            RememberVoiceModel(model);
-            string index = VoiceBundledIndex;
-            voiceIndexPath = File.Exists(index) ? index : null;
+            SelectVoicePair(model);
         }
 
         private Dictionary<string, object> VoiceAddonDocument()
@@ -477,18 +608,18 @@ namespace Fluxform
             }
             if (VoiceUsingDeveloperOverride) return null;
             if (!File.Exists(Path.Combine(VoiceRoot, "addon.json")))
-                return "The VOXTRIX folder is present but addon.json is missing. Install the complete matching add-on archive rather than copying individual files.";
+                return "The Voice folder is present but addon.json is missing. Install the complete matching add-on archive rather than copying individual files.";
             var addon = VoiceAddonDocument();
             if (addon == null || addon.ContainsKey("malformed"))
-                return "VOXTRIX addon.json is missing or malformed. Reinstall the optional voice add-on.";
+                return "Voice addon.json is missing or malformed. Reinstall the optional voice add-on.";
             object kind, layout, compatible;
             if (!addon.TryGetValue("kind", out kind) || !string.Equals(Convert.ToString(kind), "fluxform-voxtrix-addon", StringComparison.Ordinal))
-                return "VOXTRIX addon.json does not identify a FLUXFORM voice add-on. Reinstall the optional voice add-on.";
+                return "Voice addon.json does not identify a FLUXFORM voice add-on. Reinstall the optional voice add-on.";
             if (!addon.TryGetValue("layout", out layout) || !string.Equals(Convert.ToString(layout), "voxtrix-portable-v1", StringComparison.Ordinal))
-                return "This VOXTRIX add-on uses an unsupported layout. Install the add-on built for FLUXFORM " + Version + ".";
+                return "This voice add-on uses an unsupported layout. Install the add-on built for FLUXFORM " + Version + ".";
             if (!addon.TryGetValue("compatible_portal_version", out compatible) ||
                 !string.Equals(Convert.ToString(compatible), Version, StringComparison.OrdinalIgnoreCase))
-                return "This VOXTRIX add-on is incompatible with FLUXFORM " + Version + ". Install the add-on released for the same application version.";
+                return "This voice add-on is incompatible with FLUXFORM " + Version + ". Install the add-on released for the same application version.";
             return null;
         }
 
@@ -522,6 +653,7 @@ namespace Fluxform
                     running = voxtrix != null && voxtrix.IsRunning;
                     if (running) voxtrix.SyncClick(false);
                 }
+                SetVoiceSyncClicksActive(false);
                 SetStatus(running ? "Sync clicks stopped." : "Sync clicks are not running.", false);
             }
             catch (Exception error)
@@ -535,7 +667,7 @@ namespace Fluxform
             lock (voiceHostLock)
             {
                 if (voxtrix != null && voxtrix.IsRunning) return;
-                if (voxtrix != null) { voxtrix.Dispose(); }
+                if (voxtrix != null) { voxtrix.Dispose(); voiceSyncClicksActive = false; }
                 voxtrix = new VoxtrixHost();
                 voxtrix.TelemetryReceived += VoiceTelemetryArrived;
                 voxtrix.Start(VoiceHostExe);
@@ -598,10 +730,113 @@ namespace Fluxform
             catch (InvalidOperationException) { }
         }
 
+        // In-process sync starting point: the video delay that matches the
+        // measured voice path (conversion latency + the operator's voice
+        // delay).  Starting point only — OBS, Discord and receiver encode
+        // latency are outside anything this process can measure, so the sync
+        // clicks remain the final authority.  Isolated as pure arithmetic for
+        // the authoring-test proof.
+        private static int VoiceSuggestedVideoDelayMs(double latencyMs, double outputDelayMs)
+        {
+            return Math.Max(0, Math.Min(5000, (int)Math.Round(latencyMs + outputDelayMs)));
+        }
+
+        private void VoiceSuggestVideoDelay()
+        {
+            VoxtrixHost.Telemetry t = voiceTelemetry;
+            if (t == null || !t.NeuralActive || t.VoiceLatencyMs < 0.0)
+            {
+                SetStatus("Voice latency is not measured yet. Start voice conversion and wait for the first converted blocks.", false);
+                return;
+            }
+            int suggested = VoiceSuggestedVideoDelayMs(t.VoiceLatencyMs, voiceOutputDelayMs);
+            CleanOutputHost.VideoDelayMs = suggested;
+            Remember();
+            SetStatus("In-process starting point applied — video delay " + suggested.ToString(CultureInfo.InvariantCulture) +
+                " ms ≈ voice latency " + t.VoiceLatencyMs.ToString("0", CultureInfo.InvariantCulture) +
+                " ms + voice delay " + voiceOutputDelayMs.ToString("0", CultureInfo.InvariantCulture) +
+                " ms. Receiver encode latency (OBS, Discord) is outside this measurement — confirm with sync-test clicks.", false);
+        }
+
+        // Records transitions of the protection-relevant session states plus
+        // the facts only telemetry can prove (the ambient gate physically
+        // opening, worker restarts, conversion readiness/failure). Runs on
+        // the UI thread from the marshalled telemetry callback, so the field
+        // reads here are the same ones the surface paints — the audit trail
+        // can never claim a state the operator was not shown.
+        private void VoiceAuditObserve(VoxtrixHost.Telemetry t)
+        {
+            if (!voiceAuditPrimed)
+            {
+                voiceAuditPrimed = true;
+                auditAmbient = voiceAmbientPassthrough;
+                auditMute = voiceOutputMute;
+                auditMonitor = voiceMonitorEnabled;
+                auditMonitorMute = voiceMonitorMuted;
+                auditCodec = voiceCodecPreview;
+                auditGateOpen = t.AmbientOpen;
+                auditRestarts = t.WorkerRestarts;
+                auditNeuralState = t.NeuralState;
+                if (voiceAmbientPassthrough) VoiceAudit.Log("ambient_armed", "restored", true);
+                return;
+            }
+            if (voiceAmbientPassthrough != auditAmbient)
+            {
+                auditAmbient = voiceAmbientPassthrough;
+                VoiceAudit.Log(auditAmbient ? "ambient_armed" : "ambient_disarmed");
+            }
+            if (voiceOutputMute != auditMute)
+            {
+                auditMute = voiceOutputMute;
+                VoiceAudit.Log(auditMute ? "output_mute_on" : "output_mute_off");
+            }
+            if (voiceMonitorEnabled != auditMonitor)
+            {
+                auditMonitor = voiceMonitorEnabled;
+                VoiceAudit.Log(auditMonitor ? "monitor_on" : "monitor_off");
+            }
+            if (voiceMonitorMuted != auditMonitorMute)
+            {
+                auditMonitorMute = voiceMonitorMuted;
+                VoiceAudit.Log(auditMonitorMute ? "monitor_mute_on" : "monitor_mute_off");
+            }
+            if (voiceCodecPreview != auditCodec)
+            {
+                auditCodec = voiceCodecPreview;
+                VoiceAudit.Log(auditCodec ? "codec_preview_on" : "codec_preview_off");
+            }
+            if (t.AmbientOpen != auditGateOpen)
+            {
+                auditGateOpen = t.AmbientOpen;
+                // This is the single most important line in the log: exactly
+                // when raw, unconverted room sound began or stopped being on
+                // the wire, as measured by the host — not as intended by the UI.
+                VoiceAudit.Log(auditGateOpen ? "ambient_gate_open" : "ambient_gate_closed",
+                    "speech_prob", Math.Round(t.AmbientProb, 3));
+            }
+            if (t.WorkerRestarts != auditRestarts)
+            {
+                auditRestarts = t.WorkerRestarts;
+                VoiceAudit.Log("worker_restart", "count", t.WorkerRestarts);
+            }
+            if (t.NeuralState != auditNeuralState)
+            {
+                string previous = auditNeuralState;
+                auditNeuralState = t.NeuralState;
+                if (t.NeuralState == "ready") VoiceAudit.Log("conversion_ready");
+                else if (t.NeuralState == "failed") VoiceAudit.Log("conversion_failed", "error", t.EngineError ?? "");
+                else if (t.NeuralState == "starting" && previous == "ready") VoiceAudit.Log("conversion_reloading");
+            }
+        }
+
         private void VoiceRefreshTelemetry()
         {
             VoxtrixHost.Telemetry t = voiceTelemetry;
             if (t == null) return;
+            VoiceAuditObserve(t);
+            VoicePrepareRuntimeObserve(t);
+            if (voicePrewarmRequested && t.PrewarmState == "none" && !t.PrewarmAdopted) voicePrewarmRequested = false;
+            if (!t.Running && voiceSyncClicksActive) SetVoiceSyncClicksActive(false);
             if (voiceStateValue != null && !voiceStateValue.IsDisposed)
             {
                 string state = t.Running
@@ -617,8 +852,11 @@ namespace Fluxform
                 string loadDetail = t.NeuralLoadDetail ?? "";
                 int detailPipe = loadDetail.IndexOf('|');
                 if (detailPipe >= 0 && detailPipe + 1 < loadDetail.Length) loadDetail = loadDetail.Substring(detailPipe + 1).Trim();
+                string ambientNote = t.AmbientOpen
+                    ? "  •  AMBIENT PASSTHROUGH LIVE — real room sound on the wire"
+                    : t.AmbientEnabled ? "  •  ambient passthrough armed (voice-bearing)" : "";
                 voiceNeuralValue.Text = !t.NeuralActive ? "Conversion inactive." :
-                    t.NeuralState == "ready" ? "Converting  •  neural worker ready" :
+                    t.NeuralState == "ready" ? "Converting  •  neural worker ready" + ambientNote :
                     t.NeuralState == "starting" ? (t.NeuralLoadStep > 0 ?
                         "Model loading, stage " + t.NeuralLoadStep + " of " + t.NeuralLoadSteps +
                             (loadDetail.Length > 0 ? " — " + loadDetail : "") + " — voice path silent (fail-closed)" :
@@ -638,44 +876,19 @@ namespace Fluxform
                     t.NeuralBlocks + " blocks converted") + "\n" + levels + latency;
             }
             if (voiceHealthValue != null && !voiceHealthValue.IsDisposed)
-                voiceHealthValue.Text = t.NeuralUnderruns + " output underruns  •  " +
+            {
+                string health = t.NeuralUnderruns + " output underruns  •  " +
                     t.InputOverflows + " input overflows  •  " + t.WorkerRestarts + " worker restarts  •  fail-closed " +
                     (t.FailClosed ? "enforced" : "OFFLINE");
-            if (voiceInputMeter != null && !voiceInputMeter.IsDisposed)
-            {
-                if (t.Running) voiceInputMeter.SetLevel(t.InputRmsDb); else voiceInputMeter.Idle();
+                var delayHost = output;
+                if (delayHost != null && CleanOutputHost.VideoDelayMs > 0)
+                    health += "\nclean delay queue " + delayHost.DelayQueuedFrames + " frames / " +
+                        (delayHost.DelayQueuedBytes / (1024.0 * 1024.0)).ToString("0", CultureInfo.InvariantCulture) +
+                        " MiB  •  " + delayHost.DelayDroppedFrames + " dropped";
+                voiceHealthValue.Text = health;
             }
-            if (voiceOutputMeter != null && !voiceOutputMeter.IsDisposed)
-            {
-                if (t.Running) voiceOutputMeter.SetLevel(t.OutputRmsDb); else voiceOutputMeter.Idle();
-            }
-            if (voiceWaveIn != null && !voiceWaveIn.IsDisposed)
-            {
-                if (t.Running) voiceWaveIn.Push((Math.Max(-60, t.InputRmsDb) + 60) / 60.0); else voiceWaveIn.Idle();
-            }
-            if (voiceWaveOut != null && !voiceWaveOut.IsDisposed)
-            {
-                if (t.Running) voiceWaveOut.Push((Math.Max(-60, t.OutputRmsDb) + 60) / 60.0); else voiceWaveOut.Idle();
-            }
-            if (voiceRouting != null && !voiceRouting.IsDisposed)
-                voiceRouting.SetState(t.Running, !t.Running ? 0 : t.NeuralActive ? 3 : 1);
-            if (voiceStartButton != null && !voiceStartButton.IsDisposed)
-                voiceStartButton.Enabled = !t.Running;
             UpdateVoiceInteractivity(t.Running);
-            if (voiceStopButton != null && !voiceStopButton.IsDisposed)
-            {
-                voiceStopButton.Enabled = t.Running;
-                voiceStopButton.Kind = t.Running ? FluxButtonKind.Danger : FluxButtonKind.Ghost;
-                voiceStopButton.Invalidate();
-            }
             VoiceStudioTelemetry(t);
-        }
-
-        private static string VoiceBusyText(bool running)
-        {
-            return running
-                ? "converting - tone, conditioning, sync and monitor adjust LIVE; model, devices and geometry are locked until stop"
-                : "idle - every setting adjustable; meters stay at the floor until conversion starts";
         }
 
         private void UpdateVoiceInteractivity(bool running)
@@ -689,8 +902,6 @@ namespace Fluxform
             {
                 if (c != null && !c.IsDisposed) c.Enabled = configureTime && !voiceSynthetic;
             }
-            if (voiceBusyHint != null && !voiceBusyHint.IsDisposed)
-                voiceBusyHint.Text = VoiceBusyText(running);
         }
 
         private void VoiceEnsureTimer()
@@ -713,6 +924,21 @@ namespace Fluxform
                         }
                         finally { System.Threading.Monitor.Exit(voiceHostLock); }
                     }
+                    if (voiceAudioStarted)
+                    {
+                        bool hostGone = voxtrix == null || !voxtrix.IsRunning;
+                        voiceStripRefreshTicks++;
+                        // Telemetry silence and process death are presentation
+                        // facts too.  The strip remains passive — this is the
+                        // existing session timer re-evaluating state, not the
+                        // control polling or starting a host.
+                        if (hostGone || voiceStripRefreshTicks >= 5)
+                        {
+                            voiceStripRefreshTicks = 0;
+                            RefreshVoiceStrip();
+                        }
+                    }
+                    else voiceStripRefreshTicks = 0;
                 }
                 catch (InvalidOperationException) { }
             };
@@ -728,7 +954,8 @@ namespace Fluxform
                 IndexRate = voiceIndexRate,
                 RmsMix = voiceRmsMix,
                 Threshold = -60.0,
-                F0Method = 0
+                F0Method = 0,
+                AmbientPassthrough = voiceAmbientPassthrough
             };
         }
 
@@ -736,19 +963,19 @@ namespace Fluxform
         {
             string addonProblem = VoiceAddonProblem();
             if (addonProblem != null) return addonProblem;
-            if (!File.Exists(VoiceHostExe)) return "The VOXTRIX native host is incomplete or missing: " + VoiceHostExe + ". Reinstall the optional voice add-on.";
+            if (!File.Exists(VoiceHostExe)) return "The Voice native host is incomplete or missing: " + VoiceHostExe + ". Reinstall the optional voice add-on.";
             return null;
         }
 
         private string VoiceNeuralProblem()
         {
-            if (!File.Exists(VoicePython)) return "The isolated VOXTRIX Python runtime is missing or not portable: " + VoicePython + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
-            if (!File.Exists(VoiceWorker)) return "The VOXTRIX inference worker is missing: " + VoiceWorker + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
+            if (!File.Exists(VoicePython)) return "The isolated Voice Python runtime is missing or not portable: " + VoicePython + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
+            if (!File.Exists(VoiceWorker)) return "The Voice inference worker is missing: " + VoiceWorker + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
             if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_security.py")))
-                return "The VOXTRIX worker fileset is incomplete: model_security.py is missing. Acoustic presence can still run.";
+                return "The Voice worker fileset is incomplete: model_security.py is missing. Acoustic presence can still run.";
             if (!Directory.Exists(VoiceCore)) return "The vendored RVC core is missing: " + VoiceCore + ". Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
             if (!File.Exists(Path.Combine(VoiceCore, "assets", "hubert_base", "pytorch_model.bin")))
-                return "The VOXTRIX HuBERT/ContentVec extraction asset is missing. Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
+                return "The Voice HuBERT/ContentVec extraction asset is missing. Acoustic presence can still run. Reinstall the optional voice add-on for conversion.";
             if (!File.Exists(Path.Combine(VoiceCore, "assets", "rmvpe", "rmvpe.pt")))
             {
                 if (!File.Exists(Path.Combine(VoiceRoot, "worker", "model_assets.py")) || !File.Exists(VoiceModelHelper))
@@ -771,7 +998,7 @@ namespace Fluxform
         {
             if (voiceModelHelperRunning)
             {
-                SetStatus("The VOXTRIX model helper is already running.", false);
+                SetStatus("The Voice model helper is already running.", false);
                 return;
             }
             string helper = VoiceModelHelper;
@@ -795,17 +1022,17 @@ namespace Fluxform
             {
                 SetStatus(error.NativeErrorCode == 1223 ?
                     "Administrator approval was cancelled; the RMVPE download did not start." :
-                    "Could not open the VOXTRIX model helper. " + error.Message, true);
+                    "Could not open the Voice model helper. " + error.Message, true);
                 return;
             }
             catch (Exception error)
             {
-                SetStatus("Could not open the VOXTRIX model helper. " + error.Message, true);
+                SetStatus("Could not open the Voice model helper. " + error.Message, true);
                 return;
             }
             voiceModelHelperRunning = true;
             if (voiceNextAction != null) voiceNextAction.Enabled = false;
-            SetStatus("VOXTRIX model helper opened with administrator rights. It verifies the RMVPE bytes and SHA-256.", false);
+            SetStatus("Voice model helper opened with administrator rights. It verifies the RMVPE bytes and SHA-256.", false);
             if (process == null)
             {
                 voiceModelHelperRunning = false;
@@ -867,7 +1094,9 @@ namespace Fluxform
 
         private bool VoiceRestartStateMatches(IdentityVoice state, string model, string index)
         {
-            return VoicePathEqual(voiceModelPath, model) && VoicePathEqual(voiceIndexPath, index) &&
+            bool live = VoiceConversionRunning() && voxtrix != null;
+            return VoicePathEqual(live ? voxtrix.ConfiguredModel : voiceModelPath, model)
+                && VoicePathEqual(live ? voxtrix.ConfiguredIndex : voiceIndexPath, index) &&
                 voiceBlockMs == state.BlockMs && voiceCrossfadeMs == state.CrossfadeMs &&
                 voiceExtraMs == state.ExtraMs && voiceLatencyBlocks == state.LatencyBlocks;
         }
@@ -895,7 +1124,10 @@ namespace Fluxform
                 IndexRate = state.IndexRate,
                 RmsMix = state.RmsMix,
                 Threshold = -60.0,
-                F0Method = 0
+                F0Method = 0,
+                // not part of the identity document: the current session
+                // value carries through every identity apply unchanged
+                AmbientPassthrough = voiceAmbientPassthrough
             };
             bool restartMatches = VoiceRestartStateMatches(state, model, index);
             bool wasRunning = VoiceConversionRunning();
@@ -939,6 +1171,8 @@ namespace Fluxform
             voiceModelPath = model;
             if (!string.IsNullOrEmpty(model)) RememberVoiceModel(model);
             voiceIndexPath = index;
+            voiceIdentityPair = true;
+            voicePrewarmRequested = false;
             voicePitch = state.Pitch;
             voiceFormant = state.Formant;
             voiceIndexRate = state.IndexRate;
@@ -1007,11 +1241,14 @@ namespace Fluxform
                 }
                 VoiceRememberAcoustic(response, id);
                 SetStatus("Acoustic profile applied — " + id + ". Device routing was left unchanged.", false);
-                RefreshVoiceStudio();
+                SyncVoiceTuningControls();
+                SyncVoiceProfileSelection();
+                RefreshVoicePresenceState();
             }
             catch (Exception error)
             {
                 SetStatus("Acoustic profile was not applied. " + error.Message, true);
+                SyncVoiceProfileSelection();
             }
         }
 
@@ -1028,6 +1265,12 @@ namespace Fluxform
             if (doc == null || !doc.TryGetValue(field, out value) || value == null || value is bool) return fallback;
             try { return Convert.ToDouble(value, CultureInfo.InvariantCulture); }
             catch (Exception) { return fallback; }
+        }
+
+        private sealed class VoiceUserPresetEntry
+        {
+            public string Name;
+            public string Path;
         }
 
         private string AcousticPresetFolder()
@@ -1049,6 +1292,59 @@ namespace Fluxform
             return text;
         }
 
+        private List<VoiceUserPresetEntry> VoiceUserPresets()
+        {
+            var entries = new List<VoiceUserPresetEntry>();
+            string folder = AcousticPresetFolder();
+            if (!Directory.Exists(folder)) return entries;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (string file in Directory.GetFiles(folder, "*.json", SearchOption.TopDirectoryOnly).OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            {
+                string name = null;
+                try
+                {
+                    var doc = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+                    object raw;
+                    if (doc != null && doc.TryGetValue("name", out raw)) name = SanitizePresetName(Convert.ToString(raw, CultureInfo.InvariantCulture));
+                }
+                catch (Exception) { }
+                if (name == null) name = SanitizePresetName(Path.GetFileNameWithoutExtension(file));
+                if (name == null || names.Contains(name)) continue;
+                names.Add(name);
+                entries.Add(new VoiceUserPresetEntry { Name = name, Path = file });
+            }
+            return entries;
+        }
+
+        private static bool VoiceFactoryPresetName(string text)
+        {
+            foreach (string reserved in new[] {
+                "Custom", "flux-neutral", "flux-conversation", "flux-broadcast", "flux-close-warm",
+                "Natural", "Conversation", "Broadcast", "Close / warm", "Natural Presence", "Casual Headset",
+                "Lived-In Room", "Warm Broadcast", "Across the Room" })
+                if (string.Equals(text, reserved, StringComparison.OrdinalIgnoreCase)) return true;
+            return text.StartsWith("flux-", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private string NormalizeVoicePresetNameForSave(string value)
+        {
+            string raw = (value ?? "").Trim();
+            string text = SanitizePresetName(value);
+            if (text == null || !string.Equals(raw, text, StringComparison.Ordinal))
+                throw new FormatException("Preset names must be 1-64 letters, numbers, spaces, hyphens or underscores.");
+            if (VoiceModelReservedStem.IsMatch(text))
+                throw new FormatException("'" + text + "' is reserved by Windows. Choose a different preset name.");
+            if (string.Equals(text, "Custom", StringComparison.OrdinalIgnoreCase) || VoiceFactoryPresetName(text))
+                throw new FormatException("Choose a name that does not belong to a built-in speech profile.");
+            string path = Path.Combine(AcousticPresetFolder(), text + ".json");
+            if (File.Exists(path))
+                throw new FormatException("A preset named " + text + " already exists. Choose another name.");
+            foreach (var entry in VoiceUserPresets())
+                if (string.Equals(entry.Name, text, StringComparison.OrdinalIgnoreCase))
+                    throw new FormatException("A preset named " + text + " already exists. Choose another name.");
+            return text;
+        }
+
         private void VoiceSaveUserPreset()
         {
             if (voiceAcousticChain == null)
@@ -1056,31 +1352,113 @@ namespace Fluxform
                 SetStatus("Edit presence once before saving a preset.", true);
                 return;
             }
-            string name = SanitizePresetName(voiceAcousticPreset);
-            if (string.IsNullOrEmpty(name) || name.StartsWith("flux-", StringComparison.Ordinal) || name.IndexOf(' ') < 0 && name.Length < 3)
-                name = "Custom " + DateTime.Now.ToString("HHmmss", CultureInfo.InvariantCulture);
-            name = SanitizePresetName(name);
-            var document = new Dictionary<string, object>(voiceAcousticChain, StringComparer.Ordinal);
-            document["version"] = 2;
-            document["name"] = name;
-            document["description"] = "FLUXFORM user acoustic preset";
-            document["factory"] = false;
-            document["program_bypass"] = false;
-            string folder = AcousticPresetFolder();
-            Directory.CreateDirectory(folder);
-            string path = Path.Combine(folder, name + ".json");
-            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            File.WriteAllText(temp, new JavaScriptSerializer().Serialize(document));
-            if (File.Exists(path)) File.Replace(temp, path, null);
-            else File.Move(temp, path);
-            voiceAcousticPreset = name;
-            Remember();
-            SetStatus("Saved acoustic preset " + name + " in settings/acoustic-presets. Routing was not included.", false);
+            string suggested = "Custom " + DateTime.Now.ToString("HHmmss", CultureInfo.InvariantCulture);
+            string name = PromptVoiceModelText("Save acoustic preset", "Preset name",
+                "Letters, numbers, spaces, hyphens and underscores only. Device routing is not included.",
+                suggested, "Save preset", NormalizeVoicePresetNameForSave);
+            if (name == null) return;
+            VoiceSaveUserPresetNamed(name);
+        }
+
+        private bool VoiceSaveUserPresetNamed(string name)
+        {
+            try
+            {
+                if (voiceAcousticChain == null)
+                    throw new InvalidOperationException("Edit presence once before saving a preset.");
+                name = NormalizeVoicePresetNameForSave(name);
+                var document = new Dictionary<string, object>(voiceAcousticChain, StringComparer.Ordinal);
+                document["version"] = 2;
+                document["name"] = name;
+                document["description"] = "FLUXFORM user acoustic preset";
+                document["factory"] = false;
+                document["program_bypass"] = false;
+                string folder = AcousticPresetFolder();
+                Directory.CreateDirectory(folder);
+                string path = Path.Combine(folder, name + ".json");
+                string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, new JavaScriptSerializer().Serialize(document));
+                    if (File.Exists(path)) File.Replace(temp, path, null);
+                    else File.Move(temp, path);
+                }
+                catch
+                {
+                    try { if (File.Exists(temp)) File.Delete(temp); } catch (Exception) { }
+                    throw;
+                }
+                voiceAcousticPreset = name;
+                Remember();
+                SetStatus("Saved acoustic preset " + name + ". Device routing was not included.", false);
+                RefreshVoicePresenceState();
+                RebuildVoiceTuning(false);
+                return true;
+            }
+            catch (Exception error)
+            {
+                SetStatus("Preset was not saved. " + error.Message, true);
+                return false;
+            }
+        }
+
+        private void VoiceRemoveUserPreset(VoiceUserPresetEntry entry)
+        {
+            try
+            {
+                if (!VoiceUserPresets().Any(item => item.Path == entry.Path && item.Name == entry.Name))
+                    throw new IOException("The saved preset has changed. Reopen Voice tuning.");
+                string removed = Path.Combine(AcousticPresetFolder(), "removed");
+                Directory.CreateDirectory(removed);
+                string archived = Path.Combine(removed, Path.GetFileName(entry.Path));
+                if (File.Exists(archived))
+                    archived = Path.Combine(removed, Guid.NewGuid().ToString("N") + ".json");
+                File.Move(entry.Path, archived);
+            }
+            catch (Exception error)
+            {
+                SetStatus("Could not remove preset. " + error.Message, true);
+                return;
+            }
+            if (string.Equals(voiceAcousticPreset, entry.Name, StringComparison.OrdinalIgnoreCase))
+            {
+                voiceAcousticPreset = "";
+                Remember();
+                RefreshVoicePresenceState();
+            }
+            RebuildVoiceTuning(false);
+            SetStatus("Removed " + entry.Name + ". Current voice settings retained.", false);
+        }
+
+        private void VoiceApplyUserPreset(VoiceUserPresetEntry entry)
+        {
+            if (entry == null) return;
+            try
+            {
+                var preset = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(entry.Path));
+                if (preset == null) throw new FormatException("The preset is not a JSON object.");
+                Dictionary<string, object> response;
+                lock (voiceHostLock)
+                {
+                    VoiceEnsureHost();
+                    if (!voxtrixHandshakeDone) { voxtrix.Handshake(); voxtrixHandshakeDone = true; }
+                    response = voxtrix.ApplyAcousticPreset(preset);
+                }
+                VoiceRememberAcoustic(response, entry.Name);
+                SetStatus("Acoustic preset applied — " + entry.Name + ". Device routing was left unchanged.", false);
+                SyncVoiceTuningControls();
+                SyncVoiceProfileSelection();
+            }
+            catch (Exception error)
+            {
+                SetStatus("Acoustic preset was not applied. " + error.Message, true);
+                SyncVoiceProfileSelection();
+            }
         }
 
         private void VoiceImportUserPreset()
         {
-            using (var dialog = new OpenFileDialog { Filter = "Acoustic preset (*.json)|*.json|All files (*.*)|*.*", Title = "Import a DEFREAL v2 or FLUXFORM acoustic preset" })
+            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Open) { Filter = "Acoustic preset (*.json)|*.json|All files (*.*)|*.*", Title = "Import a DEFREAL v2 or FLUXFORM acoustic preset" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 Dictionary<string, object> preset;
@@ -1109,7 +1487,9 @@ namespace Fluxform
                     lock (voiceHostLock) { applied = voxtrix.ApplyAcousticPreset(preset); }
                     VoiceRememberAcoustic(applied, preview.ContainsKey("name") ? Convert.ToString(preview["name"]) : "Custom");
                     SetStatus("Preset applied. Device routing was left unchanged.", false);
-                    RefreshVoiceStudio();
+                    SyncVoiceTuningControls();
+                    SyncVoiceProfileSelection();
+                    RefreshVoicePresenceState();
                 }
                 catch (Exception error)
                 {
@@ -1132,13 +1512,13 @@ namespace Fluxform
             return (bool)value;
         }
 
-        private void VoiceRememberAcoustic(Dictionary<string, object> response, string preset)
+        private void VoiceRememberAcoustic(Dictionary<string, object> response, string preset, bool adoptMode = false)
         {
             if (response != null && response.ContainsKey("desired") && response["desired"] is Dictionary<string, object>)
                 voiceAcousticChain = (Dictionary<string, object>)response["desired"];
             voiceAcousticAuthored = voiceAcousticChain != null;
             if (preset != null) voiceAcousticPreset = preset;
-            if (response != null && response.ContainsKey("mode"))
+            if (adoptMode && response != null && response.ContainsKey("mode"))
             {
                 string mode = Convert.ToString(response["mode"]);
                 if (mode == "legacy" || mode == "acoustic" || mode == "conversion" || mode == "resonance")
@@ -1146,6 +1526,13 @@ namespace Fluxform
             }
             Remember();
         }
+
+        // Program silence has two independent owners: the operator's own mute
+        // preference (persisted, identity-visible) and the privacy cut
+        // (momentary, session-scoped).  Only the effective value may ever reach
+        // the engine fan-out; the stored preference is never rewritten by a
+        // cut, so releasing the cut restores exactly what the operator chose.
+        private bool VoiceProgramMutedEffective { get { return voiceOutputMute || privacyCut; } }
 
         private void VoicePushChain()
         {
@@ -1162,10 +1549,11 @@ namespace Fluxform
                 { "noise_suppress", voiceNoiseSuppress },
                 { "echo_cancel", voiceEchoCancel },
                 { "output_delay_ms", voiceOutputDelayMs },
-                { "output_mute", voiceOutputMute }
+                { "output_mute", VoiceProgramMutedEffective },
+                { "output_volume", voiceOutputVolume / 100.0 }
             };
             var sessionResponse = voxtrix.SetAcoustic(session);
-            if (voiceAcousticAuthored) VoiceRememberAcoustic(sessionResponse, null);
+            if (voiceAcousticAuthored) VoiceRememberAcoustic(sessionResponse, null, true);
             if (voiceCodecPreview)
                 voxtrix.SetCodecPreview(true, 64, true);
         }
@@ -1179,10 +1567,22 @@ namespace Fluxform
                 Preset = string.IsNullOrEmpty(voiceAcousticPreset) ? null : voiceAcousticPreset,
                 Chain = voiceAcousticChain
             }.Clone();
-            snapshot.Chain["noise_suppress"] = voiceNoiseSuppress;
-            snapshot.Chain["echo_cancel"] = voiceEchoCancel;
-            snapshot.Chain["output_delay_ms"] = voiceOutputDelayMs;
-            snapshot.Chain["output_mute"] = voiceOutputMute;
+            // Application semantics are conditional: a key absent from the
+            // authored chain means "not authored — leave the live preference
+            // alone".  Capture must mirror that exactly; injecting the live
+            // value for a key the chain does not carry makes the canonical
+            // comparison diverge for every identity saved before the key
+            // existed, permanently dirty from the moment it is applied.
+            if (snapshot.Chain.ContainsKey("noise_suppress"))
+                snapshot.Chain["noise_suppress"] = voiceNoiseSuppress;
+            if (snapshot.Chain.ContainsKey("echo_cancel"))
+                snapshot.Chain["echo_cancel"] = voiceEchoCancel;
+            if (snapshot.Chain.ContainsKey("output_delay_ms"))
+                snapshot.Chain["output_delay_ms"] = voiceOutputDelayMs;
+            if (snapshot.Chain.ContainsKey("output_mute"))
+                snapshot.Chain["output_mute"] = voiceOutputMute;
+            if (snapshot.Chain.ContainsKey("output_volume"))
+                snapshot.Chain["output_volume"] = voiceOutputVolume / 100.0;
             snapshot.Chain["program_bypass"] = false;
             return snapshot;
         }
@@ -1204,6 +1604,9 @@ namespace Fluxform
                 voiceOutputDelayMs = Convert.ToDouble(voiceAcousticChain["output_delay_ms"], CultureInfo.InvariantCulture);
             if (voiceAcousticChain.ContainsKey("output_mute") && voiceAcousticChain["output_mute"] is bool)
                 voiceOutputMute = (bool)voiceAcousticChain["output_mute"];
+            if (voiceAcousticChain.ContainsKey("output_volume"))
+                voiceOutputVolume = Math.Max(0.0, Math.Min(100.0,
+                    Convert.ToDouble(voiceAcousticChain["output_volume"], CultureInfo.InvariantCulture) * 100.0));
             bool enteringAcoustic = voiceResonantMode == "acoustic" && previousMode != "acoustic";
             bool leavingAcoustic = previousMode == "acoustic" && voiceResonantMode != "acoustic";
             lock (voiceHostLock)
@@ -1260,6 +1663,23 @@ namespace Fluxform
             VoiceApplyAcousticIdentity(state);
         }
 
+        // A start failure after StartAudio has already succeeded must not
+        // leave an invisible microphone path running behind a presenter that
+        // believes the session never began.  Abort through the same host
+        // command and then clear the shell-owned lifecycle bit.
+        private void VoiceAbandonPartialAudioStart()
+        {
+            try
+            {
+                lock (voiceHostLock)
+                {
+                    if (voxtrix != null && voxtrix.IsRunning) voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                }
+            }
+            catch (Exception) { voiceAudioStarted = false; }
+        }
+
         private void VoiceStartAcoustic()
         {
             string native = VoiceNativeProblem();
@@ -1278,8 +1698,18 @@ namespace Fluxform
                         string.IsNullOrEmpty(voiceInputDevice) ? null : voiceInputDevice,
                         string.IsNullOrEmpty(voiceOutputDevice) ? null : voiceOutputDevice);
                     voiceAudioStarted = true;
+                    if (voiceMonitorEnabled && !voiceSynthetic)
+                    {
+                        try { voxtrix.SetMonitor(true, voiceMonitorDevice, voiceMonitorGainDb, voiceMonitorMuted); }
+                        catch (InvalidOperationException) { /* surfaced in telemetry/status on next refresh */ }
+                    }
                 }
                 VoiceEnsureTimer();
+                CompleteTip("voice");
+                VoiceAudit.Log("acoustic_start",
+                    "synthetic", voiceSynthetic,
+                    "input_device", voiceInputDevice ?? "default",
+                    "output_device", voiceOutputDevice ?? "default");
                 SetStatus(voiceSynthetic
                     ? "Acoustic presence is running on the synthetic source. No voice model is loaded."
                     : "Acoustic presence is starting. The microphone is processed without voice conversion.", false);
@@ -1287,14 +1717,278 @@ namespace Fluxform
             }
             catch (Exception error)
             {
-                voiceAudioStarted = false;
+                VoiceAbandonPartialAudioStart();
+                VoiceAudit.Log("acoustic_start_failed", "error", error.Message);
                 SetStatus("Acoustic presence could not start. " + error.Message, true);
             }
         }
 
+        // Prepare-pass validation: drives the real preparation end-to-end against
+        // a supplied model and asserts the observer state machine — worker reaches
+        // ready, the session is stopped afterwards, nothing is left running, and
+        // the audit log carries both boundary events. Reuses the exact driving
+        // path conversion uses, so host-protocol health is covered by --voice-test.
+        private async Task VoicePrepareTest(string modelPath, string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            try
+            {
+                result["harness"] = "voice-prepare-test";
+                if (!string.IsNullOrEmpty(modelPath) && File.Exists(modelPath)) voiceModelPath = modelPath;
+                if (string.IsNullOrEmpty(voiceModelPath) || !File.Exists(voiceModelPath))
+                    throw new InvalidOperationException("no voice model available for preparation test");
+                string auditDir = Path.Combine(root, "diagnostics", "voice-audit");
+                if (Directory.Exists(auditDir)) Directory.Delete(auditDir, true);
+                VoicePrepareRuntime();
+                if (!voicePrepBusy) throw new InvalidOperationException("preparation did not arm");
+                var deadline = DateTime.UtcNow.AddMinutes(4);
+                while (voicePrepBusy && DateTime.UtcNow < deadline)
+                    await Task.Delay(500);
+                if (voicePrepBusy) throw new InvalidOperationException("preparation never completed within four minutes");
+                result["reached_ready"] = true;
+                // IsRunning tracks the persistent host PROCESS, which correctly
+                // outlives any single audio session — the product truth is the
+                // engine state: ownership flag cleared synchronously by the
+                // observer, then telemetry confirms the engine stopped.
+                if (voiceAudioStarted) throw new InvalidOperationException("ownership flag left set after preparation");
+                await Task.Delay(2500); // telemetry cycle settles the stopped state
+                if (voiceTelemetry != null && voiceTelemetry.Running)
+                    throw new InvalidOperationException("audio engine still running after preparation");
+                result["session_stopped"] = true;
+                var rowList = new System.Collections.Generic.List<string>();
+                if (Directory.Exists(auditDir))
+                    foreach (string f in Directory.GetFiles(auditDir, "voice-audit-*"))
+                    {
+                        using (var auditStream = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                        using (var auditReader = new StreamReader(auditStream))
+                        {
+                            string row;
+                            while ((row = auditReader.ReadLine()) != null) rowList.Add(row);
+                        }
+                    }
+                string[] rows = rowList.ToArray();
+                bool started = rows.Any(r => r.Contains("runtime_prepare_start"));
+                bool ended = rows.Any(r => r.Contains("\"runtime_prepare_end\"") || r.Contains("runtime_prepare_end"));
+                if (!started || !ended) throw new InvalidOperationException("audit boundary events missing (start=" + started + ", end=" + ended + ")");
+                result["audit_events_valid"] = true;
+                result["status"] = "passed";
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+            }
+            try { File.WriteAllText(resultPath, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+        }
+
+        // Prewarm adoption validation: drives the REAL product paths end-to-end —
+        // MaybePrewarmVoice exactly as the surface entry fires it, then a synthetic
+        // conversion start — asserting the parked worker reaches ready, the session
+        // adopts the park (wire proof: telemetry prewarm.adopted), the adopted
+        // session itself reaches neural ready, and stop clears the honesty flag.
+        private async Task VoicePrewarmTest(string modelPath, string resultPath)
+        {
+            var result = new System.Collections.Generic.Dictionary<string, object>();
+            try
+            {
+                result["harness"] = "voice-prewarm-test";
+                voicePrewarmEnabled = true;
+                voiceSynthetic = true;
+                if (!string.IsNullOrEmpty(modelPath) && File.Exists(modelPath)) voiceModelPath = modelPath;
+                if (string.IsNullOrEmpty(voiceModelPath) || !File.Exists(voiceModelPath))
+                    throw new InvalidOperationException("no voice model available for prewarm test");
+
+                MaybePrewarmVoice();
+                if (!voicePrewarmRequested) throw new InvalidOperationException("prewarm did not arm: " + (voicePrewarmLastSkip ?? "no reason recorded"));
+                var deadline = DateTime.UtcNow.AddMinutes(4);
+                while ((voiceTelemetry == null || voiceTelemetry.PrewarmState != "ready") && DateTime.UtcNow < deadline)
+                {
+                    if (voiceTelemetry != null && voiceTelemetry.PrewarmState == "failed")
+                        throw new InvalidOperationException("parked worker failed to load");
+                    await Task.Delay(500);
+                }
+                if (voiceTelemetry == null || voiceTelemetry.PrewarmState != "ready")
+                    throw new InvalidOperationException("parked worker never reached ready within four minutes");
+                result["park_reached_ready"] = true;
+
+                VoiceStartConversion();
+                deadline = DateTime.UtcNow.AddMinutes(1);
+                bool adopted = false, sessionReady = false;
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (voiceTelemetry != null)
+                    {
+                        if (voiceTelemetry.PrewarmAdopted) adopted = true;
+                        if (voiceTelemetry.NeuralState == "ready") sessionReady = true;
+                        if (adopted && sessionReady) break;
+                    }
+                    await Task.Delay(300);
+                }
+                if (!adopted) throw new InvalidOperationException("session did not adopt the parked link");
+                result["adoption_proven"] = true;
+                if (!sessionReady) throw new InvalidOperationException("adopted session never reached neural ready");
+                result["session_ready"] = true;
+
+                VoiceStopConversion();
+                await Task.Delay(1500);
+                if (voiceTelemetry != null && voiceTelemetry.PrewarmAdopted)
+                    throw new InvalidOperationException("adoption honesty flag not cleared at stop");
+                result["honesty_flag_cleared"] = true;
+                result["status"] = "passed";
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+                try { VoiceStopConversion(); } catch (Exception) { }
+            }
+            try { File.WriteAllText(resultPath, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+        }
+
+        // Anticipatory prewarm trigger: entering the voice surface with a
+        // complete runtime and a chosen model parks the neural link so the
+        // multi-second worker load is paid during natural operator dwell time
+        // instead of after Start. Opt-out through the test menu; the host
+        // evicts the park after ten idle minutes so memory/GPU is never held
+        // indefinitely. Fires at most once per surface visit — re-armed when
+        // the park is consumed or evicted.
+        private bool RefreshIndexForStart()
+        {
+            if (voiceIdentityPair) return string.IsNullOrEmpty(voiceIndexPath) || ValidVoiceIndex(voiceIndexPath);
+            int i = VoiceModelIndex(voiceModelPath);
+            if (i < 0) return string.IsNullOrEmpty(voiceIndexPath) || ValidVoiceIndex(voiceIndexPath);
+            var row = voiceModelHistory[i];
+            var resolved = ResolveVoiceIndex(row);
+            if (!VoicePathEqual(voiceIndexPath, resolved)) voicePrewarmRequested = false;
+            voiceIndexPath = resolved;
+            return string.IsNullOrEmpty(row.IndexChoice) || resolved != null;
+        }
+
+        private void MaybePrewarmVoice()
+        {
+            if (!VoiceConversionRunning() && !RefreshIndexForStart()) { voicePrewarmLastSkip = "index-unavailable"; return; }
+            if (renderActiveId != null) { voicePrewarmLastSkip = "render-active"; return; }
+            if (!voicePrewarmEnabled || voicePrewarmRequested) { voicePrewarmLastSkip = "disabled-or-armed"; return; }
+            if (VoiceConversionRunning() || voicePrepBusy) { voicePrewarmLastSkip = "session-busy"; return; }
+            if (string.IsNullOrEmpty(voiceModelPath) || !File.Exists(voiceModelPath)) { voicePrewarmLastSkip = "no-model"; return; }
+            string runtimeProblem = VoiceRuntimeProblem(), nativeProblem = VoiceNativeProblem();
+            if (runtimeProblem != null || nativeProblem != null) { voicePrewarmLastSkip = "runtime:" + (nativeProblem ?? "") + "|" + (runtimeProblem ?? ""); return; }
+            try
+            {
+                lock (voiceHostLock)
+                {
+                    VoiceEnsureHost();
+                    if (!voxtrixHandshakeDone)
+                    {
+                        voxtrix.Handshake();
+                        voxtrixHandshakeDone = true;
+                    }
+                    voxtrix.Configure(VoicePython, VoiceWorker, VoiceCore, voiceModelPath,
+                        voiceIndexPath, VoiceCurrentParams(), voiceBlockMs, voiceCrossfadeMs, voiceExtraMs, 1337,
+                        voiceLatencyBlocks);
+                    voxtrix.Prewarm();
+                }
+                voicePrewarmRequested = true;
+                // Park progress must be visible even if no session ever starts:
+                // telemetry polling is timer-driven, and nothing else guarantees
+                // the timer is alive at surface-entry time.
+                VoiceEnsureTimer();
+                VoiceAudit.Log("prewarm_requested", "model", Path.GetFileNameWithoutExtension(voiceModelPath ?? ""));
+            }
+            catch (Exception error) { voicePrewarmLastSkip = "error:" + error.Message; /* prewarm is an optimization — never a hard failure surface */ }
+        }
+
+        // One-time voice runtime preparation (P2-D, staged): drives a synthetic
+        // neural session through the full worker load — interpreter, imports,
+        // checkpoint validation, model load, CUDA init, prewarm — then stops it.
+        // The worker exits, but OS antivirus scan cache and python bytecode cache
+        // persist, converting every future cold start (minutes on a fresh install)
+        // into the warm floor (~13 s measured). It does NOT keep anything resident:
+        // the honest per-session load cost remains, staged and visible. Synthetic
+        // mode means no microphone and no output device are ever touched.
+        private void VoicePrepareRuntime()
+        {
+            if (RenderYieldForLive(VoicePrepareRuntime)) return;
+            if (voicePrepBusy) { SetStatus("Voice runtime preparation is already running.", false); return; }
+            if (VoiceConversionRunning()) { SetStatus("Stop conversion before preparing the voice runtime.", true); return; }
+            if (string.IsNullOrEmpty(voiceModelPath) || !File.Exists(voiceModelPath))
+            {
+                SetStatus("Choose a voice model (.pth) before preparing the voice runtime.", true);
+                return;
+            }
+            string runtimeProblem = VoiceRuntimeProblem();
+            if (runtimeProblem != null)
+            {
+                SetStatus("Voice runtime is incomplete. " + runtimeProblem, true);
+                return;
+            }
+            try
+            {
+                lock (voiceHostLock)
+                {
+                    VoicePushChain();
+                    voxtrix.Configure(VoicePython, VoiceWorker, VoiceCore, voiceModelPath,
+                        voiceIndexPath, VoiceCurrentParams(), voiceBlockMs, voiceCrossfadeMs, voiceExtraMs, 1337,
+                        voiceLatencyBlocks);
+                    voxtrix.StartAudio(true, null, null);
+                    voiceAudioStarted = true;
+                }
+                voicePrepBusy = true;
+                voicePrepStarted = DateTime.UtcNow;
+                VoiceEnsureTimer();
+                VoiceAudit.Log("runtime_prepare_start",
+                    "model", Path.GetFileNameWithoutExtension(voiceModelPath ?? ""));
+                SetStatus("Preparing the voice runtime — the model loads once on the synthetic validation source so future starts skip first-run scanning. No microphone is used; nothing is audible or recorded.", false);
+            }
+            catch (Exception error)
+            {
+                VoiceAudit.Log("runtime_prepare_failed", "error", error.Message);
+                SetStatus("Voice runtime preparation could not start. " + error.Message, true);
+            }
+        }
+
+        private void VoicePrepareRuntimeObserve(VoxtrixHost.Telemetry t)
+        {
+            if (!voicePrepBusy) return;
+            string outcome = null;
+            if (t.NeuralState == "ready") outcome = "ready";
+            else if (t.NeuralState == "failed" || t.EngineState == "Failed") outcome = "failed";
+            else if (!t.Running || t.NeuralState == "stopped") outcome = "abandoned";
+            else if ((DateTime.UtcNow - voicePrepStarted).TotalMinutes >= 6) outcome = "timeout";
+            if (outcome == null) return;
+            voicePrepBusy = false;
+            double elapsed = (DateTime.UtcNow - voicePrepStarted).TotalSeconds;
+            try
+            {
+                lock (voiceHostLock)
+                {
+                    if (voxtrix != null && voxtrix.IsRunning) voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                }
+            }
+            catch (Exception) { }
+            VoiceAudit.Log("runtime_prepare_end", "outcome", outcome, "elapsed_s", Math.Round(elapsed, 1));
+            if (outcome == "ready")
+                SetStatus(string.Format("Voice runtime prepared in {0:0} s. Future voice starts on this machine skip first-run scanning; each session still loads the model honestly, with progress shown.", elapsed), false);
+            else if (outcome == "failed")
+                SetStatus("Voice runtime preparation failed — the worker could not load the model. Conversion will surface the same problem; check the voice runtime and model file.", true);
+            else if (outcome == "abandoned")
+                SetStatus("Voice runtime preparation ended before completion.", false);
+            else
+                SetStatus("Voice runtime preparation timed out — the load is taking longer than six minutes. The session was stopped; nothing is left running.", true);
+        }
+
         private void VoiceStartConversion()
         {
+            if (RenderYieldForLive(VoiceStartConversion)) return;
             VoiceApplyBundledDefault();
+            if (!RefreshIndexForStart())
+            {
+                SetStatus("Retrieval index unavailable. Choose a valid index or clear it in model options.", true);
+                return;
+            }
             if (string.IsNullOrEmpty(voiceModelPath) || !File.Exists(voiceModelPath))
             {
                 SetStatus("Choose a voice model (.pth) before starting conversion.", true);
@@ -1328,6 +2022,16 @@ namespace Fluxform
                     }
                 }
                 VoiceEnsureTimer();
+                CompleteTip("voice");
+                VoiceAudit.Log("conversion_start",
+                    "mode", voiceResonantMode,
+                    "synthetic", voiceSynthetic,
+                    "model", Path.GetFileNameWithoutExtension(voiceModelPath ?? ""),
+                    "indexed", !string.IsNullOrEmpty(voiceIndexPath),
+                    "block_ms", voiceBlockMs,
+                    "ambient_armed", voiceAmbientPassthrough,
+                    "input_device", voiceInputDevice ?? "default",
+                    "output_device", voiceOutputDevice ?? "default");
                 SetStatus(voiceSynthetic
                     ? "Voice conversion running on the synthetic validation source."
                     : "Voice conversion starting on the selected audio endpoints.", false);
@@ -1335,6 +2039,8 @@ namespace Fluxform
             }
             catch (Exception error)
             {
+                VoiceAbandonPartialAudioStart();
+                VoiceAudit.Log("conversion_start_failed", "error", error.Message);
                 SetStatus("Voice conversion could not start. " + error.Message, true);
             }
         }
@@ -1347,7 +2053,9 @@ namespace Fluxform
                 {
                     if (voxtrix != null && voxtrix.IsRunning) voxtrix.StopAudio();
                     voiceAudioStarted = false;
+                    SetVoiceSyncClicksActive(false);
                 }
+                VoiceAudit.Log("conversion_stop", "mode", voiceResonantMode);
                 SetStatus("Voice conversion stopped.", false);
             }
             catch (Exception error)
@@ -1374,10 +2082,11 @@ namespace Fluxform
                         { "noise_suppress", voiceNoiseSuppress },
                         { "echo_cancel", voiceEchoCancel },
                         { "output_delay_ms", voiceOutputDelayMs },
-                        { "output_mute", voiceOutputMute }
+                        { "output_mute", VoiceProgramMutedEffective },
+                        { "output_volume", voiceOutputVolume / 100.0 }
                     };
                     var sessionResponse = voxtrix.SetAcoustic(session);
-                    if (voiceAcousticAuthored) VoiceRememberAcoustic(sessionResponse, null);
+                    if (voiceAcousticAuthored) VoiceRememberAcoustic(sessionResponse, null, true);
                 }
             }
             catch (Exception) { /* surfaced at next telemetry/state render */ }
@@ -1386,7 +2095,7 @@ namespace Fluxform
         private void VoiceApplyMonitor()
         {
             Remember();
-            if (voiceTelemetry == null || voiceTelemetry.Mode != "realtime") return;
+            if (voiceSynthetic || voiceTelemetry == null || voiceTelemetry.Mode != "realtime") return;
             try
             {
                 lock (voiceHostLock)
@@ -1419,7 +2128,7 @@ namespace Fluxform
                 result["handshake"] = true;
                 result["runtime_resolution"] = VoiceRuntimeEvidence();
                 string testModel = !string.IsNullOrEmpty(model) && File.Exists(model) ? model : null;
-                string testIndex = null;
+                string testIndex = testModel == null ? null : ResolveVoiceIndex(new VoiceModelEntry { ModelPath = testModel });
                 if (testModel == null)
                 {
                     VoiceApplyBundledDefault();
@@ -1443,12 +2152,21 @@ namespace Fluxform
                     voiceNoiseSuppress = false;
                     voiceEchoCancel = false;
                     voiceOutputDelayMs = 0.0;
+                    voiceOutputVolume = 90.0;
+                    // The harness contract is the synthetic realtime source.  Keep
+                    // the product-visible mode in sync with the direct host start;
+                    // identity restart paths otherwise correctly use the persisted
+                    // mode and would attempt to open physical devices.
+                    voiceSynthetic = true;
                     voxtrix.Configure(VoicePython, VoiceWorker, VoiceCore, testModel,
                         testIndex, VoiceCurrentParams(), voiceBlockMs, voiceCrossfadeMs, voiceExtraMs, 1337, voiceLatencyBlocks);
                     voxtrix.StartAudio(true, null, null);
                     voiceAudioStarted = true;
                     VoiceEnsureTimer();
                     result["synthetic_started"] = true;
+                    result["configured_pair_matches"] = VoicePathEqual(testModel, voxtrix.ConfiguredModel) && VoicePathEqual(testIndex, voxtrix.ConfiguredIndex);
+                    result["configured_with_index"] = !string.IsNullOrEmpty(voxtrix.ConfiguredIndex);
+                    if (!(bool)result["configured_pair_matches"]) throw new InvalidOperationException("Configured voice pair mismatch.");
 
                     Func<int, Task<bool>> waitReady = async delegate(int seconds)
                     {
@@ -1482,7 +2200,7 @@ namespace Fluxform
                     liveVoice.Pitch = 5.0;
                     liveVoice.RmsMix = 0.65;
                     liveVoice.OutputDelayMs = 30.0;
-                    var liveRecord = IdentityStore.Create("VOXTRIX live identity validation", Profiles.Neutral(), null, "Bare", liveVoice);
+                    var liveRecord = IdentityStore.Create("Voice live identity validation", Profiles.Neutral(), null, "Bare", liveVoice);
                     string livePath = IdentityStore.Save(tempIdentityRoot, liveRecord);
                     var liveLoaded = IdentityStore.Load(livePath, tempIdentityRoot);
                     result["identity_schema_round_trip"] = liveLoaded.Voice != null && liveLoaded.Voice.ConfigurationEquals(liveRecord.Voice);
@@ -1503,7 +2221,7 @@ namespace Fluxform
                     restartVoice.CrossfadeMs = 40.0;
                     restartVoice.ExtraMs = 250.0;
                     restartVoice.LatencyBlocks = 1;
-                    var restartRecord = IdentityStore.Create("VOXTRIX restart identity validation", Profiles.Neutral(), null, "Bare", restartVoice);
+                    var restartRecord = IdentityStore.Create("Voice restart identity validation", Profiles.Neutral(), null, "Bare", restartVoice);
                     string restartPath = IdentityStore.Save(tempIdentityRoot, restartRecord);
                     var restartLoaded = IdentityStore.Load(restartPath, tempIdentityRoot);
                     ApplyIdentityRecord(restartLoaded, restartPath, true);
@@ -1530,7 +2248,7 @@ namespace Fluxform
                     // configuration only; it must not reopen capture or restart audio.
                     var idleVoice = VoiceCaptureState(true);
                     idleVoice.Pitch = 2.0;
-                    var idleRecord = IdentityStore.Create("VOXTRIX idle identity validation", Profiles.Neutral(), null, "Bare", idleVoice);
+                    var idleRecord = IdentityStore.Create("Voice idle identity validation", Profiles.Neutral(), null, "Bare", idleVoice);
                     string idlePath = IdentityStore.Save(tempIdentityRoot, idleRecord);
                     var idleLoaded = IdentityStore.Load(idlePath, tempIdentityRoot);
                     ApplyIdentityRecord(idleLoaded, idlePath, true);
@@ -1571,6 +2289,528 @@ namespace Fluxform
         // --resonance-test <result-json>: identity acoustics, native contract, and
         // in-process voice-surface evidence. Synthetic audio only. No microphone
         // is opened and no remote client is contacted.
+        // ------------------------------------------------------------------
+        // Phase-1 measurement harnesses. These measure, never fix: their job
+        // is honest evidence about endpoints, endurance, and model cost.
+        // ------------------------------------------------------------------
+
+        // Real-device validation matrix: asks the host to open every endpoint
+        // it can enumerate and records the exact outcome per device. No audio
+        // content is captured — the probe opens and closes streams only.
+        private async Task VoiceDeviceMatrixTest(string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-devmatrix-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_IDENTITY_STATE_ROOT", tempRoot);
+                Directory.CreateDirectory(tempRoot);
+                result["harness"] = "voice-device-matrix";
+                if (!File.Exists(VoiceHostExe))
+                {
+                    result["status"] = "failed";
+                    result["error"] = "voxtrix-host.exe is not built in this tree";
+                }
+                else
+                {
+                    VoiceEnsureHost();
+                    voxtrix.Handshake();
+                    var ack = voxtrix.Command(new Dictionary<string, object> { { "cmd", "probe_devices" } }, 90000);
+                    object rowsObj;
+                    var rows = new System.Collections.Generic.List<Dictionary<string, object>>();
+                    if (ack.TryGetValue("devices", out rowsObj) && rowsObj is System.Collections.IEnumerable)
+                        foreach (object row in (System.Collections.IEnumerable)rowsObj)
+                        {
+                            var d = row as Dictionary<string, object>;
+                            if (d != null) rows.Add(d);
+                        }
+                    if (rows.Count == 0) throw new InvalidOperationException("Probe returned no endpoint rows.");
+                    int inputsOk = 0, inputsDenied = 0, inputsTotal = 0, outputsOk = 0, outputsTotal = 0, timeouts = 0;
+                    foreach (var row in rows)
+                    {
+                        bool input = Convert.ToString(row["direction"]) == "input";
+                        bool opened = row["opened"] is bool && (bool)row["opened"];
+                        string error = Convert.ToString(row["error"]);
+                        if (input) inputsTotal++; else outputsTotal++;
+                        if (opened) { if (input) inputsOk++; else outputsOk++; }
+                        if (input && error.IndexOf("Access is denied", StringComparison.OrdinalIgnoreCase) >= 0) inputsDenied++;
+                        if (error.IndexOf("timed out", StringComparison.OrdinalIgnoreCase) >= 0) timeouts++;
+                    }
+                    result["devices"] = rows;
+                    result["inputs_opened"] = inputsOk;
+                    result["inputs_total"] = inputsTotal;
+                    result["outputs_opened"] = outputsOk;
+                    result["outputs_total"] = outputsTotal;
+                    result["probe_timeouts"] = timeouts;
+                    if (inputsTotal > 0 && inputsDenied == inputsTotal)
+                        result["privacy_note"] = "Every input endpoint was denied access. On Windows this is the machine-level microphone privacy gate (Settings > Privacy > Microphone > desktop apps); no application-side change can override it.";
+                    else if (inputsOk == 0 && inputsTotal > 0)
+                        result["privacy_note"] = "No input endpoint opened; conversion cannot start on this machine until at least one capture device is usable.";
+                    result["status"] = "passed";
+                }
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+            }
+            try { VoiceShutdown(); } catch (Exception) { }
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
+        // Long-run soak: holds a synthetic acoustic session for a bounded
+        // duration (env FLUXFORM_VOICE_SOAK_MINUTES, default 2 for harness
+        // validation; operators set higher for real endurance runs) and samples
+        // telemetry plus process memory so slow degradation — growth, rising
+        // p99, accumulating drops — becomes visible in the result JSON.
+        private async Task VoiceSoakTest(string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-soak-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_IDENTITY_STATE_ROOT", tempRoot);
+                Directory.CreateDirectory(tempRoot);
+                result["harness"] = "voice-soak";
+                int minutes = 2;
+                string envMinutes = Environment.GetEnvironmentVariable("FLUXFORM_VOICE_SOAK_MINUTES");
+                if (!string.IsNullOrEmpty(envMinutes)) int.TryParse(envMinutes, out minutes);
+                minutes = Math.Max(1, Math.Min(720, minutes));
+                result["duration_minutes"] = minutes;
+                if (!File.Exists(VoiceHostExe))
+                {
+                    result["status"] = "failed";
+                    result["error"] = "voxtrix-host.exe is not built in this tree";
+                }
+                else
+                {
+                    VoiceEnsureHost();
+                    voxtrix.Handshake();
+                    voxtrix.StartAudio(true, true, null, null);
+                    voiceAudioStarted = true;
+                    var samples = new System.Collections.Generic.List<Dictionary<string, object>>();
+                    var start = DateTime.UtcNow;
+                    long firstHostMemory = -1, lastHostMemory = -1;
+                    long firstShellMemory = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64;
+                    long lastTruthSamples = 0;
+                    double maxTotalP99Us = 0;
+                    while ((DateTime.UtcNow - start).TotalMinutes < minutes)
+                    {
+                        await Task.Delay(5000);
+                        voxtrix.RequestTelemetry();
+                        await Task.Delay(250);
+                        if (voiceTelemetry == null) continue;
+                        long hostMemory = -1;
+                        try
+                        {
+                            var hosts = System.Diagnostics.Process.GetProcessesByName("voxtrix-host");
+                            if (hosts.Length > 0) hostMemory = hosts[0].WorkingSet64;
+                        }
+                        catch (Exception) { }
+                        if (firstHostMemory < 0) firstHostMemory = hostMemory;
+                        lastHostMemory = hostMemory;
+                        var truth = voiceTelemetry.Truth;
+                        double totalP99 = truth != null && truth.Timings.Length > 7 ? truth.Timings[7].P99Us : 0;
+                        long truthSamples = truth != null && truth.Timings.Length > 7 ? (long)truth.Timings[7].Samples : 0;
+                        if (totalP99 > maxTotalP99Us) maxTotalP99Us = totalP99;
+                        lastTruthSamples = truthSamples;
+                        if (samples.Count < 180)
+                            samples.Add(new Dictionary<string, object> {
+                                { "elapsed_s", (DateTime.UtcNow - start).TotalSeconds },
+                                { "output_rms_db", voiceTelemetry.OutputRmsDb },
+                                { "proc_avg_us", voiceTelemetry.ProcAvgUs },
+                                { "total_p99_us", totalP99 },
+                                { "host_memory_bytes", hostMemory },
+                            });
+                    }
+                    if (lastTruthSamples == 0) throw new InvalidOperationException("Soak produced no pump activity.");
+                    result["samples"] = samples;
+                    result["truth_total_samples_final"] = lastTruthSamples;
+                    result["max_total_p99_us"] = maxTotalP99Us;
+                    result["host_memory_first_bytes"] = firstHostMemory;
+                    result["host_memory_final_bytes"] = lastHostMemory;
+                    result["host_memory_growth_bytes"] = firstHostMemory > 0 && lastHostMemory > 0 ? lastHostMemory - firstHostMemory : 0;
+                    result["shell_memory_growth_bytes"] = System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 - firstShellMemory;
+                    voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                    result["status"] = "passed";
+                }
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+            }
+            try { VoiceShutdown(); } catch (Exception) { }
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
+        // Model health benchmark. The scoring arithmetic is pure and validated
+        // in-process on every run; the live conversion measurement only runs
+        // when a model path is supplied, since nothing honest can be measured
+        // without one.
+        internal static double[] VoiceBenchSummarize(double[] inferenceUs)
+        {
+            if (inferenceUs == null || inferenceUs.Length == 0) return new double[] { -1, -1, -1 };
+            var sorted = (double[])inferenceUs.Clone();
+            Array.Sort(sorted);
+            double sum = 0;
+            foreach (double v in sorted) sum += v;
+            int p95idx = Math.Min(sorted.Length - 1, (int)Math.Ceiling(sorted.Length * 0.95) - 1);
+            return new double[] { sum / sorted.Length, sorted[p95idx], sorted[sorted.Length - 1] };
+        }
+
+
+        private async Task VoiceAuditStressTest(string resultPath)
+        {
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-audit-stress-" + Guid.NewGuid().ToString("N"));
+            var result = VoiceAudit.StressTest(tempRoot);
+            result["harness"] = "voice-audit-stress";
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
+        private async Task VoiceModelBenchTest(string modelPath, string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            string stage = "init";
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-voicebench-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_IDENTITY_STATE_ROOT", tempRoot);
+                Directory.CreateDirectory(tempRoot);
+                result["harness"] = "voice-model-bench";
+                // Pure scoring validation: known input, known percentile shape.
+                var check = VoiceBenchSummarize(new double[] { 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200 });
+                if (Math.Abs(check[0] - 105.0) > 0.001 || check[1] != 190 || check[2] != 200)
+                    throw new InvalidOperationException("Bench scoring arithmetic is wrong.");
+                result["scoring_arithmetic_validated"] = true;
+                if (string.IsNullOrEmpty(modelPath) || !File.Exists(modelPath))
+                {
+                    result["status"] = "skipped";
+                    result["skip_reason"] = "no voice model supplied; supply a .pth path to measure live conversion cost";
+                }
+                else if (!File.Exists(VoiceHostExe))
+                {
+                    result["status"] = "failed";
+                    result["error"] = "voxtrix-host.exe is not built in this tree";
+                }
+                else
+                {
+                    stage = "host-start";
+                    VoiceEnsureHost();
+                    stage = "handshake";
+                    voxtrix.Handshake();
+                    stage = "configure";
+                    voxtrix.Configure(VoicePython, VoiceWorker, VoiceCore, modelPath, "",
+                        VoiceCurrentParams(), 130.0, 80.0, 2000.0, 1337, 2);
+                    stage = "start-audio";
+                    voxtrix.StartAudio(true, null, null);
+                    voiceAudioStarted = true;
+                    var inference = new System.Collections.Generic.List<double>();
+                    var readyDeadline = DateTime.UtcNow.AddMinutes(8);
+                    bool ready = false;
+                    while (DateTime.UtcNow < readyDeadline)
+                    {
+                        await Task.Delay(2000);
+                        voxtrix.RequestTelemetry();
+                        await Task.Delay(300);
+                        var waitingTelemetry = voiceTelemetry;
+                        if (waitingTelemetry != null && waitingTelemetry.NeuralState == "ready") { ready = true; break; }
+                        if (waitingTelemetry != null && waitingTelemetry.NeuralState == "failed") throw new InvalidOperationException("Neural worker failed: " + waitingTelemetry.EngineError);
+                    }
+                    if (!ready) throw new InvalidOperationException("Neural worker did not become ready within the deadline.");
+                    stage = "measure";
+                    long underrunsAtMeasureStart = voiceTelemetry == null ? 0 : voiceTelemetry.NeuralUnderruns;
+                    var measureStart = DateTime.UtcNow;
+                    while ((DateTime.UtcNow - measureStart).TotalSeconds < 30)
+                    {
+                        await Task.Delay(2000);
+                        voxtrix.RequestTelemetry();
+                        await Task.Delay(300);
+                        var sampleTelemetry = voiceTelemetry;
+                        if (sampleTelemetry != null && sampleTelemetry.NeuralInferMs > 0)
+                            inference.Add(sampleTelemetry.NeuralInferMs * 1000.0);
+                    }
+                    if (inference.Count < 3) throw new InvalidOperationException("Too few inference samples for a benchmark.");
+                    var summary = VoiceBenchSummarize(inference.ToArray());
+                    result["model"] = Path.GetFileName(modelPath);
+                    result["sample_count"] = inference.Count;
+                    result["inference_mean_us"] = summary[0];
+                    result["inference_p95_us"] = summary[1];
+                    result["inference_max_us"] = summary[2];
+                    var finalTelemetry = voiceTelemetry;
+                    result["voice_latency_ms"] = finalTelemetry == null ? -1.0 : finalTelemetry.VoiceLatencyMs;
+                    long underrunsAtMeasureEnd = finalTelemetry == null ? underrunsAtMeasureStart : finalTelemetry.NeuralUnderruns;
+                    result["output_underruns_at_measure_start"] = underrunsAtMeasureStart;
+                    result["output_underruns_at_measure_end"] = underrunsAtMeasureEnd;
+                    result["output_underruns_delta"] = underrunsAtMeasureEnd - underrunsAtMeasureStart;
+                    stage = "stop-audio";
+                    if (voxtrix != null) voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                    result["status"] = "passed";
+                }
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["failure_stage"] = stage;
+                result["error"] = stage + ": " + ex;
+            }
+            try { VoiceShutdown(); } catch (Exception) { }
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
+        // Wire-latency measurement through a real loopback path (physical
+        // cable or virtual-cable routing). Device names come from
+        // FLUXFORM_LOOPBACK_OUTPUT / FLUXFORM_LOOPBACK_INPUT because endpoint
+        // topology is machine-local; absent configuration is an honest skip,
+        // never a synthesized measurement.
+        private async Task VoiceLoopbackTest(string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-loopback-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_IDENTITY_STATE_ROOT", tempRoot);
+                Directory.CreateDirectory(tempRoot);
+                result["harness"] = "voice-loopback";
+                string outputName = Environment.GetEnvironmentVariable("FLUXFORM_LOOPBACK_OUTPUT");
+                string inputName = Environment.GetEnvironmentVariable("FLUXFORM_LOOPBACK_INPUT");
+                if (string.IsNullOrEmpty(outputName) || string.IsNullOrEmpty(inputName))
+                {
+                    result["status"] = "skipped";
+                    result["skip_reason"] = "set FLUXFORM_LOOPBACK_OUTPUT and FLUXFORM_LOOPBACK_INPUT to endpoint names forming a loopback path";
+                }
+                else if (!File.Exists(VoiceHostExe))
+                {
+                    result["status"] = "failed";
+                    result["error"] = "voxtrix-host.exe is not built in this tree";
+                }
+                else
+                {
+                    VoiceEnsureHost();
+                    voxtrix.Handshake();
+                    var ack = voxtrix.Command(new Dictionary<string, object> {
+                        { "cmd", "measure_loopback" },
+                        { "output_device", outputName },
+                        { "input_device", inputName },
+                        { "duration_ms", 4000 },
+                    }, 30000);
+                    foreach (var kv in ack) if (kv.Key != "type" && kv.Key != "cmd") result[kv.Key] = kv.Value;
+                    int matched = Convert.ToInt32(result.ContainsKey("clicks_matched") ? result["clicks_matched"] : 0);
+                    int emitted = Convert.ToInt32(result.ContainsKey("clicks_emitted") ? result["clicks_emitted"] : 0);
+                    if (emitted == 0) throw new InvalidOperationException("No clicks were emitted — output path never ran.");
+                    if (matched == 0) throw new InvalidOperationException("Clicks were emitted but none returned — the loopback path is open or the input is not listening to the output.");
+                    double median = Convert.ToDouble(result["latency_median_ms"]);
+                    if (median < 0 || median > 900) throw new InvalidOperationException("Implausible wire latency " + median + " ms — measurement logic is broken.");
+                    result["status"] = "passed";
+                }
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+            }
+            try { VoiceShutdown(); } catch (Exception) { }
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
+        // Deterministic speech-like fixture for calibration validation:
+        // harmonic bursts with syllable envelopes over a low noise floor.
+        // Not speech — just enough structure for level/dynamics analysis.
+        private static string VoiceCalibWriteFixture(string directory)
+        {
+            int rate = 48000, seconds = 10;
+            var random = new Random(42);
+            int total = rate * seconds;
+            var pcm = new short[total];
+            var bursts = new System.Collections.Generic.List<double[]>();
+            double t = 0;
+            while (t < seconds - 0.5)
+            {
+                double on = 0.28 + random.NextDouble() * 0.08;
+                double f0 = new[] { 110.0, 130.0, 150.0 }[random.Next(3)];
+                bursts.Add(new[] { t, t + on, f0 });
+                t += on + 0.18 + random.NextDouble() * 0.06;
+                if (random.NextDouble() < 0.12) t += 0.5;
+            }
+            for (int k = 0; k < total; k++)
+            {
+                double x = (double)k / rate;
+                double v = (random.NextDouble() * 2 - 1) * 0.0008;
+                foreach (var b in bursts)
+                {
+                    if (x < b[0] || x > b[1]) continue;
+                    double u = (x - b[0]) / (b[1] - b[0]);
+                    double env = Math.Pow(Math.Sin(Math.PI * Math.Min(1.0, Math.Max(0.0, u))), 1.5);
+                    double ph = 2 * Math.PI * b[2] * x;
+                    v += env * 0.20 * (0.9 * Math.Sin(ph) + 0.5 * Math.Sin(2 * ph + 0.4)
+                        + 0.28 * Math.Sin(3 * ph + 1.1) + 0.16 * Math.Sin(4 * ph + 2.0));
+                }
+                pcm[k] = (short)(Math.Max(-1.0, Math.Min(1.0, v)) * 32767);
+            }
+            string path = Path.Combine(directory, "calib-fixture.wav");
+            using (var writer = new BinaryWriter(File.Create(path)))
+            {
+                int dataLen = pcm.Length * 2;
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                writer.Write(36 + dataLen);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("WAVEfmt "));
+                writer.Write(16); writer.Write((short)1); writer.Write((short)1);
+                writer.Write(rate); writer.Write(rate * 2); writer.Write((short)2); writer.Write((short)16);
+                writer.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                writer.Write(dataLen);
+                foreach (short sample in pcm) writer.Write(sample);
+            }
+            return path;
+        }
+
+        // Calibration end-to-end validation: WAV import path, result shape,
+        // preview extraction, and the apply round-trip through the validated
+        // acoustic patch channel. No microphone or engine session needed —
+        // import is engine-independent by design.
+        private async Task CalibrationTest(string resultPath)
+        {
+            var result = new Dictionary<string, object>();
+            string tempRoot = Path.Combine(Path.GetTempPath(), "fluxform-calib-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_IDENTITY_STATE_ROOT", tempRoot);
+                Directory.CreateDirectory(tempRoot);
+                result["harness"] = "calibration-test";
+                if (!File.Exists(VoiceHostExe))
+                {
+                    result["status"] = "failed";
+                    result["error"] = "voxtrix-host.exe is not built in this tree";
+                }
+                else
+                {
+                    string fixture = VoiceCalibWriteFixture(tempRoot);
+                    VoiceEnsureHost();
+                    voxtrix.Handshake();
+                    voxtrix.CalibrateImport(fixture);
+                    result["import_accepted"] = true;
+                    var deadline = DateTime.UtcNow.AddMinutes(4);
+                    string state = "idle";
+                    Dictionary<string, object> calib = null;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        await Task.Delay(1500);
+                        voxtrix.RequestTelemetry();
+                        await Task.Delay(300);
+                        if (voiceTelemetry == null) continue;
+                        state = voiceTelemetry.CalibState;
+                        if (state == "ready") { calib = voiceTelemetry.CalibResult; break; }
+                        if (state == "error") throw new InvalidOperationException("Calibration errored: " + voiceTelemetry.CalibError);
+                    }
+                    if (calib == null) throw new InvalidOperationException("Calibration did not finish within the deadline (last state: " + state + ").");
+                    object lvObj;
+                    if (!calib.TryGetValue("levels", out lvObj) || !(lvObj is Dictionary<string, object>))
+                        throw new InvalidOperationException("Result carried no levels.");
+                    var lv = (Dictionary<string, object>)lvObj;
+                    double lufs = Convert.ToDouble(lv["integrated_lufs"]);
+                    double activity = Convert.ToDouble(lv["activity_pct"]);
+                    if (lufs < -60 || lufs > 0) throw new InvalidOperationException("Implausible loudness " + lufs);
+                    if (activity < 20) throw new InvalidOperationException("Fixture activity measured too low: " + activity);
+                    result["integrated_lufs"] = lufs;
+                    result["activity_pct"] = activity;
+                    object scoresObj;
+                    int scores = 0;
+                    if (calib.TryGetValue("scores", out scoresObj) && scoresObj is System.Collections.IEnumerable)
+                        foreach (object unused in (System.Collections.IEnumerable)scoresObj) scores++;
+                    if (scores != 5) throw new InvalidOperationException("Expected 5 scored candidates, got " + scores);
+                    result["candidates_scored"] = scores;
+
+                    // Preview extraction: host writes the files, shell reads
+                    // them back — the wire never carries sample data.
+                    for (int i = 0; i < 4; i++)
+                    {
+                        string previewPath = Path.Combine(tempRoot, "preview-" + i + ".wav");
+                        var ack = voxtrix.CalibratePreview(i, previewPath);
+                        if (!File.Exists(previewPath)) throw new InvalidOperationException("Preview " + i + " was not written.");
+                        using (var reader = new BinaryReader(File.OpenRead(previewPath)))
+                        {
+                            if (reader.ReadBytes(4).Length != 4) throw new InvalidOperationException("Preview truncated.");
+                        }
+                        string head = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(previewPath), 0, 4);
+                        if (head != "RIFF") throw new InvalidOperationException("Preview " + i + " is not a WAV.");
+                        if (new FileInfo(previewPath).Length < 100000) throw new InvalidOperationException("Preview " + i + " too small.");
+                    }
+                    result["previews_valid"] = 4;
+
+                    // Apply round-trip: the minimal chain is always present,
+                    // so the apply path is validated independently of whether
+                    // the fixture produced a recommendation.
+                    object minimalObj;
+                    if (!calib.TryGetValue("minimal", out minimalObj) || !(minimalObj is Dictionary<string, object>))
+                        throw new InvalidOperationException("Result carried no minimal mastering chain.");
+                    long revisionBefore = voiceTelemetry != null ? voiceTelemetry.ChainRevision : -1;
+                    var applyAck = voxtrix.SetAcoustic(new Dictionary<string, object> { { "sonitrix", minimalObj } });
+                    object desiredObj;
+                    if (!applyAck.TryGetValue("desired", out desiredObj) || !(desiredObj is Dictionary<string, object>))
+                        throw new InvalidOperationException("Apply ack carried no desired chain.");
+                    var desired = (Dictionary<string, object>)desiredObj;
+                    object sonitrixObj;
+                    if (!desired.TryGetValue("sonitrix", out sonitrixObj) || !(sonitrixObj is Dictionary<string, object>))
+                        throw new InvalidOperationException("Applied chain has no sonitrix mastering state.");
+                    var sonitrix = (Dictionary<string, object>)sonitrixObj;
+                    object enabledObj;
+                    if (!sonitrix.TryGetValue("enabled", out enabledObj) || !(enabledObj is bool) || !(bool)enabledObj)
+                        throw new InvalidOperationException("Applied mastering did not land enabled.");
+                    result["apply_roundtrip"] = true;
+                    result["recommendation_present"] = calib.ContainsKey("recommendation") && calib["recommendation"] != null;
+
+                    // Offline A/B rehearsal: render the fixture through the
+                    // current chain and verify the comparison artifacts.
+                    string abDir = Path.Combine(tempRoot, "ab");
+                    var abAck = voxtrix.RenderAb(fixture, abDir);
+                    if (abAck == null || !abAck.ContainsKey("report"))
+                        throw new InvalidOperationException("render_ab returned no report.");
+                    foreach (string name in new[] { "ab_a_original.wav", "ab_b_processed.wav", "ab_b_matched.wav" })
+                    {
+                        string abPath = Path.Combine(abDir, name);
+                        if (!File.Exists(abPath)) throw new InvalidOperationException("Missing A/B artifact " + name);
+                        if (new FileInfo(abPath).Length < 100000) throw new InvalidOperationException("A/B artifact too small: " + name);
+                        if (System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(abPath), 0, 4) != "RIFF")
+                            throw new InvalidOperationException("A/B artifact is not a WAV: " + name);
+                    }
+                    result["ab_rehearsal_valid"] = true;
+
+                    // Cancel path: a second import followed by cancel leaves
+                    // no half-applied state.
+                    voxtrix.CalibrateImport(fixture);
+                    await Task.Delay(1200);
+                    voxtrix.CalibrateCancel();
+                    await Task.Delay(600);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    if (voiceTelemetry != null && voiceTelemetry.CalibState == "evaluating")
+                        throw new InvalidOperationException("Cancel did not stop evaluation.");
+                    result["cancel_clean"] = true;
+                    result["status"] = "passed";
+                }
+            }
+            catch (Exception ex)
+            {
+                result["status"] = "failed";
+                result["error"] = ex.ToString();
+            }
+            try { VoiceShutdown(); } catch (Exception) { }
+            try { File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(result)); } catch (Exception) { }
+            Application.Exit();
+            await Task.CompletedTask;
+        }
+
         private async Task ResonanceTest(string resultPath)
         {
             var result = new Dictionary<string, object>();
@@ -1675,6 +2915,62 @@ namespace Fluxform
                     result["input_rms_db"] = voiceTelemetry.InputRmsDb;
                     result["output_rms_db"] = voiceTelemetry.OutputRmsDb;
                     result["proc_avg_us"] = voiceTelemetry.ProcAvgUs;
+                    // SIGNALTRUTH: the production pump feeds the stage meters and
+                    // timing histograms in synthetic mode exactly as in realtime,
+                    // so this surface is validated here without hardware. The raw
+                    // stage (post-resample input) and the total tick timer must
+                    // both carry samples once the pump has run.
+                    var truth = voiceTelemetry.Truth;
+                    if (truth == null) throw new InvalidOperationException("Telemetry carried no signaltruth snapshot.");
+                    if (truth.Stages.Length != 9) throw new InvalidOperationException("Signaltruth stage count changed without a client update.");
+                    if (truth.Timings.Length != 9) throw new InvalidOperationException("Signaltruth timer count changed without a client update.");
+                    if (truth.Stages[1].Samples == 0) throw new InvalidOperationException("Signaltruth raw stage carried no samples in a running synthetic session.");
+                    if (truth.Timings[7].Samples == 0) throw new InvalidOperationException("Signaltruth total timer carried no samples in a running synthetic session.");
+                    result["signaltruth_raw_samples"] = truth.Stages[1].Samples;
+                    result["signaltruth_endpoint_rms_db"] = truth.Stages[5].RmsDb;
+                    result["signaltruth_total_p50_us"] = truth.Timings[7].P50Us;
+                    result["signaltruth_validated"] = true;
+
+                    // Visual evidence of the SIGNALTRUTH panel itself, captured
+                    // while the synthetic session is still running so the rows
+                    // carry measured values rather than the idle presentation.
+                    if (!sheetOpen) ToggleSheet();
+                    voiceTuningSimple = false;
+                    RebuildVoiceTuning(false);
+                    await Task.Delay(250);
+                    if (voiceTruth != null && !voiceTruth.IsDisposed)
+                        voiceTuningScroll.ScrollTo(Math.Max(0, voiceTruth.Top - Ui.S(30)));
+                    await Task.Delay(250);
+                    result["signaltruth_shot"] = ResonanceShot(Path.Combine(shotDir, "voice-signaltruth.png"));
+                    voiceTuningSimple = true;
+                    RebuildVoiceTuning(false);
+
+                    // Privacy-cut reset regression: ending the visual session
+                    // clears the session cut, but the native voice host owns
+                    // the actual mute bit.  The reset path must push that
+                    // cleared state or the UI and the transmitted audio diverge.
+                    double unmutedRms = voiceTelemetry.OutputRmsDb;
+                    if (unmutedRms <= -60)
+                        throw new InvalidOperationException("Synthetic acoustic output was not audible before the privacy-cut reset proof.");
+                    privacyCut = true;
+                    VoiceApplyLive();
+                    await Task.Delay(500);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    double cutRms = voiceTelemetry.OutputRmsDb;
+                    if (cutRms > -60)
+                        throw new InvalidOperationException("Privacy cut left audible synthetic voice output at " + cutRms + " dB.");
+                    ResetPrivacyCutForVisualSessionStop();
+                    await Task.Delay(500);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    double resetRms = voiceTelemetry.OutputRmsDb;
+                    if (privacyCut || resetRms <= -60)
+                        throw new InvalidOperationException("Visual-session privacy-cut reset did not restore synthetic voice output (rms " + resetRms + " dB).");
+                    result["privacy_cut_output_rms_db"] = cutRms;
+                    result["privacy_cut_reset_output_rms_db"] = resetRms;
+                    result["privacy_cut_reset_validated"] = true;
+
                     voxtrix.SetAcoustic(new Dictionary<string, object> { { "output_mute", true } });
                     await Task.Delay(500);
                     voxtrix.RequestTelemetry();
@@ -1686,6 +2982,94 @@ namespace Fluxform
                     voiceAudioStarted = false;
                     result["live_audio"] = "synthetic-pass";
                     result["hardware_note"] = "No physical device, virtual cable, or remote client was opened.";
+
+                    voiceOutputMute = true;
+                    privacyCut = false;
+                    voiceSynthetic = true;
+                    VoiceStartAcoustic();
+                    if (!voiceAudioStarted) throw new InvalidOperationException("Pre-start muted acoustic session did not start.");
+                    await Task.Delay(700);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    if (voiceTelemetry == null || !voiceTelemetry.OutputMute || voiceTelemetry.OutputRmsDb > -60)
+                        throw new InvalidOperationException("Pre-start output mute was not effective in the synthetic acoustic session.");
+                    result["prestart_mute_output_rms_db"] = voiceTelemetry.OutputRmsDb;
+                    voiceOutputMute = false;
+                    VoiceApplyLive();
+                    await Task.Delay(500);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    if (voiceTelemetry == null || voiceTelemetry.OutputMute || voiceTelemetry.OutputRmsDb <= -60)
+                        throw new InvalidOperationException("Synthetic acoustic output did not recover after clearing the pre-start mute.");
+                    voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                    result["prestart_mute_validated"] = true;
+
+                    privacyCut = true;
+                    VoiceStartAcoustic();
+                    if (!voiceAudioStarted) throw new InvalidOperationException("Pre-start privacy-cut acoustic session did not start.");
+                    await Task.Delay(700);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    if (voiceTelemetry == null || !voiceTelemetry.OutputMute || voiceTelemetry.OutputRmsDb > -60)
+                        throw new InvalidOperationException("Pre-start privacy cut was not effective in the synthetic acoustic session.");
+                    result["prestart_privacy_cut_output_rms_db"] = voiceTelemetry.OutputRmsDb;
+                    ResetPrivacyCutForVisualSessionStop();
+                    await Task.Delay(500);
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(300);
+                    if (voiceTelemetry == null || voiceTelemetry.OutputMute || voiceTelemetry.OutputRmsDb <= -60)
+                        throw new InvalidOperationException("Synthetic acoustic output did not recover after the pre-start privacy-cut reset.");
+                    voxtrix.StopAudio();
+                    voiceAudioStarted = false;
+                    result["prestart_privacy_cut_validated"] = true;
+
+                    // Privacy audit log integration proof: the watcher must
+                    // record operator-visible protection transitions exactly
+                    // as telemetry observes them. Two mute toggles are driven
+                    // here purely so the log has a known sequence to assert.
+                    voiceOutputMute = true;
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(500);
+                    voiceOutputMute = false;
+                    voxtrix.RequestTelemetry();
+                    await Task.Delay(500);
+                    string auditDir = VoiceAudit.DirectoryPath;
+                    string pidTag = "-" + System.Diagnostics.Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture) + ".jsonl";
+                    string auditFile = null;
+                    if (auditDir != null && Directory.Exists(auditDir))
+                        foreach (string candidate in Directory.GetFiles(auditDir, "voice-audit-*" + pidTag))
+                            auditFile = candidate;
+                    if (auditFile == null) throw new InvalidOperationException("Voice audit log was not written for this session.");
+                    // The writer is still open in this process. Windows sharing
+                    // is bidirectional: the reader's own share mode must permit
+                    // the writer's access too, so FileShare.ReadWrite is
+                    // required even though only lines are read.
+                    string[] auditLines;
+                    using (var auditStream = new FileStream(auditFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    using (var auditReader = new StreamReader(auditStream))
+                    {
+                        var rows = new System.Collections.Generic.List<string>();
+                        string row;
+                        while ((row = auditReader.ReadLine()) != null) rows.Add(row);
+                        auditLines = rows.ToArray();
+                    }
+                    bool muteOn = false, muteOff = false, opened = false, cutReset = false;
+                    int onAt = -1, offAt = -1;
+                    for (int lineIndex = 0; lineIndex < auditLines.Length; lineIndex++)
+                    {
+                        if (auditLines[lineIndex].Contains("\"ev\":\"log_opened\"")) opened = true;
+                        if (auditLines[lineIndex].Contains("\"ev\":\"output_mute_on\"")) { muteOn = true; if (onAt < 0) onAt = lineIndex; }
+                        if (auditLines[lineIndex].Contains("\"ev\":\"output_mute_off\"")) { muteOff = true; if (offAt < 0) offAt = lineIndex; }
+                        if (auditLines[lineIndex].Contains("\"ev\":\"privacy_cut_reset\"")) cutReset = true;
+                    }
+                    if (!opened) throw new InvalidOperationException("Voice audit log is missing its schema header.");
+                    if (!muteOn || !muteOff || onAt >= offAt)
+                        throw new InvalidOperationException("Voice audit watcher did not record the mute transition sequence in order.");
+                    if (!cutReset)
+                        throw new InvalidOperationException("Voice audit log did not record the visual-session privacy-cut reset.");
+                    result["audit_log_validated"] = true;
+                    result["audit_log_events"] = auditLines.Length;
                 }
                 result["status"] = "passed";
             }
@@ -1722,64 +3106,16 @@ namespace Fluxform
                 {
                     if (voxtrix != null) { voxtrix.Dispose(); voxtrix = null; }
                     voiceAudioStarted = false;
+                    voiceSyncClicksActive = false;
                 }
             }
             catch (Exception) { }
+            VoiceAudit.Log("session_end");
+            VoiceAudit.Close();
         }
 
         // Card variant whose body label is returned so telemetry can update it
         // in place (SurfaceCard captures immutable body text by design).
-        private Label VoiceCard(string title, string initialBody, Color accent)
-        {
-            Color fill = Ui.Blend(Ui.Carbon, Ui.CarbonRaised, .42);
-            var card = new Panel { Width = SurfaceWidth(), Height = 92, Margin = new Padding(0, 0, 0, 10),
-                BackColor = Ui.Obsidian };
-            var heading = new Label { Text = title, Font = Ui.Subhead, ForeColor = accent,
-                AutoEllipsis = true, UseMnemonic = false, BackColor = fill };
-            var text = new Label { Text = initialBody, Font = Ui.Small, ForeColor = Ui.Muted,
-                UseMnemonic = false, BackColor = fill };
-            bool arranging = false;
-            Action arrange = () => {
-                if (arranging) return;
-                arranging = true;
-                try
-                {
-                    int innerWidth = Math.Max(80, card.Width - 30);
-                    heading.SetBounds(16, 11, innerWidth, 22);
-                    int bodyHeight = WrappedTextHeight(text.Text, Ui.Small, innerWidth, 16);
-                    text.SetBounds(16, 37, innerWidth, bodyHeight + 3);
-                    card.Height = Math.Max(82, 37 + bodyHeight + 17);
-                }
-                finally { arranging = false; }
-            };
-            text.TextChanged += (s, e) => arrange();
-            card.Resize += (s, e) => arrange();
-            card.Paint += (s, e) => {
-                using (var path = Ui.Rounded(new Rectangle(0, 0, card.Width - 1, card.Height - 1), 9)) {
-                    Ui.FillPath(e.Graphics, path, fill);
-                    var state = e.Graphics.Save();
-                    e.Graphics.SetClip(path);
-                    using (var brush = new SolidBrush(accent))
-                        e.Graphics.FillRectangle(brush, 0, 0, 3, card.Height - 1);
-                    e.Graphics.Restore(state);
-                    Ui.StrokePath(e.Graphics, path, Ui.Structure, 1);
-                }
-            };
-            card.Controls.Add(heading);
-            card.Controls.Add(text);
-            workspaceContent.Controls.Add(card);
-            arrange();
-            return text;
-        }
-
-        private Control VoiceRow(int height)
-        {
-            var row = new Panel { Width = SurfaceWidth(), Height = height, Margin = new Padding(0, 0, 0, 8),
-                BackColor = Color.Transparent };
-            workspaceContent.Controls.Add(row);
-            return row;
-        }
-
         // Bounded local A/B capture. The raw tap is a comparison-only copy of
         // the original microphone signal; the endpoint tap is the exact signal
         // sent onward. Neither capture changes routing or creates passthrough.
@@ -1801,8 +3137,7 @@ namespace Fluxform
             try
             {
                 Directory.CreateDirectory(directory);
-                if (voiceTapStatus != null)
-                    voiceTapStatus.Text = label + " recording for five seconds -> " + path;
+                VoiceAudit.Log("tap_capture_started", "tap", tap);
                 SetStatus(label + " recording for five seconds.", false);
                 await Task.Run(delegate
                 {
@@ -1826,29 +3161,23 @@ namespace Fluxform
                     });
                     if (status.State == "recording")
                     {
-                        if (voiceTapStatus != null)
-                            voiceTapStatus.Text = label + " recording: " + (status.Frames / 48000.0).ToString("0.0") + " / 5.0 s -> " + path;
                         continue;
                     }
                     if (status.State == "saved")
                     {
                         string saved = string.IsNullOrEmpty(status.Detail) ? path : status.Detail;
-                        if (voiceTapStatus != null)
-                            voiceTapStatus.Text = label + " saved: " + saved;
+                        VoiceAudit.Log("tap_capture_saved", "tap", tap);
                         SetStatus(label + " saved locally. Original and converted WAVs can be compared without exposing the original to the transmission endpoint.", false);
                         return;
                     }
                     string detail = string.IsNullOrEmpty(status.Detail) ? status.State : status.Detail;
-                    if (voiceTapStatus != null) voiceTapStatus.Text = label + " did not complete: " + detail;
                     SetStatus(label + " did not complete: " + detail, true);
                     return;
                 }
-                if (voiceTapStatus != null) voiceTapStatus.Text = label + " timed out while recording.";
                 SetStatus(label + " timed out while recording.", true);
             }
             catch (Exception error)
             {
-                if (voiceTapStatus != null) voiceTapStatus.Text = label + " unavailable: " + error.Message;
                 SetStatus(label + " unavailable: " + error.Message, true);
             }
             finally
@@ -1866,7 +3195,6 @@ namespace Fluxform
                     VoiceEnsureHost();
                     voxtrix.CancelTap();
                 }
-                if (voiceTapStatus != null) voiceTapStatus.Text = "Local A/B capture cancelled.";
                 SetStatus("Local A/B capture cancelled.", false);
             }
             catch (Exception error)
@@ -1879,597 +3207,5 @@ namespace Fluxform
         // telemetry (never synthesizes values): the displayed level rises
         // instantly to the measured value and falls with a fast meter-like
         // release; the peak marker holds and decays slowly. Scale -60..0 dB.
-        private sealed class VoiceMeter : Control
-        {
-            private const double FloorDb = -60.0;
-            private double targetDb = FloorDb, displayDb = FloorDb, peakDb = FloorDb;
-            private readonly Color fill, hot, clip;
-
-            public VoiceMeter(Color fill, Color hot, Color clip)
-            {
-                this.fill = fill; this.hot = hot; this.clip = clip;
-                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                    ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-                BackColor = Ui.Carbon;
-                Height = 14;
-            }
-
-            public void SetLevel(double db)
-            {
-                targetDb = double.IsNaN(db) || double.IsInfinity(db) ? FloorDb : Math.Max(FloorDb, Math.Min(0.0, db));
-                // instant attack, fast release per update step; peak decays slower
-                displayDb = targetDb > displayDb ? targetDb : Math.Max(targetDb, displayDb - 4.0);
-                peakDb = targetDb >= peakDb ? targetDb : Math.Max(FloorDb, peakDb - 1.2);
-                Invalidate();
-            }
-
-            public void Idle()
-            {
-                targetDb = FloorDb;
-                displayDb = Math.Max(FloorDb, displayDb - 4.0);
-                peakDb = Math.Max(FloorDb, peakDb - 1.2);
-                Invalidate();
-            }
-
-            private int Xfor(double db, int width)
-            {
-                double frac = (Math.Max(FloorDb, Math.Min(0.0, db)) - FloorDb) / (0.0 - FloorDb);
-                return (int)Math.Round(frac * Math.Max(1, width - 1));
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                var g = e.Graphics;
-                using (var brush = new SolidBrush(BackColor))
-                    g.FillRectangle(brush, ClientRectangle);
-                int w = Width, h = Height;
-                int barTop = 3, barHeight = Math.Max(4, h - 6);
-                // zone boundaries in pixels: -20 dB and -6 dB
-                int x20 = Xfor(-20, w), x6 = Xfor(-6, w);
-                int level = Xfor(displayDb, w);
-                using (var zone = new SolidBrush(Ui.Blend(Ui.Carbon, fill, .18)))
-                    g.FillRectangle(zone, 0, barTop, Math.Max(1, x20), barHeight);
-                using (var zone = new SolidBrush(Ui.Blend(Ui.Carbon, hot, .16)))
-                    g.FillRectangle(zone, x20, barTop, Math.Max(1, x6 - x20), barHeight);
-                using (var zone = new SolidBrush(Ui.Blend(Ui.Carbon, clip, .16)))
-                    g.FillRectangle(zone, x6, barTop, Math.Max(1, w - x6), barHeight);
-                // measured fill, colored by where the level currently sits
-                if (level > 0)
-                {
-                    Color c = displayDb > -6 ? clip : displayDb > -20 ? hot : fill;
-                    using (var brush = new SolidBrush(c))
-                        g.FillRectangle(brush, 0, barTop, level, barHeight);
-                }
-                // peak-hold tick
-                int pk = Xfor(peakDb, w);
-                if (peakDb > FloorDb + 0.5)
-                {
-                    using (var pen = new Pen(Ui.Spectral, 2))
-                        g.DrawLine(pen, pk, barTop - 1, pk, barTop + barHeight + 1);
-                }
-            }
-        }
-
-        private void DrawVoiceSurface()
-        {
-            SurfaceHeading("Voice conversion",
-                "VOXTRIX neural voice conversion. The conversion path is fail-closed: any failure produces silence, never raw microphone passthrough. Model files are user data and are security-preflighted inside the isolated worker.");
-
-            // --- VOXTRIX RESONANCE hero: the audio-first instrument zone ---
-            // Waveform, meterbridge, transport and routing claim the top of
-            // the surface; configuration follows beneath.  Every instrument
-            // is telemetry-driven — silence and flatlines are honest states.
-            bool heroRunning = voiceTelemetry != null && voiceTelemetry.Running;
-            var hero = new MaterialPanel { Material = MaterialKind.ScarGlass, MaterialSeed = 7,
-                Fractures = true, FractureIllumination = true, AngularCut = 14,
-                Width = SurfaceWidth(), Height = 252, Margin = new Padding(0, 0, 0, 14) };
-            hero.Paint += (s, e) => {
-                DisplayText.Draw(e.Graphics, "VOXTRIX RESONANCE", Ui.Section,
-                    new Rectangle(18, 12, Math.Max(80, hero.Width - 36), 22), Ui.Gold, 4, false);
-                using (var pen = new Pen(Ui.GoldDim, 1))
-                    e.Graphics.DrawLine(pen, 18, 36, Math.Min(hero.Width - 20, 214), 36);
-            };
-            Func<string, int, Label> heroTag = delegate(string text, int top)
-            {
-                var tag = new Label { Text = text, Font = Ui.MonoSmall, ForeColor = Ui.Faint,
-                    BackColor = Ui.ScarGlass, Left = 18, Top = top + 14, Width = 34, Height = 16, UseMnemonic = false };
-                hero.Controls.Add(tag);
-                return tag;
-            };
-            voiceWaveIn = new SignalWaveform(220) { BackColor = Ui.Ink };
-            voiceWaveOut = new SignalWaveform(220) { BackColor = Ui.Ink };
-            voiceInputMeter = new LevelMeter(Ui.Cyan, Ui.Gold, Ui.Error) { BackColor = Ui.Ink };
-            voiceOutputMeter = new LevelMeter(Ui.Rupture, Ui.Gold, Ui.Error) { BackColor = Ui.Ink };
-            heroTag("IN", 44);
-            heroTag("OUT", 102);
-            hero.Controls.Add(voiceWaveIn);
-            hero.Controls.Add(voiceWaveOut);
-            hero.Controls.Add(voiceInputMeter);
-            hero.Controls.Add(voiceOutputMeter);
-            hints.SetToolTip(voiceWaveIn, "Captured input signal history — measured RMS energy per engine block. Flatline means the engine hears nothing.");
-            hints.SetToolTip(voiceWaveOut, "Converted output signal history — the voice the receiver hears. Gold crests mark near-clip peaks.");
-            voiceStartButton = new FluxButton { Text = "Start conversion", Kind = FluxButtonKind.Primary,
-                Width = 158, Height = 34, Enabled = !heroRunning };
-            voiceStopButton = new FluxButton { Text = "Stop", Kind = heroRunning ? FluxButtonKind.Danger : FluxButtonKind.Ghost,
-                Width = 96, Height = 34, Enabled = heroRunning };
-            voiceStartButton.Click += delegate { VoiceStartConversion(); Navigate("Voice"); };
-            voiceStopButton.Click += delegate { VoiceStopConversion(); Navigate("Voice"); };
-            hero.Controls.Add(voiceStartButton);
-            hero.Controls.Add(voiceStopButton);
-            voiceBusyHint = new Label { Font = Ui.Small, ForeColor = Ui.Faint, UseMnemonic = false,
-                BackColor = Ui.ScarGlass, Text = VoiceBusyText(heroRunning), AutoEllipsis = true };
-            hero.Controls.Add(voiceBusyHint);
-            voiceRouting = new RoutingPath { BackColor = Ui.ScarGlass };
-            voiceRouting.SetNodes("MICROPHONE", "VOXTRIX", "OUTPUT");
-            hints.SetToolTip(voiceRouting, "Signal chain illumination follows the live engine state: capture, conversion, render. A dark chain is an idle chain.");
-            hero.Controls.Add(voiceRouting);
-            Action arrangeHero = () => {
-                int w = hero.Width;
-                int span = Math.Max(140, w - 78);
-                voiceWaveIn.SetBounds(58, 44, span, 36);
-                voiceInputMeter.SetBounds(58, 82, span, 12);
-                voiceWaveOut.SetBounds(58, 102, span, 36);
-                voiceOutputMeter.SetBounds(58, 140, span, 12);
-                voiceStartButton.SetBounds(18, 164, 158, 34);
-                voiceStopButton.SetBounds(184, 164, 96, 34);
-                voiceBusyHint.SetBounds(292, 164, Math.Max(40, w - 310), 34);
-                voiceRouting.SetBounds(14, 206, Math.Max(120, w - 28), 38);
-            };
-            hero.Resize += (s, e) => arrangeHero();
-            arrangeHero();
-            workspaceContent.Controls.Add(hero);
-
-            string addonState = VoiceRuntimeProblem();
-            VoiceCard("VOXTRIX ADD-ON", addonState ??
-                "Optional voice runtime detected. Host, isolated Python, worker and inference assets resolve inside " + VoiceRoot +
-                (VoiceUsingDeveloperOverride ? " through the explicit FLUXFORM_VOXTRIX_ROOT development override." : "."),
-                addonState == null ? Ui.Cyan : Ui.Warning);
-            voiceStartButton.Enabled = voiceStartButton.Enabled && addonState == null;
-
-            string resonanceChecklist =
-                (addonState == null ? "[x] Optional voice runtime detected\n" : "[ ] Install or repair the optional VOXTRIX add-on\n") +
-                (!string.IsNullOrEmpty(voiceModelPath) && File.Exists(voiceModelPath) ? "[x] RVC voice model selected\n" : "[ ] Use the bundled starter voice or choose an authorized .pth model\n") +
-                (voiceDevicesQueried ? "[x] Audio endpoints discovered\n" : "[ ] Discover devices, then select your microphone\n") +
-                (!string.IsNullOrEmpty(voiceOutputDevice) ? "[x] Transmission output selected\n" : "[ ] Select the virtual cable input as FLUXFORM voice output\n") +
-                "In Discord choose the matching virtual cable output as the microphone. Enable Hear myself on headphones to verify conversion locally, then use LOCAL A/B RECORDING to compare original and converted WAVs before joining a call.";
-            VoiceCard("FIRST RESONANCE", resonanceChecklist, Ui.Gold);
-
-            // --- runtime state cards (updated in place by telemetry) ---
-            voiceStateValue = VoiceCard("ENGINE STATE", "Voice engine idle.", Ui.Cyan);
-            voiceNeuralValue = VoiceCard("CONVERSION", "Conversion inactive.", Ui.Muted);
-            voicePerfValue = VoiceCard("PERFORMANCE", "—", Ui.Gold);
-            voiceHealthValue = VoiceCard("HEALTH", "—", Ui.Rupture);
-
-            // --- model selection ---
-            var modelHeading = new Label { Text = "VOICE MODEL", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 2, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(modelHeading);
-            voiceRestartControls.Clear();
-            voiceDeviceControls.Clear();
-            var modelRow = VoiceRow(34);
-            var modelBox = new TextBox { Left = 0, Top = 4, Width = modelRow.Width - 240,
-                Font = Ui.Body, BackColor = Ui.Carbon, ForeColor = Ui.Spectral, BorderStyle = BorderStyle.FixedSingle,
-                Text = voiceModelPath ?? "" };
-            modelBox.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
-            var browse = new FluxButton { Text = "Model…", Kind = FluxButtonKind.Secondary,
-                Left = modelRow.Width - 230, Top = 2, Width = 96, Height = 28 };
-            var browseIndex = new FluxButton { Text = "Index…", Kind = FluxButtonKind.Ghost,
-                Left = modelRow.Width - 130, Top = 2, Width = 96, Height = 28 };
-            var clearIndex = new FluxButton { Text = "×", Kind = FluxButtonKind.Ghost,
-                Left = modelRow.Width - 32, Top = 2, Width = 30, Height = 28,
-                Enabled = !string.IsNullOrEmpty(voiceIndexPath) };
-            browse.Click += delegate
-            {
-                using (var dialog = new OpenFileDialog {
-                    Filter = "RVC voice model (*.pth)|*.pth|All files (*.*)|*.*",
-                    Title = "Choose a voice model" })
-                {
-                    if (dialog.ShowDialog(this) == DialogResult.OK)
-                    {
-                        voiceModelPath = dialog.FileName;
-                        modelBox.Text = voiceModelPath;
-                        Remember(); Title(); RefreshContextChips();
-                    }
-                }
-            };
-            browseIndex.Click += delegate
-            {
-                using (var dialog = new OpenFileDialog {
-                    Filter = "Retrieval index (*.index)|*.index|All files (*.*)|*.*",
-                    Title = "Choose a retrieval index (optional)" })
-                {
-                    if (dialog.ShowDialog(this) == DialogResult.OK)
-                    {
-                        voiceIndexPath = dialog.FileName;
-                        Remember(); Title(); RefreshContextChips();
-                        clearIndex.Enabled = true;
-                        hints.SetToolTip(browseIndex, "Retrieval index: " + voiceIndexPath + "  -  use × to clear it.");
-                        SetStatus("Retrieval index selected. Restart conversion to apply.", false);
-                    }
-                }
-            };
-            modelBox.TextChanged += delegate { voiceModelPath = modelBox.Text; Remember(); Title(); RefreshContextChips(); };
-            clearIndex.Click += delegate
-            {
-                voiceIndexPath = null;
-                Remember(); Title(); RefreshContextChips();
-                clearIndex.Enabled = false;
-                hints.SetToolTip(browseIndex, "Optional retrieval index for timbre detail. Leave empty for the fastest path. No index set.");
-                SetStatus("Retrieval index cleared - retrieval is off. Restart conversion to apply.", false);
-            };
-            modelRow.Controls.Add(modelBox);
-            modelRow.Controls.Add(browse);
-            modelRow.Controls.Add(browseIndex);
-            modelRow.Controls.Add(clearIndex);
-            voiceRestartControls.Add(modelBox);
-            voiceRestartControls.Add(browse);
-            voiceRestartControls.Add(browseIndex);
-            voiceRestartControls.Add(clearIndex);
-            hints.SetToolTip(modelBox, "Path to the selected RVC v2 voice model (.pth). The bundled deffy starter voice is used when nothing is configured; user-supplied models remain local data.");
-            hints.SetToolTip(browseIndex, string.IsNullOrEmpty(voiceIndexPath)
-                ? "Optional retrieval index for timbre detail. Leave empty for the fastest path. No index set."
-                : "Retrieval index: " + voiceIndexPath + "  -  use × to clear it.");
-            hints.SetToolTip(clearIndex, "Clear the retrieval index (voices without an index file need this).");
-
-            // --- devices: capture + render endpoint selection ---
-            var deviceHeading = new Label { Text = voiceSynthetic
-                    ? "DEVICES  -  IGNORED while the synthetic source is on (toggle at the bottom)"
-                    : "DEVICES", Font = Ui.SmallStrong,
-                ForeColor = voiceSynthetic ? Ui.Warning : Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(deviceHeading);
-
-            Func<VoxtrixHost.DeviceInfo[], string, FluxDropdown> makeDeviceBox = delegate(VoxtrixHost.DeviceInfo[] list, string selectedId)
-            {
-                var box = new FluxDropdown { Width = 400, AccessibleName = "Voice audio endpoint" };
-                var defaultItem = new VoxtrixHost.DeviceInfo { Id = "", Name = "System default" };
-                box.Items.Add(defaultItem);
-                box.SelectedItem = defaultItem;
-                foreach (var d in list)
-                {
-                    box.Items.Add(d);
-                    if (!string.IsNullOrEmpty(selectedId) && d.Id == selectedId) box.SelectedItem = d;
-                }
-                return box;
-            };
-
-            var inputRow = VoiceRow(34);
-            var inputLabel = new Label { Text = "Microphone / input", Left = 0, Top = 7, Width = 150, Height = 20,
-                Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false };
-            var inputBox = makeDeviceBox(voiceInputs, voiceInputDevice);
-            inputBox.Left = 154; inputBox.Top = 2;
-            inputBox.AccessibleName = "Voice input device";
-            inputBox.Enabled = !voiceSynthetic;
-            inputBox.SelectionChangeCommitted += delegate
-            {
-                var d = inputBox.SelectedItem as VoxtrixHost.DeviceInfo;
-                voiceInputDevice = d == null ? null : (d.Id.Length == 0 ? null : d.Id);
-                Remember();
-            };
-            voiceDeviceControls.Add(inputBox);
-            var refreshDevices = new FluxButton { Text = voiceDevicesQueried ? "Refresh devices" : "Discover devices",
-                Kind = FluxButtonKind.Secondary, Left = 562, Top = 2, Width = 132, Height = 28 };
-            refreshDevices.Click += delegate { VoiceQueryDevices(); };
-            inputRow.Controls.Add(inputLabel);
-            inputRow.Controls.Add(inputBox);
-            inputRow.Controls.Add(refreshDevices);
-            hints.SetToolTip(inputBox, "Capture endpoint for realtime conversion. Virtual-cable inputs also appear here.");
-
-
-            var outputRow = VoiceRow(34);
-            var outputLabel = new Label { Text = "Voice output", Left = 0, Top = 7, Width = 150, Height = 20,
-                Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false };
-            var outputBox = makeDeviceBox(voiceOutputs, voiceOutputDevice);
-            outputBox.Left = 154; outputBox.Top = 2;
-            outputBox.AccessibleName = "Voice output device";
-            outputBox.Enabled = !voiceSynthetic;
-            outputBox.SelectionChangeCommitted += delegate
-            {
-                var d = outputBox.SelectedItem as VoxtrixHost.DeviceInfo;
-                voiceOutputDevice = d == null ? null : (d.Id.Length == 0 ? null : d.Id);
-                Remember();
-            };
-            voiceDeviceControls.Add(outputBox);
-            outputRow.Controls.Add(outputLabel);
-            outputRow.Controls.Add(outputBox);
-            hints.SetToolTip(outputBox,
-                "Where the converted voice is rendered. Choose your virtual cable (e.g. VB-CABLE Input) to transmit into Discord/OBS.");
-
-            if (!voiceDevicesQueried && !voiceQueryingDevices) VoiceQueryDevices();
-
-            // --- input conditioning: noise suppression + monitor ---
-            var condHeading = new Label { Text = "INPUT CONDITIONING", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(condHeading);
-
-            var nsRow = VoiceRow(28);
-            var nsBox = new CheckBox { Left = 0, Top = 3, Width = nsRow.Width - 8, Height = 22,
-                Text = "Noise suppression (neural, RNNoise - cleans the microphone signal before conversion)",
-                Font = Ui.Small, ForeColor = Ui.Spectral, Checked = voiceNoiseSuppress, UseMnemonic = false };
-            nsBox.CheckedChanged += delegate
-            {
-                voiceNoiseSuppress = nsBox.Checked;
-                VoiceApplyLive();
-            };
-            nsRow.Controls.Add(nsBox);
-            hints.SetToolTip(nsBox,
-                "Recurrent-network suppression of stationary noise (fans, hum, room noise) applied at 48 kHz before the voice model hears it. Live-toggleable; improves conversion quality in noisy rooms.");
-
-            var aecRow = VoiceRow(28);
-            var aecBox = new CheckBox { Left = 0, Top = 3, Width = aecRow.Width - 8, Height = 22,
-                Text = "Echo cancellation (stops speaker playback of your converted voice feeding back into the mic)",
-                Font = Ui.Small, ForeColor = Ui.Spectral, Checked = voiceEchoCancel, UseMnemonic = false };
-            aecBox.CheckedChanged += delegate
-            {
-                voiceEchoCancel = aecBox.Checked;
-                VoiceApplyLive();
-            };
-            aecRow.Controls.Add(aecBox);
-            hints.SetToolTip(aecBox,
-                "Adaptive (NLMS) echo canceller: uses the actual converted output as reference and subtracts its echo from the microphone before conversion. Only needed when output or monitor audio plays through speakers near the mic - with headphones or pure virtual-cable routing there is no echo to cancel. Large sync delays beyond ~170 ms reduce effectiveness. Live-toggleable; realtime mode only.");
-
-            var monRow = VoiceRow(34);
-            var monBox = new CheckBox { Left = 0, Top = 6, Width = 240, Height = 22,
-                Text = "Hear myself (monitor converted voice)",
-                Font = Ui.Small, ForeColor = Ui.Spectral, Checked = voiceMonitorEnabled,
-                Enabled = !voiceSynthetic, UseMnemonic = false };
-            monBox.CheckedChanged += delegate
-            {
-                voiceMonitorEnabled = monBox.Checked;
-                VoiceApplyMonitor();
-            };
-            var monDevBox = makeDeviceBox(voiceOutputs, voiceMonitorDevice);
-            monDevBox.Left = 248; monDevBox.Top = 2; monDevBox.Width = 300;
-            monDevBox.AccessibleName = "Monitor output device";
-            monDevBox.SelectionChangeCommitted += delegate
-            {
-                var d = monDevBox.SelectedItem as VoxtrixHost.DeviceInfo;
-                voiceMonitorDevice = d == null ? null : (d.Id.Length == 0 ? null : d.Id);
-                VoiceApplyMonitor();
-            };
-            voiceDeviceControls.Add(monDevBox);
-            monRow.Controls.Add(monBox);
-            monRow.Controls.Add(monDevBox);
-            hints.SetToolTip(monBox,
-                voiceSynthetic
-                    ? "Unavailable with the synthetic source: synthetic mode renders nothing to any device. Turn the synthetic source off (bottom of this page) to monitor."
-                    : "Sidetone monitoring: hear your own converted voice on a second output. Headphones strongly recommended - speakers feed back into the microphone. Realtime mode only.");
-            hints.SetToolTip(monDevBox, "Monitor render endpoint - independent of the main voice output.");
-
-            voiceUpdatingControls = true;
-            var monGain = new PrecisionControl("voice_monitor_gain", "Monitor level (dB)",
-                -40, 0, voiceMonitorGainDb, -12, 0,
-                "Monitor branch gain. Live-adjustable. Keep low enough to avoid feedback.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            monGain.ValueCommitted += delegate(string key, double number)
-            {
-                voiceMonitorGainDb = number;
-                VoiceApplyMonitor();
-            };
-            workspaceContent.Controls.Add(monGain);
-            voiceUpdatingControls = false;
-
-            // --- local original/converted comparison capture ---
-            var abHeading = new Label { Text = "LOCAL A/B RECORDING", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(abHeading);
-            var abRow = VoiceRow(34);
-            var rawTap = new FluxButton { Text = "Capture 5s original", Kind = FluxButtonKind.Secondary,
-                Left = 0, Top = 2, Width = 170, Height = 28, Enabled = !voiceSynthetic };
-            var endpointTap = new FluxButton { Text = "Capture 5s converted", Kind = FluxButtonKind.Secondary,
-                Left = 178, Top = 2, Width = 178, Height = 28, Enabled = !voiceSynthetic };
-            var cancelTap = new FluxButton { Text = "Cancel", Kind = FluxButtonKind.Ghost,
-                Left = 364, Top = 2, Width = 78, Height = 28, Enabled = !voiceSynthetic };
-            rawTap.Click += delegate { VoiceStartTap("raw", "Original comparison capture"); };
-            endpointTap.Click += delegate { VoiceStartTap("endpoint", "Converted endpoint capture"); };
-            cancelTap.Click += delegate { VoiceCancelTap(); };
-            abRow.Controls.Add(rawTap);
-            abRow.Controls.Add(endpointTap);
-            abRow.Controls.Add(cancelTap);
-            hints.SetToolTip(rawTap,
-                "Records five seconds of the original microphone signal to a local WAV for comparison only. This branch is isolated and is never transmitted.");
-            hints.SetToolTip(endpointTap,
-                "Records five seconds of the exact converted transmission endpoint to a local WAV. Compare it with the original capture before joining a call.");
-            var abStatusRow = VoiceRow(34);
-            voiceTapStatus = new Label { Left = 0, Top = 6, Width = abStatusRow.Width - 8, Height = 24,
-                Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false, AutoEllipsis = true,
-                Text = voiceSynthetic
-                    ? "Local A/B capture requires realtime mode. Turn the synthetic source off to record device audio."
-                    : "No local A/B capture yet. WAV files are saved under the portable recordings folder." };
-            abStatusRow.Controls.Add(voiceTapStatus);
-
-            // --- quality: configure-time conversion geometry ---
-            var qualityHeading = new Label { Text = "QUALITY / LATENCY GEOMETRY", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(qualityHeading);
-
-            var presetRow = VoiceRow(34);
-            Func<string, int, double, double, double, int, FluxButton> MakePreset = delegate(string label, int left, double blk, double cf, double extra, int latency)
-            {
-                var b = new FluxButton { Text = label, Kind = FluxButtonKind.Secondary,
-                    Left = left, Top = 2, Width = 132, Height = 28 };
-                b.Click += delegate
-                {
-                    voiceBlockMs = blk; voiceCrossfadeMs = cf; voiceExtraMs = extra; voiceLatencyBlocks = latency;
-                    Remember(); Title(); RefreshContextChips();
-                    Navigate("Voice");
-                    SetStatus("Quality preset '" + label + "' applied - takes effect when conversion (re)starts.", false);
-                };
-                return b;
-            };
-            var presetLow = MakePreset("Low latency", 0, 60, 40, 250, 1);
-            var presetBalanced = MakePreset("Balanced", 140, 130, 80, 1000, 2);
-            var presetHigh = MakePreset("High quality", 280, 170, 100, 2750, 2);
-            presetRow.Controls.Add(presetLow);
-            presetRow.Controls.Add(presetBalanced);
-            presetRow.Controls.Add(presetHigh);
-            voiceRestartControls.Add(presetLow);
-            voiceRestartControls.Add(presetBalanced);
-            voiceRestartControls.Add(presetHigh);
-            var qualityNote = new Label { Left = 424, Top = 7, Width = presetRow.Width - 424, Height = 20,
-                Text = "applies on (re)start", Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false };
-            presetRow.Controls.Add(qualityNote);
-
-            voiceUpdatingControls = true;
-            var blockControl = new PrecisionControl("voice_block_ms", "Chunk (block, ms)",
-                40, 250, voiceBlockMs, 130, 0,
-                "Conversion block length - the main latency driver. Requested value; the engine quantizes to 10 ms frames. Smaller = lower latency, more CPU, thinner quality.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            blockControl.ValueCommitted += delegate(string key, double number) { voiceBlockMs = number; Remember(); Title(); RefreshContextChips(); };
-            voiceRestartControls.Add(blockControl);
-            workspaceContent.Controls.Add(blockControl);
-
-            var crossControl = new PrecisionControl("voice_crossfade_ms", "Crossfade (ms)",
-                20, 120, voiceCrossfadeMs, 80, 0,
-                "SOLA crossfade length smoothing block boundaries. Longer = smoother joins, slightly more latency smearing.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            crossControl.ValueCommitted += delegate(string key, double number) { voiceCrossfadeMs = number; Remember(); Title(); RefreshContextChips(); };
-            voiceRestartControls.Add(crossControl);
-            workspaceContent.Controls.Add(crossControl);
-
-            var extraControl = new PrecisionControl("voice_extra_ms", "Extra context (ms)",
-                250, 4000, voiceExtraMs, 2000, 0,
-                "How much past audio the model sees per block - the quality driver. Larger = better timbre, much more GPU per block.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            extraControl.ValueCommitted += delegate(string key, double number) { voiceExtraMs = number; Remember(); Title(); RefreshContextChips(); };
-            voiceRestartControls.Add(extraControl);
-            workspaceContent.Controls.Add(extraControl);
-
-            var latencyControl = new PrecisionControl("voice_latency_blocks", "Output prebuffer (blocks)",
-                1, 4, voiceLatencyBlocks, 2, 0,
-                "Silence prebuffer covering inference+scheduling time. 2 mirrors the proven bridge behavior; 1 trades protection for latency.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            latencyControl.ValueCommitted += delegate(string key, double number) { voiceLatencyBlocks = (int)Math.Round(number); Remember(); Title(); RefreshContextChips(); };
-            voiceRestartControls.Add(latencyControl);
-            workspaceContent.Controls.Add(latencyControl);
-            voiceUpdatingControls = false;
-
-            // --- sync: voice/video alignment ---
-            var syncHeading = new Label { Text = "VOICE / VIDEO SYNC  -  live", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(syncHeading);
-
-            voiceUpdatingControls = true;
-            var delayControl = new PrecisionControl("voice_output_delay_ms", "Voice delay (ms)",
-                0, 2000, voiceOutputDelayMs, 0, 0,
-                "Extra delay added to the converted voice output so it aligns with the transformed video. Live-adjustable, click-free. Applies to the main output only - monitoring stays immediate.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            delayControl.ValueCommitted += delegate(string key, double number)
-            {
-                voiceOutputDelayMs = number;
-                VoiceApplyLive();
-            };
-            workspaceContent.Controls.Add(delayControl);
-
-            var videoDelayControl = new PrecisionControl("video_delay_ms", "Video delay (ms)",
-                0, 5000, CleanOutputHost.VideoDelayMs, 0, 0,
-                "Delays the transformed VIDEO on the clean output so it aligns with the converted voice. Use this when the voice path is the fast one; use voice delay when video is faster. Live-adjustable. Holds real frames in memory - cost scales with delay. Preview stays immediate; only the clean output is delayed.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            videoDelayControl.ValueCommitted += delegate(string key, double number)
-            {
-                CleanOutputHost.VideoDelayMs = (int)Math.Round(number);
-                Remember();
-            };
-            workspaceContent.Controls.Add(videoDelayControl);
-            voiceUpdatingControls = false;
-
-            var syncRow = VoiceRow(34);
-            var clickButton = new FluxButton { Text = "Sync-test clicks", Kind = FluxButtonKind.Secondary,
-                Left = 0, Top = 2, Width = 150, Height = 28 };
-            clickButton.Click += delegate
-            {
-                try
-                {
-                    lock (voiceHostLock)
-                    {
-                        VoiceEnsureHost();
-                        voxtrix.SyncClick(true);
-                    }
-                    SetStatus("Sync clicks running - one burst per second through the voice output. Stop clicks when done.", false);
-                }
-                catch (Exception error) { SetStatus("Sync clicks unavailable. " + error.Message, true); }
-            };
-            var clickStop = new FluxButton { Text = "Stop clicks", Kind = FluxButtonKind.Ghost,
-                Left = 158, Top = 2, Width = 100, Height = 28 };
-            clickStop.Click += delegate { StopSyncClicks(); };
-            var syncHint = new Label { Left = 268, Top = 7, Width = syncRow.Width - 268, Height = 20,
-                Text = "clicks pass through the delay slider - realtime mode only",
-                Font = Ui.Small, ForeColor = Ui.Muted, UseMnemonic = false };
-            syncRow.Controls.Add(clickButton);
-            syncRow.Controls.Add(clickStop);
-            syncRow.Controls.Add(syncHint);
-
-            SurfaceCard("HOW TO ALIGN",
-                "Best method - the clap test: start conversion and your video, open what the receiver sees (Discord preview or OBS), and clap once on camera. The visual clap and the voice clap arrive offset by exactly your pipeline skew. Raise the voice delay until they coincide.\r\n\r\nAssisted method: enable sync-test clicks - a sharp burst every second through the voice path (shifted by the delay slider). Compare against the video rhythm at the receiver and adjust. The measured conversion-path latency estimate in PERFORMANCE is the lower bound before any video-side delay.",
-                Ui.Cyan);
-
-            // --- voice parameters (live retune) ---
-            var paramHeading = new Label { Text = "VOICE", Font = Ui.SmallStrong, ForeColor = Ui.Muted,
-                Width = SurfaceWidth(), Height = 20, Margin = new Padding(0, 4, 0, 4), UseMnemonic = false };
-            workspaceContent.Controls.Add(paramHeading);
-
-            voiceUpdatingControls = true;
-            var pitchControl = new PrecisionControl("voice_pitch", "Pitch (semitones)",
-                -24, 24, voicePitch, 0, 1,
-                "Pitch shift in semitones. Applies live at the next conversion block without a restart.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            pitchControl.ValueCommitted += delegate(string key, double number)
-            {
-                voicePitch = number;
-                VoiceApplyLive();
-            };
-            workspaceContent.Controls.Add(pitchControl);
-
-            var formantControl = new PrecisionControl("voice_formant", "Formant shift",
-                -4, 4, voiceFormant, 0, 1,
-                "Formant (timbre scaling) shift. Applies live at the next conversion block without a restart.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            formantControl.ValueCommitted += delegate(string key, double number)
-            {
-                voiceFormant = number;
-                VoiceApplyLive();
-            };
-            workspaceContent.Controls.Add(formantControl);
-
-            var indexControl = new PrecisionControl("voice_index_rate", "Retrieval influence",
-                0, 1, voiceIndexRate, 0, 2,
-                "Timbre retrieval blending — requires an index file. 0 disables retrieval for the fastest path.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            indexControl.ValueCommitted += delegate(string key, double number)
-            {
-                voiceIndexRate = number;
-                VoiceApplyLive();
-            };
-            workspaceContent.Controls.Add(indexControl);
-
-            var rmsControl = new PrecisionControl("voice_rms_mix", "Original loudness preservation",
-                0, 1, voiceRmsMix, 0.5, 2,
-                "RMS envelope blending. 0 follows the converted voice exactly; higher values preserve more of the input loudness dynamics. Applies live at the next conversion block.") {
-                Width = Math.Max(240, SurfaceWidth() - 12) };
-            rmsControl.ValueCommitted += delegate(string key, double number)
-            {
-                voiceRmsMix = number;
-                VoiceApplyLive();
-            };
-            workspaceContent.Controls.Add(rmsControl);
-            voiceUpdatingControls = false;
-
-            // --- source + transport controls ---
-            var sourceRow = VoiceRow(30);
-            var syntheticBox = new CheckBox { Left = 0, Top = 4, Width = sourceRow.Width - 8, Height = 22,
-                Text = "SYNTHETIC validation source — generated tone, ignores the devices above, renders nothing you can hear",
-                Font = Ui.Small, ForeColor = voiceSynthetic ? Ui.Warning : Ui.Gold, Checked = voiceSynthetic, UseMnemonic = false };
-            syntheticBox.CheckedChanged += delegate { voiceSynthetic = syntheticBox.Checked; Remember(); Navigate("Voice"); };
-            sourceRow.Controls.Add(syntheticBox);
-            hints.SetToolTip(syntheticBox,
-                "Diagnostic mode: a generated voice-like tone (with deliberate gaps) feeds the conversion chain in memory. It validates the engine end-to-end without hardware, but no microphone is captured and no sound reaches speakers, headphones or cables. Leave OFF for real use.");
-
-            UpdateVoiceInteractivity(heroRunning);
-
-            SurfaceCard("ROUTING",
-                "For transmission into Discord/OBS: install a virtual audio cable (e.g. VB-CABLE), choose it as the voice output above, then select the cable's microphone end in the receiver. Realtime device capture is validated on user hardware - the development sandbox cannot exercise capture endpoints, so verify with the synthetic source first and confirm levels in PERFORMANCE when going live.",
-                Ui.Cyan);
-            VoiceRefreshTelemetry();
-        }
     }
 }

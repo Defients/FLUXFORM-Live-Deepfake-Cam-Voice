@@ -84,6 +84,7 @@ pub fn clamp_chain(c: &mut ChainParams) {
     clamp(&mut c.master_amount, 0.0, 1.0);
     clamp(&mut c.realism, 0.0, 1.0);
     clamp(&mut c.output_delay_ms, 0.0, 2000.0);
+    clamp(&mut c.output_volume, 0.0, 1.0);
 
     clamp(&mut c.micprint.hp_hz, 20.0, 800.0);
     clamp(&mut c.micprint.lp_hz, 2000.0, 20000.0);

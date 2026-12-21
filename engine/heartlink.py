@@ -13,7 +13,7 @@ import threading
 import time
 
 SOURCE_MANIFEST = "0006b80323fc2c4449f6f4e483e9747b52717371ca0da7adaf9421b83ae5943e"
-UPDATE_MANIFEST = "3e2613bdad180c7b372251188953e9ed4146557129a95b9fb1f61909043c323e"
+UPDATE_MANIFEST = "6e0fe4d4508480e6300a36881c69b7e58371bb86c779055bcc4a987f925f5902"
 GPEN_SOURCE_MANIFEST = "a228e0575b48681f1ade4b586db1318f8cfc499c42d5f162a2864b9e868d9589"
 import registry
 registry.ensure_loaded()
@@ -147,6 +147,26 @@ def stage(source_dir, rc3, work):
     path.write_text(code, encoding="utf-8")
     path = work / "dot" / "simswap" / "option.py"
     code = path.read_text(encoding="utf-8")
+    code = replace_once(code,
+        "        else:\n"
+        "            detect_results = None if self._last_mats is None else (\n"
+        "                None, self._last_mats\n"
+        "            )\n"
+        "\n"
+        "        neotrix_token = kwargs.get(\"_neotrix_token\")\n",
+        "        else:\n"
+        "            detect_results = None if self._last_mats is None else (\n"
+        "                None, self._last_mats\n"
+        "            )\n"
+        "\n"
+        "        # FLUXFORM adaptive output policy: fresh per-frame detector outcome.\n"
+        "        # 0 = detection ran on this frame and found no face; >=1 faces found;\n"
+        "        # -1 = no fresh detection this frame (cadence reuse), treated as unsafe.\n"
+        "        if packet is not None or do_detect:\n"
+        "            self._detect_faces = 0 if detect_results is None else len(detect_results[1])\n"
+        "        else:\n"
+        "            self._detect_faces = -1\n"
+        "        neotrix_token = kwargs.get(\"_neotrix_token\")\n")
     before = (
         "            self.detect_model._last_full_landmarks = mapped\n"
         "            self._last_mats = None if detect_results is None else detect_results[1]\n"
@@ -189,6 +209,14 @@ def stage(source_dir, rc3, work):
         "            option.face_enhancer = None\n"
         "\n"
         "        if swap_type == \"simswap\":")
+    path = work / "dot" / "neotrix" / "settings.py"
+    code = path.read_text(encoding="utf-8")
+    code = replace_once(code,
+        "key not in allowed or type(value) is not int or not -100 <= value <= 100",
+        "key not in allowed or type(value) is not int or not -200 <= value <= 200")
+    code = replace_once(code,
+        "raise ValueError('Invalid NEOTRIX control or value outside -100 to 100')",
+        "raise ValueError('Invalid NEOTRIX control or value outside -200 to 200')")
     compile(code, str(path), "exec")
     path.write_text(code, encoding="utf-8")
     return root
@@ -198,6 +226,21 @@ def stage(source_dir, rc3, work):
 # command leaves the active configuration untouched. Returns "alignment" when
 # the pre-swap crop alignment had to reset and "none" when the soft update
 # preserved center/last_time/gain (and reset_pending stays False).
+# Identity-local blemish store resolution.  Manual target coordinates are
+# positions on a real face, so one global file would inpaint identity B at
+# identity A's clicks.  Saved identities key to their own file beneath
+# settings/blemish-targets/; the unsaved look keeps the legacy shared file.
+# The sanitizer keeps only lowercase hex and dashes — identity ids are GUIDs —
+# so nothing the wire carries can ever escape the settings tree.
+def blemish_store_for_key(identity_key):
+    base = Path.cwd() / "settings"
+    if identity_key:
+        safe = "".join(c for c in str(identity_key).lower() if c in "0123456789abcdef-")
+        if safe:
+            return base / "blemish-targets" / (safe + ".json")
+    return base / "blemish-targets.json"
+
+
 def apply_neotrix_update(neotrix, new_settings, reset_alignment=False):
     new_settings.validate()
     needs_alignment_reset = (reset_alignment or
@@ -405,6 +448,10 @@ class Bridge:
         self.split_compare_enabled = False
         self.split_reference_sent = 0
         self.passthrough_sent = 0
+        # Adaptive policy proof: the detector+transform pipeline must produce one
+        # verified transformation before zero-face live frames may publish. Without
+        # this a silently broken detector could pass the real face through forever.
+        self.adaptive_proven = False
         self.manual_camera_sent = 0
         # Per-telemetry-row host-stage timings observed at the scope.call
         # boundary.  FLUXSCOPE's report distributions are rolling diagnostics,
@@ -430,7 +477,7 @@ class Bridge:
         # costs exactly zero per frame.
         import hybratrix
         self.hybratrix = hybratrix
-        self.lighting = {"enabled": True, "brightness": 0, "warmth": 0, "contrast": 0}
+        self.lighting = {"enabled": True, "brightness": 0, "warmth": 0, "contrast": 0, "face_harmony": 0, "natural_detail": 0}
         self.lighting_lut = None
         self.lighting_compare = False
         self.lighting_times = deque(maxlen=180)
@@ -780,8 +827,8 @@ class Bridge:
         values["camera_bypass"] = self.manual_camera_bypass
         values["split_compare"] = self.split_compare_enabled
         values["hybratrix_lighting_enabled"] = self.lighting["enabled"]
-        for axis in ("brightness", "warmth", "contrast"):
-            values["hybratrix_" + axis] = self.lighting[axis]
+        for axis in ("brightness", "warmth", "contrast", "face_harmony", "natural_detail"):
+            values["hybratrix_" + axis] = self.lighting.get(axis, 0)
 
         res = getattr(opt, "_residency", None) if opt is not None else None
         color_match = values.get("color_match_mode", "off")
@@ -917,12 +964,25 @@ class Bridge:
         if cosmetic_values:
             merged = dict(self.cosmetrix.values)
             merged.update(cosmetic_values)
+            merged["refinement_enabled"] = bool(
+                getattr(opt, "refinement_enabled", merged.get("refinement_enabled", True)))
             self.cosmetrix.configure(merged)
             opt.cosmetrix_camera_only = self.cosmetrix.camera_route_active
         if command.get("gpen") is not None:
             new_ratio = command["gpen"] / 100.0
             if abs(new_ratio - float(opt.gpen_strength)) > 1e-7:
                 opt.gpen_strength = new_ratio
+        # Identity-local blemish maps: manual target coordinates are positions
+        # on a real face, so one global file would inpaint identity B at
+        # identity A's clicks.  The store keys by the local identity id under
+        # settings/; the unsaved look keeps the legacy shared file, and a
+        # missing file means no marks rather than another identity's marks.
+        # The key rides the ordinary appearance stream, so switching maps is
+        # cosmetic ordering — it never relaxes the avatar barrier.
+        identity_key = command.get("identity_key")
+        if identity_key != getattr(self, "_blemish_identity_key", None):
+            self._blemish_identity_key = identity_key
+            self.cosmetrix.set_blemish_store_path(blemish_store_for_key(identity_key))
         action = command.get("blemish_action")
         if action is not None:
             if action.get("op") == "clear_manual":
@@ -931,8 +991,8 @@ class Bridge:
                 self.cosmetrix.queue_blemish_action(action)
         policy = command.get("output_policy")
         if policy is not None:
-            if policy not in ("strict", "balanced", "continuity", "persistent", "passthrough"):
-                raise ValueError("output_policy must be strict, balanced, continuity, persistent or passthrough.")
+            if policy not in ("strict", "balanced", "continuity", "persistent", "passthrough", "adaptive"):
+                raise ValueError("output_policy must be strict, balanced, continuity, persistent, passthrough or adaptive.")
             self.output_policy = policy
         if command.get("camera_bypass") is not None:
             if type(command.get("camera_bypass")) is not bool:
@@ -1089,6 +1149,23 @@ class Bridge:
             windowed_stages = self.consume_stage_window()
             cosmetrix_effect_window = (self.cosmetrix.consume_effect_window()
                                        if hasattr(self.cosmetrix, "consume_effect_window") else {})
+            # FLUX//WITNESS observe-only instrumentation.  Every value is
+            # measurement state the worker option accumulates as a side effect
+            # of work the pipeline already performs; none of it participates
+            # in provenance or publish decisions.  The strain max is a
+            # per-window statistic, so it is consumed and reset here (the tick
+            # and the pipeline run on the same worker thread).
+            expr_in = getattr(opt, "_expr_input", None) or {}
+            expr_in_ema = getattr(opt, "_expr_input_ema", None) or {}
+            expr_out = getattr(opt, "_expr_output", None) or {}
+            expr_out_ema = getattr(opt, "_expr_output_ema", None) or {}
+            strain_t_max = getattr(opt, "_strain_t_max", None)
+            if hasattr(opt, "_strain_t_max"):
+                opt._strain_t_max = None
+            transfer_open = None
+            if (expr_in_ema.get("mouth_open") and expr_out_ema.get("mouth_open")
+                    and expr_in_ema["mouth_open"] > 1e-6):
+                transfer_open = expr_out_ema["mouth_open"] / expr_in_ema["mouth_open"]
             with self.condition:
                 metrics = {
                     "capture": report["fps"]["capture"], "capture_interval": capture_interval,
@@ -1230,6 +1307,31 @@ class Bridge:
                     "residency_consecutive_passes": res.good if res is not None else None,
                     "residency_disabled": res.disabled if res is not None else None,
                     "stabilizer_resets": self.stabilizer_resets,
+                    # FLUX//WITNESS observe-only instruments.  Null means the
+                    # measurement honestly does not exist (e.g. output-mesh
+                    # amplitudes while mouth/ocular refinement is inactive);
+                    # it is never a zero and never a verdict.
+                    "witness_similarity": getattr(opt, "_witness_similarity", None),
+                    "witness_similarity_ema": getattr(opt, "_witness_similarity_ema", None),
+                    "witness_samples": getattr(opt, "_witness_samples", 0),
+                    "witness_errors": getattr(opt, "_witness_errors", 0),
+                    "witness_mean": self.window_stage(windowed_stages, "veridrix_embed"),
+                    "witness_lifetime_mean": (stages.get("veridrix_embed") or {}).get("mean"),
+                    "witness_cadence": getattr(opt, "witness_cadence", None),
+                    "expr_input_open": expr_in.get("mouth_open"),
+                    "expr_input_open_ema": expr_in_ema.get("mouth_open"),
+                    "expr_input_eye_ema": expr_in_ema.get("eye_open"),
+                    "expr_input_brow_ema": expr_in_ema.get("brow_raise"),
+                    "expr_input_samples": getattr(opt, "_expr_input_samples", 0),
+                    "expr_output_open": expr_out.get("mouth_open"),
+                    "expr_output_open_ema": expr_out_ema.get("mouth_open"),
+                    "expr_output_eye_ema": expr_out_ema.get("eye_open"),
+                    "expr_output_samples": getattr(opt, "_expr_output_samples", 0),
+                    "expr_transfer_open": transfer_open,
+                    "stab_strain_t_last": getattr(opt, "_strain_t_last", None),
+                    "stab_strain_t_ema": getattr(opt, "_strain_t_ema", None),
+                    "stab_strain_t_max": strain_t_max,
+                    "stab_strain_l_ema": getattr(opt, "_strain_l_ema", None),
                     "neotrix_tracking_loss": scope.count.get("neotrix.tracking_loss", 0),
                     "neotrix_unsupported_tracking": scope.count.get("neotrix.unsupported_tracking", 0),
                     "neotrix_capture_session_resets": scope.count.get("neotrix.capture_session_resets", 0),
@@ -1295,10 +1397,23 @@ class Bridge:
 
     def offer(self, original, frame, token, scope, cap, captured, sequence, opt=None, neotrix=None):
         covered = bool(neotrix is not None and getattr(neotrix, "covered", False))
-        passthrough_enabled = (self.output_policy == "passthrough" and
-                               getattr(self.args, "protocol_version", 1) >= 2)
+        protocol2 = getattr(self.args, "protocol_version", 1) >= 2
+        passthrough_enabled = self.output_policy == "passthrough" and protocol2
+        # Adaptive live: pass the camera through only while the fresh per-frame
+        # detector outcome proves zero faces in frame, and only after one verified
+        # transformation this session has proven the detector pipeline is alive.
+        # Anything else (face present, detection unknown, pipeline unproven) falls
+        # back to black-state handling, which the compositor holds per its
+        # Persistent-class rules.  Detector false negatives are the accepted
+        # residual leak surface of this policy and are documented as such.
+        adaptive_live = False
+        if self.output_policy == "adaptive" and protocol2 and self.adaptive_proven:
+            detected = getattr(opt, "_detect_faces", -1) if opt is not None else -1
+            adaptive_live = detected == 0
+        live_ok = passthrough_enabled or adaptive_live
         manual_camera = self.manual_camera_bypass
-        preserve_raw = manual_camera or self.split_compare_enabled or passthrough_enabled and not covered
+        raw_capable = passthrough_enabled or (self.output_policy == "adaptive" and protocol2)
+        preserve_raw = manual_camera or self.split_compare_enabled or raw_capable and not covered
         raw = (original.copy() if preserve_raw and self.np.may_share_memory(original, frame) else original)
         self._cosmetrix_rendered_frame = False
         if not covered and not manual_camera:
@@ -1324,7 +1439,7 @@ class Bridge:
                 self.black("Stale camera frame")
                 return
         elif covered:
-            if passthrough_enabled and token_valid:
+            if live_ok and token_valid:
                 passthrough = True
                 frame = raw
             else:
@@ -1338,13 +1453,26 @@ class Bridge:
                 pixel_equal = frames_equal_exact(self.np, raw, frame)
                 unverified = pixel_equal
             if unverified:
-                if passthrough_enabled and token_valid:
+                if live_ok and token_valid:
                     passthrough = True
                     frame = raw
                     self._cosmetrix_rendered_frame = False
                 else:
-                    self.black("No verified face replacement")
+                    # Granular refusal naming: a frame that provably carried
+                    # two or more swapped faces names that cause distinctly —
+                    # the operator action (ask the second person to step out)
+                    # is different from a stale inference or an unchanged
+                    # pixel result, which keep the generic unverified state.
+                    # face_count only exceeds 1 when this frame was actually
+                    # processed, so the string can never mask a pipeline stall.
+                    self.black("Multiple faces in frame" if scope.face_count > 1
+                               else "No verified face replacement")
                     return
+            else:
+                # A fully verified transformed frame published: detection,
+                # inference and compositing are all demonstrably alive.  Only
+                # now may the adaptive policy trust zero-face detector verdicts.
+                self.adaptive_proven = True
         if time.perf_counter() - captured >= MAX_AGE:
             return
         if not token_valid:
@@ -1377,6 +1505,17 @@ class Bridge:
                                                    shm_transport.PROV_FRESH_DEADLINE)) |
                                     shm_transport.PROV_CAMERA_BASE |
                                     shm_transport.PROV_SPLIT_REFERENCE)
+        harmony = self.lighting.get("face_harmony", 0)
+        detail = self.lighting.get("natural_detail", 0)
+        import shm_transport
+        required = shm_transport.PROV_REPLACE_REQUIRED
+        if ((harmony or detail) and self.lighting["enabled"] and not self.lighting_compare
+                and not (manual_camera or passthrough or camera_base or covered)
+                and (provenance & required) == required):
+            frame = self.cosmetrix.adaptive_finish(
+                frame, raw, points, harmony, detail, (token[:2], self.avatar_generation), captured)
+        else:
+            self.cosmetrix.reset_finish()
         frame = self.apply_hybratrix_lighting(frame, manual_camera)
         self.publish_frame(frame, captured, cap, token, sequence, provenance, capture_tick,
                            reference=reference, reference_provenance=reference_provenance)
@@ -1401,13 +1540,13 @@ class Bridge:
             return "bypassed"
         if self.lighting_compare:
             return "compare"
-        return "active" if self.lighting_lut is not None else "neutral"
+        return "active" if (self.lighting_lut is not None or self.lighting.get("face_harmony") or self.lighting.get("natural_detail")) else "neutral"
 
     def set_lighting(self, values):
         state = dict(self.lighting)
         if "hybratrix_lighting_enabled" in values:
             state["enabled"] = bool(values["hybratrix_lighting_enabled"])
-        for axis in ("brightness", "warmth", "contrast"):
+        for axis in ("brightness", "warmth", "contrast", "face_harmony", "natural_detail"):
             key = "hybratrix_" + axis
             if key in values:
                 state[axis] = int(values[key])

@@ -70,7 +70,7 @@ namespace Fluxform
                 blemishMarkButton.Kind = blemishPickArmed ? FluxButtonKind.Accent : FluxButtonKind.Secondary;
                 hints.SetToolTip(blemishMarkButton, !manual ? "Enable Makeup and blemish removal, and choose hybrid or manual mode." :
                     !live ? "Start a live verified transformation before marking blemishes." :
-                    "Left-click a blemish in the Studio preview. Right-click removes the nearest manual mark.");
+                    "Click a blemish in Studio to mark it. Right-click to remove the nearest mark.");
                 blemishMarkButton.Invalidate();
             }
             if (blemishClearButton != null && !blemishClearButton.IsDisposed)
@@ -135,7 +135,7 @@ namespace Fluxform
             using (var brush = new SolidBrush(Color.FromArgb(178, 0, 0, 0)))
                 g.FillRectangle(brush, 12, 12, panelWidth, 58);
             using (var brush = new SolidBrush(Ui.Cyan))
-                g.DrawString("DERMATRIX mark mode  •  ring shows brush size  •  left-click add  •  right-click remove  •  Esc exits",
+                g.DrawString("Blemish mark mode  •  ring shows brush size  •  left-click add  •  right-click remove  •  Esc exits",
                     Ui.MonoSmall, brush, 20, 20);
             using (var brush = new SolidBrush(Ui.Gold))
                 g.DrawString(BlemishTelemetryText(), Ui.MonoSmall, brush, 20, 39);
@@ -182,7 +182,7 @@ namespace Fluxform
 
         private string BlemishTelemetryText()
         {
-            if (metrics == null) return "Start the camera to mark blemishes on the live transformed preview.";
+            if (metrics == null) return "Start the camera to mark blemishes.";
             object manual, auto, action, inpainted;
             string manualText = metrics.TryGetValue("dermatrix_manual_targets", out manual) && manual != null ?
                 Convert.ToString(manual, System.Globalization.CultureInfo.InvariantCulture) : "0";
@@ -191,14 +191,14 @@ namespace Fluxform
             string inpaintedText = metrics.TryGetValue("dermatrix_manual_inpainted", out inpainted) && inpainted != null ?
                 Convert.ToString(inpainted, System.Globalization.CultureInfo.InvariantCulture) : "0";
             string actionText = metrics.TryGetValue("dermatrix_last_action", out action) && action != null ?
-                Convert.ToString(action, System.Globalization.CultureInfo.InvariantCulture) : "no click actions yet";
-            return "Manual marks: " + manualText + "  •  automatic targets: " + autoText +
-                "  •  painting: " + inpaintedText + "  •  " + actionText;
+                Convert.ToString(action, System.Globalization.CultureInfo.InvariantCulture) : "No clicks yet";
+            return "Manual " + manualText + "  ·  Auto " + autoText +
+                "  ·  Painting " + inpaintedText + "  •  " + actionText;
         }
 
         private void AddBlemishManualControls()
         {
-            var section = new FluxSection("Manual Blemish Marks") { Width = Math.Max(250, RowWidth - 4),
+            var section = new FluxSection("Manual marks") { Width = Math.Max(250, RowWidth - 4),
                 Margin = new Padding(0, 0, 0, 7), Expanded = true };
             bool live = BlemishLiveFrameReady();
             bool manual = BlemishManualCapable();
@@ -208,29 +208,34 @@ namespace Fluxform
                 Kind = FluxButtonKind.Ghost, Width = Ui.S(118), Height = Ui.S(24),
                 BackColor = Ui.Obsidian, AccessibleName = "Open the Makeup tab" };
             gateJump.Click += (s, e) => Navigate("Makeup");
-            gateJump.Left = gateRow.Width - gateJump.Width - Ui.S(6);
             gateJump.Top = (gateRow.Height - gateJump.Height) / 2;
-            var gateLabel = new Label { Text = "Blemish removal runs under the Makeup master — currently off.",
+            var gateLabel = new Label { Text = "Makeup is off.",
                 Font = Ui.Small, ForeColor = Ui.Gold, UseMnemonic = false,
-                Location = new Point(Ui.S(8), 0), Height = Ui.S(32), Width = gateJump.Left - Ui.S(12),
+                Location = new Point(Ui.S(8), 0), Height = Ui.S(32), Width = gateRow.Width - gateJump.Width - Ui.S(18),
                 TextAlign = ContentAlignment.MiddleLeft };
             hints.SetToolTip(gateJump, "Blemish removal renders inside the Makeup pipeline; the Makeup master enables it.");
             hints.SetToolTip(gateLabel, "Enable the Makeup master under Edit look › Makeup to use blemish removal.");
+            Action arrangeGate = () => {
+                gateJump.Left = gateRow.Width - gateJump.Width - Ui.S(6);
+                gateLabel.Width = Math.Max(1, gateJump.Left - Ui.S(12));
+            };
+            gateRow.Resize += (s, e) => arrangeGate();
+            arrangeGate();
             gateRow.Controls.Add(gateLabel);
             gateRow.Controls.Add(gateJump);
             blemishMasterNotice = gateRow;
             section.Body.Controls.Add(gateRow);
             var mark = new FluxButton { Text = blemishPickArmed ? "Exit mark mode" : "Mark blemishes",
                 Icon = FluxIcon.Studio, Kind = blemishPickArmed ? FluxButtonKind.Accent : FluxButtonKind.Secondary,
-                Width = 150, Height = 30, Margin = new Padding(0, 0, 6, 5), BackColor = Ui.Obsidian,
+                Width = Ui.S(160), Height = Ui.S(32), Margin = Padding.Empty, BackColor = Ui.Obsidian,
                 Enabled = manual && live, AccessibleName = "Mark blemishes on live preview" };
             hints.SetToolTip(mark, !manual ? "Enable blemish removal and choose hybrid or manual mode." :
                 !live ? "Start a live verified transformation before marking blemishes." :
-                "Left-click a blemish in the Studio preview. Right-click removes the nearest manual mark.");
+                "Click a blemish in Studio to mark it. Right-click to remove the nearest mark.");
             mark.Click += (s, e) => SetBlemishPickArmed(!blemishPickArmed);
             var clear = new FluxButton { Text = "Clear marks", Icon = FluxIcon.Reset,
-                Kind = FluxButtonKind.Ghost, Width = 140, Height = 30,
-                Margin = new Padding(0, 0, 0, 5), BackColor = Ui.Obsidian,
+                Kind = FluxButtonKind.Ghost, Width = Ui.S(132), Height = Ui.S(32),
+                Margin = Padding.Empty, BackColor = Ui.Obsidian,
                 Enabled = engine != null && !synthetic, AccessibleName = "Clear manual blemish marks" };
             hints.SetToolTip(clear, "Delete every machine-local manual blemish target. Automatic detection state is not exported or persisted.");
             clear.Click += (s, e) => {
@@ -242,16 +247,22 @@ namespace Fluxform
             };
             blemishMarkButton = mark;
             blemishClearButton = clear;
-            section.Body.Controls.Add(mark);
-            section.Body.Controls.Add(clear);
+            var actions = new FlowLayoutPanel { Width = section.Width - Ui.S(8), BackColor = Ui.Obsidian,
+                WrapContents = true, Margin = new Padding(0, 0, 0, Ui.S(4)) };
+            actions.Controls.AddRange(new Control[] { mark, clear });
             var note = new Label { Text = BlemishTelemetryText(), Font = Ui.Small, ForeColor = Ui.Muted,
-                Width = section.Width - 8, Height = 42, Margin = new Padding(0, 0, 0, 5), UseMnemonic = false };
+                AutoSize = true, Margin = new Padding(Ui.S(6)), UseMnemonic = false };
             blemishTelemetryLabel = note;
-            section.Body.Controls.Add(note);
-            var privacy = new Label { Text = "Manual target coordinates stay machine-local in settings/blemish-targets.json; they are not embedded in identity exports. Automatic removal is conservative and does not target freckles or beauty marks.",
-                Font = Ui.Small, ForeColor = Ui.Faint, Width = section.Width - 8, Height = 54,
-                Margin = new Padding(0, 0, 0, 4), UseMnemonic = false };
-            section.Body.Controls.Add(privacy);
+            var privacy = new Label { Text = "Marks stay on this device, separate for each identity. Exports omit them.",
+                Font = Ui.Small, ForeColor = Ui.Muted, AutoSize = true, Margin = new Padding(Ui.S(6)), UseMnemonic = false };
+            hints.SetToolTip(privacy, "Unsaved looks share one set of marks. Automatic removal avoids freckles and beauty marks.");
+            Action arrange = () => {
+                actions.Height = mark.Height * (actions.Width < mark.Width + clear.Width ? 2 : 1);
+                note.MaximumSize = privacy.MaximumSize = new Size(Math.Max(1, actions.Width - Ui.S(12)), 0);
+            };
+            actions.Resize += (s, e) => arrange();
+            arrange();
+            section.Body.Controls.AddRange(new Control[] { actions, note, privacy });
             right.Controls.Add(section);
             UpdateBlemishControlState();
         }

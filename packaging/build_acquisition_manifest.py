@@ -187,6 +187,7 @@ def zip_facts(path, component_id):
     uncompressed = 0
     has_executable = False
     has_voice_payload = False
+    has_vcam_payload = False
     with zipfile.ZipFile(str(path), "r") as archive:
         for info in archive.infolist():
             name = info.filename.replace("\\", "/")
@@ -198,10 +199,14 @@ def zip_facts(path, component_id):
                 has_executable = True
             if name.startswith("FLUXFORM/voxtrix/"):
                 has_voice_payload = True
+            if name.startswith("FLUXFORM/vcam/"):
+                has_vcam_payload = True
     if component_id == "core" and not has_executable:
         fail("core archive does not contain FLUXFORM/FLUXFORM.exe")
     if component_id == "voice" and not has_voice_payload:
         fail("voice archive does not contain FLUXFORM/voxtrix/ payload entries")
+    if component_id == "vcam" and not has_vcam_payload:
+        fail("vcam archive does not contain FLUXFORM/vcam/ payload entries")
     return {"file_count": file_count, "uncompressed_bytes": uncompressed}
 
 
@@ -289,10 +294,11 @@ def component(component_id, label, required, default_selected, source, skip_cont
     }
 
 
-def candidate_sources(candidate, explicit_core, explicit_voice):
+def candidate_sources(candidate, explicit_core, explicit_voice, explicit_vcam=None):
     candidate = Path(candidate).resolve() if candidate else None
     core = explicit_core
     voice = explicit_voice
+    vcam = explicit_vcam
     if candidate and core is None:
         split = candidate / "FLUXFORM-Portable-Win64.zip.parts.json"
         direct = candidate / "FLUXFORM-Portable-Win64.zip"
@@ -302,7 +308,12 @@ def candidate_sources(candidate, explicit_core, explicit_voice):
         direct = candidate / "FLUXFORM-VOXTRIX-Addon-Win64.zip"
         if split.is_file() or direct.is_file():
             voice = split if split.is_file() else direct
-    return core, voice
+    if candidate and vcam is None:
+        split = candidate / "FLUXFORM-VCam-Addon-Win64.zip.parts.json"
+        direct = candidate / "FLUXFORM-VCam-Addon-Win64.zip"
+        if split.is_file() or direct.is_file():
+            vcam = split if split.is_file() else direct
+    return core, voice, vcam
 
 
 def source_from_path(path):
@@ -328,7 +339,7 @@ def build(args):
     if not mirrors:
         fail("at least one --base-url is required")
 
-    core_path, voice_path = candidate_sources(args.candidate, args.core, args.voice)
+    core_path, voice_path, vcam_path = candidate_sources(args.candidate, args.core, args.voice, args.vcam)
     if core_path is None:
         fail("no core archive or parts manifest supplied")
     core_source = source_from_path(core_path)
@@ -342,6 +353,16 @@ def build(args):
         components.append(component(
             "voice", "VOXTRIX voice conversion", False, args.voice_default,
             voice_source, args.skip_content_verify))
+    if vcam_path is not None:
+        vcam_source = source_from_path(vcam_path)
+        component_sources["vcam"] = vcam_source
+        # The camera add-on is default-selected by owner decision: it is a
+        # ~300 KiB inert payload (nothing registers without the explicit
+        # elevated install step), so opt-out rather than opt-in is the honest
+        # default for a feature most camera users want.
+        components.append(component(
+            "vcam", "FLUXFORM Camera virtual camera", False, True,
+            vcam_source, args.skip_content_verify))
 
     names = set()
     for row in components:
@@ -403,11 +424,13 @@ def main():
                         help="candidate directory containing the canonical release archives/parts")
     parser.add_argument("--core", type=Path, default=None,
                         help="core archive or .parts.json; defaults to the canonical candidate names")
+    parser.add_argument("--vcam", type=Path, default=None,
+                        help="optional vcam add-on archive or .parts.json manifest")
     parser.add_argument("--voice", type=Path, default=None,
                         help="voice archive or .parts.json; omit for a core-only manifest")
     parser.add_argument("--base-url", action="append", required=True,
                         help="HTTPS mirror base URL ending at the release asset directory; repeat for mirrors")
-    parser.add_argument("--version", required=True, help="product version, for example 1.0.5")
+    parser.add_argument("--version", required=True, help="product version, for example 1.1.0")
     parser.add_argument("--build-id", default=None)
     parser.add_argument("--distribution-class", default="PUBLIC_CORE_CANDIDATE")
     parser.add_argument("--voice-default", action="store_true",

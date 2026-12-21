@@ -45,9 +45,10 @@ def run():
 
     # --- registry contract -------------------------------------------------
     ids = registry.subsystem_ids("hybratrix")
-    check("registry: four HYBRATRIX lighting parameters",
+    check("registry: six HYBRATRIX lighting parameters",
           sorted(ids) == sorted(["hybratrix_lighting_enabled", "hybratrix_brightness",
-                                 "hybratrix_warmth", "hybratrix_contrast"]), str(ids))
+                                 "hybratrix_warmth", "hybratrix_contrast",
+                                 "hybratrix_face_harmony", "hybratrix_natural_detail"]), str(ids))
     neutral = {i: registry.NEUTRAL[i] for i in ids}
     check("registry: neutral values are bypass-free",
           neutral["hybratrix_lighting_enabled"] is True and

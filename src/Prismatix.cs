@@ -16,10 +16,10 @@ namespace Fluxform
     // every control fills its client rectangle first, and geometry is computed
     // from the current size (scaled through Ui.S) rather than accumulated
     // offsets.  Additional PRISMATIX IV rules:
-    //   * one selected-tab treatment everywhere (graphite pill, champagne
-    //     hairline and a short gold underline);
-    //   * cyan is reserved for genuine live signal, crimson for anatomy or an
-    //     explicitly labelled fault, gold for the one primary action;
+    //   * one selected-tab treatment everywhere (a darkened amethyst pill,
+    //     violet hairline and restrained crown sheen);
+    //   * operational teal is reserved for genuine live signal, crimson for
+    //     anatomy or an explicitly labelled fault, amethyst for primary action;
     //   * every state is paired with text and shape, never color alone.
     internal static class Prism
     {
@@ -35,8 +35,8 @@ namespace Fluxform
         public static readonly Font Title = Ui.DisplayFont("Segoe UI Semibold", 12f, FontStyle.Regular);
         public static readonly Font Tab = Ui.DisplayFont("Segoe UI", 10.5f, FontStyle.Regular);
         public static readonly Font TabStrong = Ui.DisplayFont("Segoe UI Semibold", 10.5f, FontStyle.Regular);
-        public static readonly Font Wordmark = Ui.DisplayFont("Segoe UI Semibold", 13f, FontStyle.Regular);
-        public static readonly Font WordmarkSub = Ui.DisplayFont("Segoe UI", 8f, FontStyle.Regular);
+        public static readonly Font Wordmark = Ui.BrandDisplayFont("Segoe UI Semibold", 13f, FontStyle.Regular);
+        public static readonly Font WordmarkSub = Ui.BrandDisplayFont("Segoe UI", 8f, FontStyle.Regular);
         public static readonly Font Name = Font("Segoe UI Semibold", 12.7f, FontStyle.Regular);
 
         private static Font Font(string family, float points, FontStyle style)
@@ -51,21 +51,22 @@ namespace Fluxform
 
         // Graphite panel with a whisper of grain, a hairline edge and a
         // restrained violet edge-light along the crown and foot.
-        public static void PaintPanel(Graphics g, Rectangle bounds, Color parentBack, int radius, int seed, bool raised, bool lit)
+        public static void PaintPanel(Graphics g, Rectangle bounds, Color parentBack, int radius, int seed, bool raised, bool lit, MaterialKind? material = null, bool matte = false, bool borderless = false)
         {
-            using (var brush = new SolidBrush(parentBack)) g.FillRectangle(brush, bounds);
+            if (parentBack.A != 0)
+                using (var brush = new SolidBrush(parentBack)) g.FillRectangle(brush, bounds);
             if (bounds.Width < 4 || bounds.Height < 4) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var shape = new Rectangle(bounds.X, bounds.Y, bounds.Width - 1, bounds.Height - 1);
             Color fill = HighContrast ? SystemColors.Window : raised ? PanelRaised : Panel;
-            using (var path = Ui.Rounded(shape, radius))
+            using (var path = material == MaterialKind.BrushedPanel ? Materials.MachinedEdge(shape, radius) : Ui.Rounded(shape, radius))
             {
                 Ui.FillPath(g, path, fill);
-                if (!HighContrast)
+                if (!HighContrast && !matte)
                 {
                     var state = g.Save();
                     g.SetClip(path);
-                    Materials.PaintSurface(g, shape, raised ? MaterialKind.CarbonPanel : MaterialKind.Alloy, seed);
+                    Materials.PaintSurface(g, shape, material ?? (raised ? MaterialKind.CarbonPanel : MaterialKind.Alloy), seed);
                     Materials.PaintAmbient(g, shape, raised);
                     if (shape.Width > 0 && shape.Height > 0)
                         using (var shade = new LinearGradientBrush(shape,
@@ -73,20 +74,22 @@ namespace Fluxform
                             g.FillRectangle(shade, shape);
                     g.Restore(state);
                 }
-                Ui.StrokePath(g, path, HighContrast ? SystemColors.WindowText : Edge, 1);
+                if (!borderless || HighContrast) Ui.StrokePath(g, path, HighContrast ? SystemColors.WindowText : Edge, 1);
                 if (lit && !HighContrast)
                 {
+                    // Black Amethyst keeps container chrome quiet: one short crown
+                    // sheen only.  A continuous violet perimeter made every panel
+                    // read as selected and is intentionally not reproduced.
                     int inset = Math.Max(radius, Ui.S(18));
                     var top = new Rectangle(shape.X + inset, shape.Y, Math.Max(2, shape.Width - inset * 2), 1);
                     using (var pen = new LinearGradientBrush(new Rectangle(top.X, 0, top.Width, 2),
                         Color.FromArgb(0, EdgeLight), Color.FromArgb(0, EdgeLight), 0f))
                     {
                         var blend = new ColorBlend(3) {
-                            Colors = new[] { Color.FromArgb(0, EdgeLight), Color.FromArgb(170, EdgeLight), Color.FromArgb(0, EdgeLight) },
+                            Colors = new[] { Color.FromArgb(0, EdgeLight), Color.FromArgb(72, EdgeLight), Color.FromArgb(0, EdgeLight) },
                             Positions = new[] { 0f, .5f, 1f } };
                         pen.InterpolationColors = blend;
                         g.FillRectangle(pen, top);
-                        g.FillRectangle(pen, new Rectangle(top.X, shape.Bottom, top.Width, 1));
                     }
                 }
             }
@@ -102,28 +105,25 @@ namespace Fluxform
                     Ui.FillPath(g, path, SystemColors.Highlight);
                     return;
                 }
-                using (var fill = new LinearGradientBrush(bounds, Ui.Blend(PanelRaised, Ui.Gold, .10), Ui.Blend(Panel, Ui.Gold, .04), 90f))
+                // Black Amethyst selection is a filled violet pill.  The accent
+                // is darkened enough that ordinary-size white label text keeps
+                // the 4.5:1 contrast floor; the bright token remains in the edge
+                // and icon treatment rather than behind the text.
+                using (var fill = new LinearGradientBrush(bounds,
+                    Ui.Blend(Ui.Gold, Ui.Ink, .24), Ui.Blend(Ui.Gold, Ui.Ink, .42), 90f))
                     g.FillPath(fill, path);
-                Ui.StrokePath(g, path, Ui.Blend(Ui.GoldDim, Ui.Gold, .55), 1.1f);
-            }
-            int underline = Math.Min(bounds.Width / 2, Ui.S(44));
-            var bar = new Rectangle(bounds.X + (bounds.Width - underline) / 2, bounds.Bottom + Ui.S(3), underline, Math.Max(2, Ui.S(2)));
-            using (var brush = new LinearGradientBrush(new Rectangle(bar.X, bar.Y, bar.Width, bar.Height + 1),
-                Color.FromArgb(0, Ui.Gold), Color.FromArgb(0, Ui.Gold), 0f))
-            {
-                brush.InterpolationColors = new ColorBlend(3) {
-                    Colors = new[] { Color.FromArgb(0, Ui.Gold), Ui.Gold, Color.FromArgb(0, Ui.Gold) },
-                    Positions = new[] { 0f, .5f, 1f } };
-                g.FillRectangle(brush, bar);
+                Ui.StrokePath(g, path, Ui.Blend(Ui.GoldDim, Ui.Gold, .35), 1f);
+                using (var top = new Pen(Ui.WithAlpha(Ui.FluxHighlight, 76), 1f))
+                    g.DrawLine(top, bounds.X + Ui.S(8), bounds.Y + 1, bounds.Right - Ui.S(8), bounds.Y + 1);
             }
         }
 
         public static void FocusRing(Graphics g, Rectangle bounds)
         {
-            using (var halo = new Pen(HighContrast ? SystemColors.Highlight : Ui.WithAlpha(Ui.Cyan, 62), Math.Max(2f, Ui.S(2.6f))))
-                g.DrawRectangle(halo, Rectangle.Inflate(bounds, 1, 1));
-            using (var pen = new Pen(HighContrast ? SystemColors.Highlight : Ui.WithAlpha(Ui.Cyan, 185), Math.Max(1f, Ui.S(1.2f))))
-                g.DrawRectangle(pen, bounds);
+            using (var halo = new Pen(HighContrast ? SystemColors.Highlight : Ui.WithAlpha(Ui.FluxHighlight, 70), Math.Max(2f, Ui.S(2.6f))))
+                using (var outer = Ui.Rounded(Rectangle.Inflate(bounds, 1, 1), Ui.S(6))) g.DrawPath(halo, outer);
+            using (var pen = new Pen(HighContrast ? SystemColors.Highlight : Ui.WithAlpha(Ui.FluxHighlight, 205), Math.Max(1f, Ui.S(1.2f))))
+                using (var inner = Ui.Rounded(bounds, Ui.S(5))) g.DrawPath(pen, inner);
         }
 
         public static string Ellipsize(string text, Font font, int width)
@@ -148,6 +148,28 @@ namespace Fluxform
         public int Radius = 10;
         public int Seed = 17;
         public bool Lit = true;
+        // Standard WinForms children inherit a single background colour.
+        // Keep their panel and every nested backdrop on that same finish.
+        public bool Matte;
+        public bool Borderless;
+        // Optional bespoke material; unset means the standard Alloy/CarbonPanel
+        // selection by elevation.  Set once at construction.
+        public MaterialKind? Material;
+
+        // Buffer the child controls together on inspector surfaces. Live
+        // preview and meter surfaces keep their independent paint cadence.
+        internal bool CompositeChildren { get; set; }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                const int WsExComposited = 0x02000000;
+                var parameters = base.CreateParams;
+                if (CompositeChildren) parameters.ExStyle |= WsExComposited;
+                return parameters;
+            }
+        }
 
         public PrismPanel()
         {
@@ -162,7 +184,25 @@ namespace Fluxform
         protected override void OnPaint(PaintEventArgs e)
         {
             Color parent = Parent != null ? Parent.BackColor : Ui.Void;
-            Prism.PaintPanel(e.Graphics, ClientRectangle, parent, Radius, Seed, false, Lit);
+            // The shell glow extends into the four corners outside the rim.
+            // Replay only those pixels, in shell coordinates.
+            if (Matte && Parent is FluxPanel && Width > 2 * Radius && Height > 2 * Radius)
+            {
+                var g = e.Graphics;
+                var state = g.Save();
+                int inset = Radius + 1;
+                g.ExcludeClip(new Rectangle(inset, 0, Width - 2 * inset, Height));
+                g.ExcludeClip(new Rectangle(0, inset, Width, Height - 2 * inset));
+                g.TranslateTransform(-Left, -Top);
+                using (var args = new PaintEventArgs(g, Bounds))
+                {
+                    InvokePaintBackground(Parent, args);
+                    InvokePaint(Parent, args);
+                }
+                g.Restore(state);
+                parent = Color.Transparent;
+            }
+            Prism.PaintPanel(e.Graphics, ClientRectangle, parent, Radius, Seed, false, Lit, Material, Matte, Borderless);
             base.OnPaint(e);
         }
 
@@ -174,8 +214,36 @@ namespace Fluxform
             graphics.SetClip(new Rectangle(0, 0, child.Width, child.Height));
             graphics.TranslateTransform(-child.Left, -child.Top);
             Color parent = Parent != null ? Parent.BackColor : Ui.Void;
-            Prism.PaintPanel(graphics, ClientRectangle, parent, Radius, Seed, false, Lit);
+            Prism.PaintPanel(graphics, ClientRectangle, parent, Radius, Seed, false, Lit, Material, Matte, Borderless);
             graphics.Restore(state);
+        }
+
+        // Walks up past intermediate layout containers (for example FluxScrollView
+        // and its FlowLayoutPanel) so nested controls can show the real material
+        // of their owning PrismPanel instead of a flat rectangle seam.
+        public static bool PaintAncestorBackdrop(Graphics graphics, Control child)
+        {
+            if (graphics == null || child == null) return false;
+            int offsetX = 0, offsetY = 0;
+            Control current = child;
+            while (current.Parent != null)
+            {
+                offsetX += current.Left;
+                offsetY += current.Top;
+                current = current.Parent;
+                var panel = current as PrismPanel;
+                if (panel != null)
+                {
+                    var state = graphics.Save();
+                    graphics.SetClip(new Rectangle(0, 0, child.Width, child.Height));
+                    graphics.TranslateTransform(-offsetX, -offsetY);
+                    Color parent = panel.Parent != null ? panel.Parent.BackColor : Ui.Void;
+                    Prism.PaintPanel(graphics, panel.ClientRectangle, parent, panel.Radius, panel.Seed, false, panel.Lit, panel.Material, panel.Matte, panel.Borderless);
+                    graphics.Restore(state);
+                    return true;
+                }
+            }
+            return false;
         }
     }
 
@@ -200,14 +268,21 @@ namespace Fluxform
         private readonly MotionChannel selectionMotion;
         private Rectangle selectionFrom, selectionTo;
         private int selected, hot = -1;
+        private bool denseIcons, forceDenseIcons;
         public PrismTabStyle Style = PrismTabStyle.Destination;
         public event EventHandler SelectedIndexChanged;
         public event Action<int> ItemHovered;
         public event Action<int> ItemFocused;
-        public bool Stretch;
+        private bool stretch;
+        public bool Stretch
+        {
+            get { return stretch; }
+            set { if (stretch != value) { stretch = value; Layout2(); Invalidate(); } }
+        }
 
         public PrismTabs()
         {
+            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
@@ -219,6 +294,18 @@ namespace Fluxform
         }
 
         public int Count { get { return items.Count; } }
+        public bool DenseIcons { get { return denseIcons; } }
+        public bool ForceDenseIcons
+        {
+            get { return forceDenseIcons; }
+            set
+            {
+                if (forceDenseIcons == value) return;
+                forceDenseIcons = value;
+                Layout2();
+                Invalidate();
+            }
+        }
         public string TextAt(int index) { return index >= 0 && index < items.Count ? items[index].Text : null; }
 
         public void SetItems(params Item[] values)
@@ -278,6 +365,47 @@ namespace Fluxform
             return Math.Max(0, total - Gap());
         }
 
+        public bool RegionIcons;
+        private static void RegionSymbol(Graphics g, string label, Rectangle r, Color ink)
+        {
+            var state = g.Save();
+            g.TranslateTransform(r.X + r.Width / 2f - Ui.S(10), r.Y + Ui.S(5));
+            g.ScaleTransform((float)Ui.Scale, (float)Ui.Scale);
+            using (var p = new Pen(ink, 1.45f))
+            {
+                p.StartCap = p.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+                if (label == "Eyes")
+                {
+                    g.DrawBezier(p, 1,10,6,2,14,2,19,10);
+                    g.DrawBezier(p, 1,10,6,18,14,18,19,10);
+                    g.DrawEllipse(p,7,7,6,6);
+                }
+                else if (label == "Nose")
+                {
+                    g.DrawBezier(p,10,2,10,10,3,13,8,15);
+                    g.DrawBezier(p,8,15,16,18,18,14,15,12);
+                }
+                else if (label == "Lips")
+                {
+                    g.DrawBeziers(p, new[] {new Point(1,10),new Point(7,7),new Point(7,4),new Point(10,7),new Point(13,4),new Point(14,7),new Point(19,10)});
+                    g.DrawBezier(p,1,10,5,17,15,17,19,10);
+                    g.DrawLine(p,2,10,18,10);
+                }
+                else if (label == "Skin")
+                {
+                    g.DrawArc(p,2,2,16,16,-25,280);
+                    g.DrawLine(p,14,1,14,8); g.DrawLine(p,11,4,17,4);
+                    g.DrawEllipse(p,6,8,2,2); g.DrawEllipse(p,10,12,2,2);
+                }
+                else
+                {
+                    g.DrawBezier(p,3,8,3,0,17,0,17,8);
+                    g.DrawBezier(p,3,8,4,22,16,22,17,8);
+                }
+            }
+            g.Restore(state);
+        }
+
         private int Gap() { return Style == PrismTabStyle.Chips ? Ui.S(8) : Style == PrismTabStyle.Segments ? Ui.S(6) : Ui.S(14); }
 
         private int ItemWidth(Item item)
@@ -294,7 +422,7 @@ namespace Fluxform
             if (items.Count == 0) return;
             int gap = Gap();
             int height = Style == PrismTabStyle.Destination ? Math.Min(Height - Ui.S(10), Ui.S(36)) :
-                Math.Min(Height - Ui.S(8), Style == PrismTabStyle.Chips ? Ui.S(32) : Ui.S(36));
+                Math.Min(Height - Ui.S(8), Style == PrismTabStyle.Chips ? Ui.S(RegionIcons ? 52 : 32) : Ui.S(36));
             int top = (Height - height) / 2 - (Style == PrismTabStyle.Destination ? Ui.S(2) : Ui.S(2));
             if (Stretch)
             {
@@ -309,7 +437,7 @@ namespace Fluxform
             {
                 // Category chips wrap onto additional rows rather than clipping: every
                 // region stays reachable at high DPI and narrow widths.
-                int rowHeight = Ui.S(32), rowGap = Ui.S(6), y = Math.Max(0, Ui.S(5));
+                int rowHeight = Ui.S(RegionIcons ? 52 : 32), rowGap = Ui.S(6), y = Math.Max(0, Ui.S(5));
                 for (int i = 0; i < items.Count; i++)
                 {
                     int w = ItemWidth(items[i]);
@@ -320,11 +448,91 @@ namespace Fluxform
                 }
                 return;
             }
+            int gapUse = gap;
+            var widths = new int[items.Count];
+            int itemTotal = 0;
             for (int i = 0; i < items.Count; i++)
             {
-                int w = ItemWidth(items[i]);
+                widths[i] = ItemWidth(items[i]);
+                itemTotal += widths[i];
+            }
+            bool compressed = items.Count > 0 && itemTotal + gap * (items.Count - 1) > Width;
+            denseIcons = false;
+            bool canUseDenseIcons = Style == PrismTabStyle.Destination;
+            if (canUseDenseIcons)
+                foreach (var item in items) canUseDenseIcons &= item.Icon != FluxIcon.None;
+            if (canUseDenseIcons && forceDenseIcons)
+            {
+                // Width alone is inventory-dependent: a consumer build has one
+                // fewer destination and can sometimes fit three full captions
+                // where a development build cannot. Compact chrome must still
+                // use the same stable icon language in both inventories.
+                compressed = true;
+                denseIcons = true;
+                gapUse = Ui.S(6);
+                int denseWidth = Ui.S(44);
+                int denseTotal = denseWidth * items.Count + gapUse * (items.Count - 1);
+                x = Math.Max(0, (Width - denseTotal) / 2);
+                for (int i = 0; i < widths.Length; i++) widths[i] = denseWidth;
+            }
+            else if (compressed)
+            {
+                int minimumGap = Ui.S(6);
+                int overflow = itemTotal + gapUse * (items.Count - 1) - Width;
+                int reduction = items.Count > 1 ? (int)Math.Ceiling(overflow / (double)(items.Count - 1)) : 0;
+                gapUse = Math.Max(minimumGap, gapUse - reduction);
+                int available = Math.Max(0, Width - gapUse * (items.Count - 1));
+                if (available >= itemTotal)
+                {
+                    x = Math.Max(0, (Width - (itemTotal + gapUse * (items.Count - 1))) / 2);
+                }
+                else
+                {
+                    double scale = available / (double)Math.Max(1, itemTotal);
+                    if (canUseDenseIcons && scale < .75)
+                    {
+                        // Compact chrome should not present a row of meaningless
+                        // one-word fragments.  Every destination already has a
+                        // recognizable icon and a UIA page-tab name, so narrow
+                        // headers switch as a set to full-hit-area icon tabs.
+                        denseIcons = true;
+                        gapUse = minimumGap;
+                        int denseWidth = Ui.S(44);
+                        int denseTotal = denseWidth * items.Count + gapUse * (items.Count - 1);
+                        x = Math.Max(0, (Width - denseTotal) / 2);
+                        for (int i = 0; i < widths.Length; i++) widths[i] = denseWidth;
+                    }
+                    else
+                    {
+                        int assigned = 0;
+                        for (int i = 0; i < widths.Length; i++)
+                        {
+                            int original = widths[i];
+                            widths[i] = Math.Min(original, Math.Max(Ui.S(42), (int)Math.Floor(original * scale)));
+                            assigned += widths[i];
+                        }
+                        int spare = available - assigned;
+                        while (spare > 0)
+                        {
+                            bool progressed = false;
+                            for (int i = 0; i < widths.Length && spare > 0; i++)
+                            {
+                                if (widths[i] >= ItemWidth(items[i])) continue;
+                                widths[i]++;
+                                spare--;
+                                progressed = true;
+                            }
+                            if (!progressed) break;
+                        }
+                        x = 0;
+                    }
+                }
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                int w = compressed ? widths[i] : ItemWidth(items[i]);
                 bounds.Add(new Rectangle(x, top, w, height));
-                x += w + gap;
+                x += w + (compressed ? gapUse : gap);
             }
         }
 
@@ -340,7 +548,7 @@ namespace Fluxform
                 if (x > 0 && x + w > width) { rows++; x = 0; }
                 x += Math.Min(w, Math.Max(Ui.S(40), width)) + gap;
             }
-            return rows * Ui.S(32) + (rows - 1) * Ui.S(6) + Ui.S(10);
+            return rows * Ui.S(RegionIcons ? 52 : 32) + (rows - 1) * Ui.S(6) + Ui.S(10);
         }
 
         protected override void OnResize(EventArgs e) { Layout2(); selectionMotion.Snap(1); base.OnResize(e); }
@@ -463,14 +671,23 @@ namespace Fluxform
                         Ui.StrokePath(g, path, Prism.Edge, 1);
                     }
                 }
-                else if (isHot)
+                else if (!isSelected && isHot)
+                {
+                    // Destination tabs are transparent over the shell header.
+                    // Color.Transparent has white RGB channels; blending it as
+                    // an opaque color produced a white plate under the caption.
+                    // Never paint hover over the selected amethyst pill either.
+                    Color surface = BackColor.A == 255 ? BackColor :
+                        Parent != null && Parent.BackColor.A == 255 ? Parent.BackColor : Ui.Void;
                     using (var path = Ui.Rounded(r, Math.Max(4, r.Height / 4)))
-                        Ui.FillPath(g, path, Ui.Blend(BackColor, Ui.Spectral, .05));
+                        Ui.FillPath(g, path, Prism.HighContrast ? SystemColors.Control : Ui.Blend(surface, Ui.Spectral, .09));
+                }
                 Color fore = Prism.HighContrast ? (isSelected ? SystemColors.HighlightText : SystemColors.ControlText) :
-                    isSelected ? Ui.Gold : isHot ? Prism.Text : Ui.Blend(Ui.Muted, Prism.Text, .25);
+                    isSelected ? Color.White : isHot ? Prism.Text : Ui.Blend(Ui.Muted, Prism.Text, .25);
                 var item = items[i];
                 int x = r.X + (Style == PrismTabStyle.Chips ? Ui.S(14) : Ui.S(22));
-                int contentWidth = ItemWidth(item) - (Style == PrismTabStyle.Chips ? Ui.S(28) : Ui.S(44));
+                int contentWidth = denseIcons ? Ui.S(18) :
+                    ItemWidth(item) - (Style == PrismTabStyle.Chips ? Ui.S(28) : Ui.S(44));
                 x = r.X + Math.Max(Ui.S(6), (r.Width - contentWidth) / 2);
                 if (item.Icon != FluxIcon.None)
                 {
@@ -478,8 +695,14 @@ namespace Fluxform
                     FluxIcons.Draw(g, item.Icon, new Rectangle(x, r.Y + (r.Height - icon) / 2, icon, icon), fore, Math.Max(1.5f, Ui.S(1.5f)));
                     x += icon + Ui.S(8);
                 }
+                if (RegionIcons)
+                {
+                    RegionSymbol(g, item.Text, r, fore);
+                    TextRenderer.DrawText(g, item.Text, ItemFont(isSelected), new Rectangle(r.X, r.Y + Ui.S(23), r.Width, r.Height - Ui.S(23)), fore, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+                else if (!denseIcons)
                 TextRenderer.DrawText(g, item.Text, ItemFont(isSelected), new Rectangle(x, r.Y, Math.Max(1, r.Right - x - Ui.S(4)), r.Height), fore,
-                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 if (Focused && isSelected) Prism.FocusRing(g, Rectangle.Inflate(r, -Ui.S(3), -Ui.S(3)));
             }
         }
@@ -653,7 +876,7 @@ namespace Fluxform
             switch (tone)
             {
                 case PrismTone.Live: return Ui.Cyan;
-                case PrismTone.Busy: return Ui.Gold;
+                case PrismTone.Busy: return Ui.Warning;
                 case PrismTone.Warning: return Ui.Warning;
                 case PrismTone.Fault: return Ui.Error;
                 default: return Ui.Muted;
@@ -662,7 +885,7 @@ namespace Fluxform
 
         public int PreferredWidthFor(string text)
         {
-            return TextRenderer.MeasureText(text ?? "", Font).Width + Ui.S(Framed ? 40 : 22);
+            return TextRenderer.MeasureText(text ?? "", Font).Width + Ui.S(Framed ? 40 : 34);
         }
 
         protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
@@ -672,7 +895,8 @@ namespace Fluxform
             SyncSpinner();
             double resonance = resonanceChannel.Value;
             var g = e.Graphics;
-            using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
+            if (!(Parent is PrismPanel) || !PrismPanel.PaintAncestorBackdrop(g, this))
+                using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Color color = ToneColor(tone);
             var frame = new Rectangle(0, 0, Width - 1, Height - 1);
@@ -684,6 +908,8 @@ namespace Fluxform
                         VocalResonance.PaintChip(g, frame, resonance, VocalResonance.Phase(), color);
                     Ui.StrokePath(g, path, Ui.Blend(Prism.Edge, color, tone == PrismTone.Idle ? .1 : .35), 1);
                 }
+            else if (resonance > .001)
+                VocalResonance.PaintChip(g, frame, resonance, VocalResonance.Phase(), color);
             int dot = Ui.S(9);
             int dx = Framed ? Ui.S(12) : Ui.S(2);
             var dotRect = new Rectangle(dx, (Height - dot) / 2, dot, dot);
@@ -735,6 +961,8 @@ namespace Fluxform
         public Color ValueColor = Ui.Muted;
         public Color DetailColor = Ui.Faint;
         public bool Emphasized;
+        public string FacePath;
+        public Portal Owner;
         public readonly FluxToggle Toggle;
         private readonly LookPillarKind kind;
         private readonly MotionChannels motion;
@@ -754,7 +982,7 @@ namespace Fluxform
             if (withToggle)
             {
                 Toggle = new FluxToggle { BackColor = ToggleWellColor() };
-                Toggle.Size = new Size(Ui.S(48), Ui.S(28));
+                Toggle.Size = new Size(Ui.S(40), Ui.S(22));
                 Controls.Add(Toggle);
             }
         }
@@ -831,15 +1059,31 @@ namespace Fluxform
         private Rectangle TogglePlateBounds()
         {
             if (Toggle == null) return Rectangle.Empty;
-            int plateW = Ui.S(62), plateH = Ui.S(34);
+            int plateW = CompactMetrics ? Ui.S(46) : Ui.S(62), plateH = CompactMetrics ? Ui.S(28) : Ui.S(34);
             if (CompactMetrics)
             {
                 var chevron = ChevronBounds();
-                return new Rectangle(chevron.X - Ui.S(7) - plateW,
+                return new Rectangle(chevron.X - Ui.S(6) - plateW,
                     Math.Max(Ui.S(3), (Height - plateH) / 2), plateW, plateH);
             }
             return new Rectangle(Width - Ui.S(12) - plateW,
                 Math.Max(Ui.S(4), Height - Ui.S(10) - plateH), plateW, plateH);
+        }
+
+        internal void PaintChildBackdrop(Graphics g, Control child)
+        {
+            if (Prism.HighContrast)
+            {
+                using (var brush = new SolidBrush(Enabled ? SystemColors.Control : SystemColors.ControlLight))
+                    g.FillRectangle(brush, child.ClientRectangle);
+                return;
+            }
+            var state = g.Save();
+            g.SetClip(new Rectangle(0, 0, child.Width, child.Height));
+            g.TranslateTransform(-child.Left, -child.Top);
+            if (CompactMetrics) PaintCompactCardSurface(g, new Rectangle(0, 0, Width - 1, Height - 1), false);
+            else PaintToggleWell(g, AccentColor(), motion.HoverValue);
+            g.Restore(state);
         }
 
         protected override void OnLayout(LayoutEventArgs e)
@@ -848,7 +1092,7 @@ namespace Fluxform
             if (Toggle != null)
             {
                 var plate = TogglePlateBounds();
-                Toggle.BackColor = ToggleWellColor();
+                Toggle.BackColor = CompactMetrics ? Ui.Blend(Ui.Carbon, Ui.Ink, .16) : ToggleWellColor();
                 Toggle.SetBounds(plate.X + (plate.Width - Toggle.Width) / 2,
                     plate.Y + (plate.Height - Toggle.Height) / 2, Toggle.Width, Toggle.Height);
             }
@@ -915,9 +1159,17 @@ namespace Fluxform
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
+            // Same rule as FluxButton: on a material panel the client's corners
+            // must show the real surface, not a flat square of BackColor.
+            if (!PrismPanel.PaintAncestorBackdrop(g, this))
+                using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             if (Width < 8 || Height < 8) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (CompactMetrics)
+            {
+                PaintCompactRow(g);
+                return;
+            }
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
 
             double hoverAmount = motion.HoverValue;
@@ -928,7 +1180,7 @@ namespace Fluxform
             if (!Enabled) accent = Ui.Faint;
             var frame = new Rectangle(0, 0, Width - 1, Height - 1);
 
-            using (var path = Ui.Rounded(frame, Ui.S(12)))
+            using (var path = Materials.MachinedEdge(frame, Ui.S(9)))
             {
                 if (Prism.HighContrast)
                 {
@@ -938,7 +1190,7 @@ namespace Fluxform
                 {
                     var state = g.Save();
                     g.SetClip(path);
-                    Materials.PaintSurface(g, frame, MaterialKind.CarbonPanel, 311 + (int)kind * 19);
+                    Materials.PaintSatinButton(g, frame, false);
                     int lift = (int)(12 + 12 * hoverAmount + (active ? 5 : 0));
                     int depth = (int)(20 + 12 * pressAmount - 5 * hoverAmount);
                     using (var brush = new LinearGradientBrush(frame,
@@ -1002,15 +1254,169 @@ namespace Fluxform
             if (Focused) Prism.FocusRing(g, Rectangle.Inflate(frame, -Ui.S(3), -Ui.S(3)));
         }
 
+        private void PaintCompactCardSurface(Graphics g, Rectangle frame, bool drawEdgeAndSpine)
+        {
+            double hoverAmount = motion.HoverValue;
+            double pressAmount = motion.PressValue;
+            double selectAmount = motion.SelectValue;
+            bool active = ActiveEmphasis();
+            Color accent = Enabled ? AccentColor() : Ui.Faint;
+            using (var path = Materials.MachinedEdge(frame, Ui.S(9)))
+            {
+                var materialState = g.Save();
+                g.SetClip(path);
+                Materials.PaintSatinButton(g, frame, false);
+                using (var brush = new LinearGradientBrush(frame,
+                    Color.FromArgb((int)(14 + 18 * hoverAmount + (active ? 4 : 0)), Ui.Spectral),
+                    Color.FromArgb((int)(18 + 18 * pressAmount), Ui.Ink), 78f))
+                    g.FillRectangle(brush, frame);
+                int glowAlpha = (int)((active ? 11 : 4) + 12 * hoverAmount + 8 * selectAmount);
+                if (glowAlpha > 0 && Enabled)
+                    Materials.PaintGlow(g, frame, accent, glowAlpha, .16, .22, .48, .72);
+                g.Restore(materialState);
+                if (!drawEdgeAndSpine) return;
+                Color edge = !Enabled ? Ui.StructureSoft :
+                    Ui.Blend(Prism.Edge, accent, .14 + .22 * hoverAmount + .28 * selectAmount + (active ? .10 : 0));
+                Ui.StrokePath(g, path, edge, active || selectAmount > .2 ? 1.15f : 1f);
+
+                // Quiet left accent inlay gives the column depth without noisy frames.
+                int spineAlpha = !Enabled ? 18 : (int)((active ? 92 : 30) + 32 * hoverAmount + 32 * selectAmount);
+                if (active || hoverAmount > .15 || selectAmount > .15)
+                {
+                    var spine = new Rectangle(frame.X + Ui.S(2), frame.Y + Ui.S(10),
+                        Math.Max(2, Ui.S(2)), Math.Max(1, frame.Height - Ui.S(20)));
+                    using (var spineBrush = new LinearGradientBrush(spine,
+                        Color.FromArgb(Math.Max(0, spineAlpha - 30), accent),
+                        Color.FromArgb(spineAlpha, accent), 90f))
+                    using (var spinePath = Ui.Rounded(spine, 2))
+                        g.FillPath(spineBrush, spinePath);
+                }
+            }
+        }
+
+        // PRISMATIX IX compact inspector row: one recognizable icon or the real
+        // face thumbnail, label plus truthful state, independent switch and a
+        // navigation chevron.  The large instrumental motifs remain available
+        // only to legacy spacious layouts; the production Studio rows use this
+        // quiet, scan-readable form.
+        private void PaintCompactRow(Graphics g)
+        {
+            double hoverAmount = motion.HoverValue;
+            double selectAmount = motion.SelectValue;
+            bool active = ActiveEmphasis();
+            Color accent = AccentColor();
+            if (!Enabled) accent = Ui.Faint;
+            var frame = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (Prism.HighContrast)
+            {
+                using (var path = Materials.MachinedEdge(frame, Ui.S(9)))
+                {
+                    Ui.FillPath(g, path, Enabled ? SystemColors.Control : SystemColors.ControlLight);
+                    Ui.StrokePath(g, path, SystemColors.ControlText, 1f);
+                }
+            }
+            else PaintCompactCardSurface(g, frame, true);
+
+            int iconBox = Math.Min(Ui.S(38), Math.Max(Ui.S(30), Height - Ui.S(16)));
+            var art = new Rectangle(Ui.S(11), (Height - iconBox) / 2, iconBox, iconBox);
+            bool drewPortrait = false;
+            if (kind == LookPillarKind.FaceSource && Owner != null && !string.IsNullOrEmpty(FacePath))
+            {
+                Image image = Owner.PortraitThumb(FacePath, art.Size);
+                if (image != null)
+                {
+                    using (var clip = Ui.Rounded(art, Ui.S(8)))
+                    {
+                        var state = g.Save();
+                        g.SetClip(clip);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(image, art);
+                        g.Restore(state);
+                        Ui.StrokePath(g, clip, Ui.Blend(Prism.Edge, Ui.GoldDim, .38 + .20 * hoverAmount), 1.1f);
+                    }
+                    drewPortrait = true;
+                }
+            }
+            if (!drewPortrait)
+            {
+                // Soft inset icon seat: crisp silhouette without heavy nested borders.
+                using (var wellPath = Ui.Rounded(art, Ui.S(8)))
+                {
+                    Color wellFill = Ui.Blend(Ui.Carbon, accent, active ? .12 : .04 + .03 * hoverAmount);
+                    using (var wellBrush = new LinearGradientBrush(art,
+                        Ui.Blend(wellFill, Ui.Spectral, .045), Ui.Blend(wellFill, Ui.Ink, .14), 70f))
+                        g.FillPath(wellBrush, wellPath);
+                    Ui.StrokePath(g, wellPath, Ui.Blend(Prism.Edge, accent, active ? .32 : .14 + .12 * hoverAmount), 1f);
+                }
+                int glyph = Math.Max(Ui.S(19), iconBox - Ui.S(14));
+                Color glyphColor = Enabled ? Ui.Blend(Ui.Muted, accent, active ? .72 : .42 + .18 * hoverAmount) : Ui.Faint;
+                FluxIcons.Draw(g, Icon, new Rectangle(art.X + (art.Width - glyph) / 2, art.Y + (art.Height - glyph) / 2, glyph, glyph),
+                    glyphColor, Math.Max(1.45f, Ui.S(1.45f)));
+            }
+
+            // Compact rows seat the FluxToggle directly on the card surface
+            // without a redundant concentric dark pill ring around it.
+            var chevron = ChevronBounds();
+            bool hot = hoverAmount > .25 || Focused;
+            if (hot)
+                using (var halo = Ui.Rounded(chevron, chevron.Width / 2))
+                {
+                    Ui.FillPath(g, halo, Ui.Blend(Ui.Carbon, accent, .14));
+                    Ui.StrokePath(g, halo, Ui.Blend(Prism.Edge, accent, .36), 1f);
+                }
+            int chevronGlyph = Ui.S(13);
+            FluxIcons.Draw(g, FluxIcon.ChevronRight,
+                new Rectangle(chevron.X + (chevron.Width - chevronGlyph) / 2,
+                    chevron.Y + (chevron.Height - chevronGlyph) / 2, chevronGlyph, chevronGlyph),
+                hot ? Ui.GoldDim : Ui.Blend(Ui.Muted, Ui.Spectral, .18), Math.Max(1.55f, Ui.S(1.55f)));
+
+            int x = art.Right + Ui.S(12);
+            int right = Toggle != null ? TogglePlateBounds().X - Ui.S(6) : chevron.X - Ui.S(6);
+            int textW = Math.Max(8, right - x);
+            if (kind == LookPillarKind.FaceSource)
+            {
+                string face = Value.Length == 0 ? Title : Value;
+                if (Detail.Length == 0)
+                {
+                    TextRenderer.DrawText(g, face, Ui.BodyStrong, new Rectangle(x, 0, textW, Height), Enabled ? Prism.Text : Ui.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                }
+                else
+                {
+                    int nameH = Ui.S(19), detailH = Ui.S(16);
+                    int y = Math.Max(Ui.S(3), (Height - nameH - detailH) / 2);
+                    TextRenderer.DrawText(g, face, Ui.BodyStrong, new Rectangle(x, y, textW, nameH), Enabled ? Prism.Text : Ui.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                    TextRenderer.DrawText(g, Detail, Ui.Small, new Rectangle(x, y + nameH, textW, detailH), Enabled ? DetailColor : Ui.Faint,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                }
+            }
+            else
+            {
+                int titleH = Ui.S(19), valueH = Ui.S(17);
+                int total = titleH + valueH;
+                int y = Math.Max(Ui.S(3), (Height - total) / 2);
+                TextRenderer.DrawText(g, Title, Ui.BodyStrong, new Rectangle(x, y, textW, titleH), Enabled ? Prism.Text : Ui.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+                TextRenderer.DrawText(g, Value, Ui.Small, new Rectangle(x, y + titleH, textW, valueH), Enabled ? ValueColor : Ui.Faint,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            if (Focused) Prism.FocusRing(g, Rectangle.Inflate(frame, -Ui.S(2), -Ui.S(2)));
+        }
+
         private void PaintToggleWell(Graphics g, Color accent, double hoverAmount)
         {
             if (Toggle == null) return;
             var plate = TogglePlateBounds();
             using (var path = Ui.Rounded(plate, plate.Height / 2))
             {
-                Ui.FillPath(g, path, ToggleWellColor());
+                // Compact rows keep the real switch visually primary.  The
+                // plate is a close, low-contrast seat rather than a second
+                // black pill nested around the control.
+                Color fill = CompactMetrics ? Ui.Blend(Ui.Carbon, Ui.Ink, .16) : ToggleWellColor();
+                Ui.FillPath(g, path, fill);
                 Color edge = !Toggle.Enabled ? Ui.Blend(Prism.Edge, Ui.Ink, .18) :
-                    Ui.Blend(Prism.Edge, accent, Toggle.Checked ? .38 : .10 + .12 * hoverAmount);
+                    Ui.Blend(Prism.Edge, accent, Toggle.Checked ? .42 : .14 + .14 * hoverAmount);
                 Ui.StrokePath(g, path, edge, 1f);
             }
         }
@@ -1264,6 +1670,7 @@ namespace Fluxform
         public string Detail = "";
         public string Shortcut = "";
         public bool Occupied, Active, Missing, VoiceManaged, Pending;
+        public Func<Size, Image> ImageProvider;
         private bool hover, pressed;
         public event EventHandler Activated;
         public event EventHandler MenuRequested;
@@ -1279,8 +1686,10 @@ namespace Fluxform
         }
 
         public void SetCue(int slot, string title, string detail, string shortcut,
-            bool occupied, bool active, bool missing, bool voiceManaged, bool pending)
+            bool occupied, bool active, bool missing, bool voiceManaged, bool pending,
+            Func<Size, Image> imageProvider)
         {
+            ImageProvider = imageProvider;
             Slot = slot;
             Title = title ?? "";
             Detail = detail ?? "";
@@ -1349,64 +1758,119 @@ namespace Fluxform
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;
-            using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
+            var material = Parent as PrismPanel;
+            if (material != null) material.PaintBackdrop(g, this);
+            else g.Clear(BackColor);
+            if (Width < 4 || Height < 4) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var frame = new Rectangle(1, 1, Math.Max(1, Width - 3), Math.Max(1, Height - 3));
-            Color fill = !Occupied ? Ui.Blend(Prism.Panel, Ui.Ink, .35) :
-                Active ? Ui.Blend(Prism.PanelRaised, Ui.Cyan, .10) :
-                Missing ? Ui.Blend(Prism.PanelRaised, Ui.Warning, .08) : Prism.PanelRaised;
-            Color edge = Active ? Ui.Cyan : Missing ? Ui.Warning : hover || Focused ? Ui.Blend(Prism.Edge, Ui.Gold, .45) :
-                Occupied ? Prism.Edge : Ui.Blend(Prism.Edge, Prism.Panel, .55);
+            var frame = new Rectangle(1, 1, Width - 3, Height - 3);
+            bool highContrast = SystemInformation.HighContrast;
+            Color fill = !Occupied ? Ui.Blend(Prism.Panel, Ui.Ink, .16) :
+                Active ? Ui.Blend(Prism.PanelRaised, Ui.Gold, .12) :
+                Missing ? Ui.Blend(Prism.PanelRaised, Ui.Warning, .09) : Prism.PanelRaised;
+            Color edge = highContrast ? SystemColors.ControlText :
+                Active ? Ui.GoldDim : Missing ? Ui.Warning :
+                hover || Focused ? Ui.Blend(Prism.Edge, Ui.Gold, .48) :
+                Occupied ? Ui.Blend(Prism.Edge, Ui.Gold, .10) : Ui.Blend(Prism.Edge, Prism.Panel, .35);
             if (pressed) fill = Ui.Blend(fill, Ui.Ink, .18);
-            if (SystemInformation.HighContrast)
-            {
-                fill = Active ? SystemColors.Highlight : SystemColors.Control;
-                edge = SystemColors.ControlText;
-            }
             using (var path = Ui.Rounded(frame, Ui.S(8)))
             {
                 Ui.FillPath(g, path, fill);
-                using (var pen = new Pen(edge, Active ? 1.6f : 1f))
+                Image image = null;
+                if (Occupied && !highContrast && ImageProvider != null)
+                {
+                    int side = Math.Max(16, Height * 2);
+                    image = ImageProvider(new Size(side, side));
+                }
+                if (image != null)
+                {
+                    var state = g.Save();
+                    g.SetClip(path, CombineMode.Intersect);
+                    // Limit the portrait crop even on ultrawide decks. Feather the
+                    // sides into the card so wide slots keep the whole face in view.
+                    double scale = Math.Max(Math.Min(Width, Height * 1.2) / image.Width, Height / (double)image.Height);
+                    int w = (int)Math.Ceiling(image.Width * scale);
+                    int h = (int)Math.Ceiling(image.Height * scale);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    var portrait = new Rectangle((Width - w) / 2, (Height - h) / 2, w, h);
+                    g.DrawImage(image, portrait);
+                    if (portrait.Width < Width)
+                    {
+                        Color clear = Color.FromArgb(0, fill);
+                        using (var sides = new LinearGradientBrush(portrait, fill, fill, 0f))
+                        {
+                            sides.InterpolationColors = new ColorBlend(4) {
+                                Positions = new[] { 0f, .22f, .78f, 1f },
+                                Colors = new[] { fill, clear, clear, fill }
+                            };
+                            g.FillRectangle(sides, portrait);
+                        }
+                    }
+                    Color ink = Color.FromArgb(9, 6, 19);
+                    using (var fade = new LinearGradientBrush(ClientRectangle, ink, ink, 90f))
+                    {
+                        fade.InterpolationColors = new ColorBlend(5) {
+                            Positions = new[] { 0f, .32f, .48f, .78f, 1f },
+                            Colors = new[] { Color.FromArgb(184, ink), Color.FromArgb(20, ink),
+                                Color.FromArgb(6, ink), Color.FromArgb(172, ink), Color.FromArgb(250, ink) }
+                        };
+                        g.FillRectangle(fade, ClientRectangle);
+                    }
+                    if (pressed)
+                        using (var tint = new SolidBrush(Color.FromArgb(55, ink))) g.FillRectangle(tint, frame);
+                    g.Restore(state);
+                }
+                using (var pen = new Pen(edge, Active ? 1.8f : 1f))
                 {
                     if (!Occupied && !hover && !Focused) pen.DashStyle = DashStyle.Dash;
                     g.DrawPath(pen, path);
                 }
             }
-            if (Active)
-                using (var brush = new SolidBrush(Ui.Cyan))
-                    g.FillRectangle(brush, frame.X + Ui.S(8), frame.Y, Math.Max(Ui.S(18), frame.Width - Ui.S(16)), Math.Max(2, Ui.S(2)));
 
-            int slotSize = Ui.S(22);
-            var slotRect = new Rectangle(frame.X + Ui.S(7), frame.Y + Ui.S(7), slotSize, slotSize);
-            using (var path = Ui.Rounded(slotRect, Ui.S(5)))
+            bool small = Height < Ui.S(60) || Width < Ui.S(72);
+            int inset = Ui.S(small ? 3 : 5);
+            int badge = Ui.S(small ? 16 : 20);
+            var number = new Rectangle(frame.Left + inset, frame.Top + inset, badge, badge);
+            if (Occupied)
             {
-                Ui.FillPath(g, path, Active ? Ui.Cyan : Ui.Blend(Prism.Panel, Ui.Gold, Occupied ? .16 : .07));
-                Ui.StrokePath(g, path, Ui.Blend(edge, Prism.Panel, .25), 1f);
+                using (var plate = Ui.Rounded(number, Ui.S(5)))
+                    Ui.FillPath(g, plate, highContrast ? SystemColors.Control : Active ? Ui.Gold : Color.FromArgb(190, Ui.Ink));
+                if (VoiceManaged)
+                {
+                    var mic = new Rectangle(frame.Right - inset - badge, number.Top, badge, badge);
+                    using (var plate = Ui.Rounded(mic, Ui.S(5)))
+                        Ui.FillPath(g, plate, highContrast ? SystemColors.Control : Color.FromArgb(206, Ui.Ink));
+                    FluxIcons.Draw(g, FluxIcon.Microphone, Rectangle.Inflate(mic, -1, -1),
+                        highContrast ? SystemColors.ControlText : Ui.Cyan, Math.Max(1.2f, Ui.S(1.3f)));
+                }
+                Font font = small ? Ui.SmallStrong : Ui.BodyStrong;
+                var caption = new Rectangle(inset, Height - font.Height - inset, Width - 2 * inset, font.Height);
+                Color text = highContrast ? SystemColors.ControlText : Missing ? Ui.Warning : Color.White;
+                TextRenderer.DrawText(g, Title, font, caption, text, TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
             }
-            Color slotColor = SystemInformation.HighContrast ? (Active ? SystemColors.HighlightText : SystemColors.ControlText) :
-                Active ? Ui.Ink : Occupied ? Ui.Gold : Ui.Muted;
-            TextRenderer.DrawText(g, Slot.ToString(System.Globalization.CultureInfo.InvariantCulture), Ui.SmallStrong, slotRect, slotColor,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            int textLeft = slotRect.Right + Ui.S(7);
-            int textReserve = (VoiceManaged ? Ui.S(19) : 0) + (Pending ? Ui.S(14) : 0);
-            int textWidth = Math.Max(8, frame.Right - textLeft - Ui.S(6) - textReserve);
-            Color titleColor = SystemInformation.HighContrast ? (Active ? SystemColors.HighlightText : SystemColors.ControlText) :
-                !Occupied ? Ui.Faint : Missing ? Ui.Warning : Prism.Text;
-            TextRenderer.DrawText(g, Title, Ui.SmallStrong, new Rectangle(textLeft, frame.Y + Ui.S(5), textWidth, Ui.S(20)), titleColor,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            Color detailColor = SystemInformation.HighContrast ? (Active ? SystemColors.HighlightText : SystemColors.ControlText) :
-                Missing ? Ui.Warning : VoiceManaged ? Ui.Cyan : Ui.Muted;
-            TextRenderer.DrawText(g, Detail, Ui.Small, new Rectangle(textLeft, frame.Y + Ui.S(25), textWidth, Math.Max(Ui.S(14), frame.Bottom - frame.Y - Ui.S(27))), detailColor,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            if (VoiceManaged)
+            else
             {
-                int icon = Ui.S(13);
-                FluxIcons.Draw(g, FluxIcon.Microphone, new Rectangle(frame.Right - icon - Ui.S(6), frame.Y + Ui.S(6), icon, icon), Ui.Cyan, Math.Max(1.2f, Ui.S(1.2f)));
+                int half = Ui.S(small ? 6 : 8);
+                using (var pen = new Pen(hover || Focused ? Ui.GoldDim : Ui.Muted, Math.Max(1.5f, Ui.S(1.5f))))
+                {
+                    int cx = Width / 2, cy = Height / 2;
+                    g.DrawLine(pen, cx - half, cy, cx + half, cy);
+                    g.DrawLine(pen, cx, cy - half, cx, cy + half);
+                }
             }
-            if (Pending)
-                TextRenderer.DrawText(g, "…", Ui.SmallStrong, new Rectangle(frame.Right - Ui.S(18), frame.Bottom - Ui.S(20), Ui.S(14), Ui.S(16)), Ui.Gold,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            if (Focused) Prism.FocusRing(g, new Rectangle(frame.X + 1, frame.Y + 1, frame.Width - 2, frame.Height - 2));
+            Color slotColor = highContrast ? SystemColors.ControlText : Occupied ? Color.White : Ui.Gold;
+            TextRenderer.DrawText(g, Slot.ToString(CultureInfo.InvariantCulture), Ui.SmallStrong, number, slotColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            if (Missing || Pending)
+            {
+                int dot = Ui.S(7);
+                using (var brush = new SolidBrush(Missing ? Ui.Warning : Ui.Cyan))
+                    g.FillEllipse(brush, (Width - dot) / 2, number.Top + (badge - dot) / 2, dot, dot);
+            }
+            if (Focused) Prism.FocusRing(g, Rectangle.Inflate(frame, -Ui.S(1), -Ui.S(1)));
         }
     }
 
@@ -1439,13 +1903,16 @@ namespace Fluxform
         public bool Active, Chosen, Invalid;
         public Func<Size, Image> ImageProvider;
         public string Initials = "";
-        private bool hover, menuHover;
+        private readonly MotionChannels visual;
+        private readonly MotionChannel menuHover;
         public event EventHandler Chosen2;     // selected (click or keyboard focus) — browsing only
         public event EventHandler Invoked;     // explicit activation (click or Enter)
         public event EventHandler MenuRequested;
 
         public PortraitCard()
         {
+            visual = new MotionChannels(this);
+            menuHover = new MotionChannel(this);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
@@ -1464,12 +1931,22 @@ namespace Fluxform
         protected override void OnMouseMove(MouseEventArgs e)
         {
             bool overMenu = MenuBounds().Contains(e.Location);
-            if (overMenu != menuHover) { menuHover = overMenu; Invalidate(); }
+            if ((menuHover.Target > 0) != overMenu) menuHover.To(overMenu ? 1 : 0, Motion.HoverMs);
             base.OnMouseMove(e);
         }
 
-        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { hover = menuHover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseEnter(EventArgs e) { visual.Hover.To(1, Motion.HoverMs); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { visual.Hover.To(0, Motion.HoverMs); menuHover.To(0, Motion.HoverMs); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) visual.Press.To(1, Motion.PressMs);
+            base.OnMouseDown(e);
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture) visual.Press.To(0, Motion.PressMs);
+            base.OnMouseCaptureChanged(e);
+        }
         protected override void OnGotFocus(EventArgs e) { Invalidate(); Raise(Chosen2); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
@@ -1477,6 +1954,7 @@ namespace Fluxform
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
+            visual.Press.To(0, Motion.PressMs);
             if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Left && MenuBounds().Contains(e.Location))
             {
                 Focus();
@@ -1514,6 +1992,9 @@ namespace Fluxform
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             int radius = Ui.S(12);
             var frame = new Rectangle(Ui.S(3), Ui.S(3), Width - Ui.S(7), Height - Ui.S(7));
+            frame.Offset(0, -(int)Math.Round(Ui.S(2) * visual.HoverValue));
+            int inset = (int)Math.Round(Math.Min(Width, Height) * .014 * visual.PressValue);
+            frame.Inflate(-inset, -inset);
             int footer = Ui.S(62);
             using (var path = Ui.Rounded(frame, radius))
             {
@@ -1549,12 +2030,20 @@ namespace Fluxform
                     TextRenderer.DrawText(g, Initials, Prism.Title, new Rectangle(art.X, headRect.Bottom + head, art.Width, Ui.S(26)),
                         Ui.Faint, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
                 }
-                int scrim = Math.Min(art.Height * 2 / 5, Ui.S(92));
+                int scrim = Math.Min(art.Height, footer + Ui.S(34));
                 var foot = new Rectangle(frame.X, frame.Bottom - scrim, frame.Width, scrim);
                 using (var brush = new LinearGradientBrush(foot, Color.FromArgb(0, Prism.Panel), Color.FromArgb(236, Prism.Panel), 90f))
+                {
+                    brush.InterpolationColors = new ColorBlend(3) {
+                        Colors = new[] { Color.FromArgb(0, Prism.Panel), Color.FromArgb(212, Prism.Panel), Color.FromArgb(242, Prism.Panel) },
+                        Positions = new[] { 0f, .36f, 1f } };
                     g.FillRectangle(brush, foot);
+                }
                 g.Restore(state);
-                Color stroke = Active ? Ui.Blend(Ui.GoldDim, Ui.Gold, .72) : Chosen ? Ui.Blend(Ui.Gold, Prism.Text, .35) : hover ? Ui.Blend(Prism.Edge, Prism.Text, .25) : Prism.Edge;
+                Color stroke = Active ? Ui.Blend(Ui.GoldDim, Ui.Gold, .72) : Chosen ? Ui.Blend(Ui.Gold, Prism.Text, .35) : Ui.Blend(Prism.Edge, Prism.Text, .30 * visual.HoverValue);
+                if (visual.HoverValue > 0 && !Prism.HighContrast)
+                    using (var edge = new Pen(Ui.WithAlpha(Ui.GoldDim, (int)(34 * visual.HoverValue)), Ui.S(4f)))
+                        g.DrawPath(edge, path);
                 Ui.StrokePath(g, path, stroke, Active ? Math.Max(1.3f, Ui.S(1.3f)) : Chosen ? Math.Max(1.2f, Ui.S(1.2f)) : 1f);
                 if (Active)
                 {
@@ -1578,18 +2067,13 @@ namespace Fluxform
             int nameWidth = Math.Max(1, textRight - textLeft);
             string shown = Title ?? "";
             Font nameFont = Prism.Name;
-            if (TextRenderer.MeasureText(shown, nameFont).Width > nameWidth)
-            {
-                int dash = shown.LastIndexOf('-');
-                if (dash > 0 && dash < shown.Length - 1)
-                    shown = shown.Substring(dash + 1);
-            }
-            TextRenderer.DrawText(g, shown, nameFont, new Rectangle(textLeft, nameTop, nameWidth, Ui.S(34)),
-                Invalid ? Ui.Error : Prism.Text,
-                TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            if (!string.Equals(shown, Title, StringComparison.Ordinal) && !string.IsNullOrEmpty(Title))
-                AccessibleName = string.IsNullOrEmpty(AccessibleName) || AccessibleName.IndexOf(Title, StringComparison.Ordinal) < 0
-                    ? Title + (string.IsNullOrEmpty(AccessibleName) ? "" : ", " + AccessibleName) : AccessibleName;
+            int available = hasBadge ? Ui.S(33) : footer - Ui.S(8);
+            bool wrap = TextRenderer.MeasureText(shown, nameFont).Width > nameWidth;
+            if (wrap && 2 * nameFont.Height > available) nameFont = Ui.SmallStrong;
+            var flags = TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            flags |= wrap && 2 * nameFont.Height <= available ? TextFormatFlags.WordBreak : TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(g, shown, nameFont, new Rectangle(textLeft, nameTop, nameWidth, available),
+                Invalid ? Ui.Error : Prism.Text, flags);
             if (hasBadge)
             {
                 Color tone = StatusChip.ToneColor(BadgeTone);
@@ -1606,10 +2090,10 @@ namespace Fluxform
                     tone, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
             var menu = MenuBounds();
-            if (menuHover)
+            if (menuHover.Value > 0)
                 using (var path = Ui.Rounded(menu, Ui.S(6)))
-                    Ui.FillPath(g, path, Ui.Blend(Prism.Panel, Ui.Spectral, .08));
-            FluxIcons.Draw(g, FluxIcon.More, Rectangle.Inflate(menu, -Ui.S(6), -Ui.S(6)), menuHover ? Ui.Gold : Prism.Quiet);
+                    Ui.FillPath(g, path, Ui.Blend(Prism.Panel, Ui.Spectral, .08 * menuHover.Value));
+            FluxIcons.Draw(g, FluxIcon.More, Rectangle.Inflate(menu, -Ui.S(6), -Ui.S(6)), Ui.Blend(Prism.Quiet, Ui.GoldDim, menuHover.Value));
             if (Focused) Prism.FocusRing(g, Rectangle.Inflate(frame, -Ui.S(4), -Ui.S(4)));
         }
     }
@@ -1626,8 +2110,13 @@ namespace Fluxform
     {
         private const double FloorDb = -60.0;
         private readonly double[] input, output;
+        private readonly float[] pass;
         private int head, count;
         private bool active;
+        // Wall-clock seconds each pushed sample represents — set by the
+        // caller's telemetry cadence so passthrough episodes can be captioned
+        // with a truthful duration.
+        public double SampleSeconds = 0.2;
         private double resonanceActivity;
         private readonly MotionChannel resonanceChannel;
         private System.Windows.Forms.Timer resonanceClock;
@@ -1637,6 +2126,7 @@ namespace Fluxform
         {
             input = new double[Math.Max(32, capacity)];
             output = new double[input.Length];
+            pass = new float[input.Length];
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Ui.Ink;
@@ -1672,7 +2162,7 @@ namespace Fluxform
                 Visible && Motion.AtmosphereEnabled && !IsDisposed;
             if (run && resonanceClock == null)
             {
-                resonanceClock = new System.Windows.Forms.Timer { Interval = 50 };
+                resonanceClock = new System.Windows.Forms.Timer { Interval = 30 };
                 resonanceClock.Tick += (s, e) => {
                     if (!Motion.AtmosphereEnabled || !Visible)
                     {
@@ -1694,10 +2184,14 @@ namespace Fluxform
             base.Dispose(disposing);
         }
 
-        public void Push(double inputDb, double outputDb)
+        // passthrough: fraction of this sample's interval in which raw,
+        // unconverted room sound was on the wire (0..1) — measured from
+        // per-block counters, never inferred from the level data.
+        public void Push(double inputDb, double outputDb, double passthrough = 0.0)
         {
             input[head] = Clamp(inputDb);
             output[head] = Clamp(outputDb);
+            pass[head] = (float)Math.Max(0.0, Math.Min(1.0, passthrough));
             head = (head + 1) % input.Length;
             count = Math.Min(count + 1, input.Length);
             active = true;
@@ -1725,6 +2219,9 @@ namespace Fluxform
             var g = e.Graphics;
             using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (Width > 2 && Height > 2)
+                using (var well = Ui.Rounded(ClientRectangle, Math.Min(Ui.S(26), Height / 2)))
+                    Ui.FillPath(g, well, Prism.HighContrast ? SystemColors.Window : Ui.Ink);
             int axis = Ui.S(54);
             var plot = new Rectangle(Ui.S(12), Ui.S(30), Math.Max(10, Width - axis - Ui.S(18)), Math.Max(10, Height - Ui.S(42)));
             using (var pen = new Pen(Ui.Blend(BackColor, Prism.Edge, .55), 1))
@@ -1742,17 +2239,92 @@ namespace Fluxform
             int legendY = Ui.S(8);
             DrawLegend(g, Ui.S(14), legendY, Ui.Cyan, "Microphone");
             DrawLegend(g, Ui.S(14) + Ui.S(150), legendY, Ui.Rupture, "Converted voice");
+            DrawLegend(g, Ui.S(14) + Ui.S(330), legendY, Ui.Gold, "Passthrough");
+            bool waiting = !active || count < 2;
+            int captionHeight = Math.Min(plot.Height, Ui.S(30));
+            int captionWidth = plot.Width;
             if (resonance > .001)
-                VocalResonance.PaintWide(g, plot, resonance, VocalResonance.Phase());
-            if (!active || count < 2)
+            {
+                var chamber = new Rectangle(plot.Left, plot.Top + captionHeight, plot.Width, plot.Height - captionHeight);
+                if (chamber.Height < 48 && plot.Width >= Ui.S(560))
+                {
+                    int side = Math.Min(plot.Width / 3, Ui.S(240));
+                    captionWidth -= side;
+                    chamber = new Rectangle(plot.Right - side, plot.Top, side, plot.Height);
+                }
+                VocalResonance.PaintWide(g, chamber, resonance, VocalResonance.Phase());
+            }
+            if (waiting)
             {
                 TextRenderer.DrawText(g, active ? "Waiting for the first measured block…" : IdleText, Ui.DialogTitle,
-                    new Rectangle(plot.Left, plot.Top + Ui.S(26), plot.Width, Ui.S(30)), Ui.Muted,
+                    new Rectangle(plot.Left, plot.Top + Ui.S(4), captionWidth, Ui.S(30)), Ui.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
                 return;
             }
+            DrawPassthroughBands(g, plot);
             DrawSeries(g, plot, output, Ui.Rupture);
             DrawSeries(g, plot, input, Ui.Cyan);
+        }
+
+        // A slim gold strip along the plot's bottom edge marks exactly the
+        // samples in which raw room sound was on the wire — deliberately kept
+        // a few pixels tall so it informs without competing with the level
+        // series. Run width IS duration on the uniform time axis; the
+        // currently-live episode additionally gets a numeric duration caption
+        // so the operator can always answer "how long has my real room sound
+        // been audible?"
+        private void DrawPassthroughBands(Graphics g, Rectangle plot)
+        {
+            int points = Math.Min(count, input.Length);
+            if (points < 1) return;
+            float colW = plot.Width / (float)(input.Length - 1);
+            float x0 = plot.Left + (input.Length - points) * colW;
+            int liveRun = 0;
+            for (int i = points - 1; i >= 0; i--)
+            {
+                int idx = (head - points + i + pass.Length) % pass.Length;
+                if (pass[idx] > 0.001f) liveRun++; else break;
+            }
+            int runStart = -1;
+            for (int i = 0; i <= points; i++)
+            {
+                float intensity = 0f;
+                if (i < points)
+                {
+                    int idx = (head - points + i + pass.Length) % pass.Length;
+                    intensity = pass[idx];
+                }
+                if (intensity > 0.001f && runStart < 0) runStart = i;
+                if (runStart >= 0 && (intensity <= 0.001f || i == points))
+                {
+                    int runEnd = i - 1;
+                    float alpha = 0f;
+                    for (int k = runStart; k <= runEnd; k++)
+                    {
+                        int idx = (head - points + k + pass.Length) % pass.Length;
+                        alpha = Math.Max(alpha, pass[idx]);
+                    }
+                    float bx = x0 + runStart * colW;
+                    float bw = Math.Max(1.5f, (runEnd - runStart + 1) * colW);
+                    using (var brush = new SolidBrush(Color.FromArgb((int)(150 + 80 * alpha), Ui.Gold)))
+                        g.FillRectangle(brush, bx, plot.Bottom - Math.Max(3, Ui.S(4)), bw, Math.Max(3, Ui.S(4)));
+                    runStart = -1;
+                }
+            }
+            if (liveRun > 0)
+            {
+                double seconds = liveRun * SampleSeconds;
+                string caption = "passing room sound unconverted · " +
+                    (seconds >= 10 ? seconds.ToString("0") : seconds.ToString("0.0")) + " s";
+                var size = TextRenderer.MeasureText(caption, Ui.Small);
+                var box = new Rectangle(plot.Right - size.Width - Ui.S(14), plot.Top + Ui.S(4), size.Width + Ui.S(10), size.Height + Ui.S(4));
+                using (var brush = new SolidBrush(Color.FromArgb(210, Ui.Ink)))
+                    g.FillRectangle(brush, box);
+                using (var pen = new Pen(Ui.Gold, 1))
+                    g.DrawRectangle(pen, box);
+                TextRenderer.DrawText(g, caption, Ui.Small, box, Ui.Gold,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
         }
 
         private void DrawLegend(Graphics g, int x, int y, Color color, string text)
@@ -1785,6 +2357,8 @@ namespace Fluxform
             fill[points + 1] = new PointF(line[0].X, plot.Bottom);
             using (var brush = new LinearGradientBrush(plot, Color.FromArgb(70, color), Color.FromArgb(0, color), 90f))
                 g.FillPolygon(brush, fill);
+            using (var halo = new Pen(Color.FromArgb(32, color), Ui.S(5f)) { LineJoin = LineJoin.Round })
+                g.DrawLines(halo, line);
             using (var pen = new Pen(color, Math.Max(1.6f, Ui.S(1.8f))) { LineJoin = LineJoin.Round })
                 g.DrawLines(pen, line);
         }
@@ -1832,13 +2406,16 @@ namespace Fluxform
         {
             var g = e.Graphics;
             using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
+            bool compact = Width < Ui.S(310);
             int icon = Ui.S(18);
-            FluxIcons.Draw(g, Icon, new Rectangle(Ui.S(10), (Height - icon) / 2, icon, icon), Prism.Quiet);
-            int label = Ui.S(150);
-            TextRenderer.DrawText(g, Caption, Ui.Body, new Rectangle(Ui.S(38), 0, label - Ui.S(40), Height), Prism.Text,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            FluxIcons.Draw(g, Icon, new Rectangle(Ui.S(6), (Height - icon) / 2, icon, icon), fill);
+            int label = Width < Ui.S(226) ? Ui.S(32) : compact ? Ui.S(104) : Ui.S(154);
+            if (label > Ui.S(32))
+                TextRenderer.DrawText(g, compact ? (Icon == FluxIcon.Microphone ? "Mic" : "Converted") : Caption,
+                    compact ? Ui.Small : Ui.Body, new Rectangle(Ui.S(32), 0, label - Ui.S(34), Height), Prism.Text,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             int readout = Ui.S(70);
-            var bar = new Rectangle(label, (Height - Ui.S(14)) / 2, Math.Max(10, Width - label - readout - Ui.S(10)), Ui.S(14));
+            var bar = new Rectangle(label, (Height - Ui.S(12)) / 2, Math.Max(10, Width - label - readout - Ui.S(10)), Ui.S(12));
             int segments = Math.Max(10, bar.Width / Ui.S(7));
             double seg = bar.Width / (double)segments;
             double level = active ? Math.Max(0, Math.Min(1, (displayDb + 60) / 60.0)) : 0;
@@ -1847,8 +2424,8 @@ namespace Fluxform
             {
                 double t = (i + .5) / segments;
                 bool lit = t <= level;
-                Color color = t > .9 ? Ui.Error : t > .75 ? Ui.Gold : fill;
-                Color paint = lit ? color : active ? Ui.Blend(BackColor, color, .075) : Ui.Blend(BackColor, Ui.Muted, .035);
+                Color color = t > .9 ? Ui.Error : t > .75 ? Ui.Warning : fill;
+                Color paint = lit ? color : active ? Ui.Blend(BackColor, color, .075) : Ui.Blend(BackColor, Ui.Muted, .12);
                 int x = bar.X + (int)Math.Round(i * seg);
                 using (var path = Ui.Rounded(new Rectangle(x, bar.Y, Math.Max(2, (int)seg - Ui.S(2)), bar.Height), Ui.S(2)))
                     Ui.FillPath(g, path, paint);
@@ -1885,7 +2462,6 @@ namespace Fluxform
         private GraphicsPath xPath;
         private Region xClipRegion;
         private Rectangle xAssetBounds;
-        private string subline = "REAL-TIME IDENTITY STUDIO";
         private bool compact;
         private FluxBrandState fluxState = FluxBrandState.Standby;
         private readonly MotionChannel activation, hover;
@@ -1896,6 +2472,7 @@ namespace Fluxform
 
         public BrandMark()
         {
+            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = Ui.Void;
@@ -1905,12 +2482,6 @@ namespace Fluxform
             hover = new MotionChannel(this);
             activation.Snap(0);
             hover.Snap(0);
-        }
-
-        public string Subline
-        {
-            get { return subline; }
-            set { if (subline != value) { subline = value; Drop(); Invalidate(); } }
         }
 
         public bool Compact
@@ -1952,8 +2523,7 @@ namespace Fluxform
             int mark = Ui.S(40);
             if (Compact) return mark + Ui.S(10);
             int word = DisplayText.Measure(Word, Prism.Wordmark, Ui.S(5));
-            int sub = DisplayText.Measure(subline, Prism.WordmarkSub, Ui.S(2));
-            return mark + Ui.S(26) + Math.Max(word, sub) + Ui.S(12);
+            return mark + Ui.S(26) + word + Ui.S(12);
         }
 
         private void Drop()
@@ -1988,13 +2558,18 @@ namespace Fluxform
         protected override void OnMouseEnter(EventArgs e)
         {
             base.OnMouseEnter(e);
-            hover.To(1.0, Motion.AtmosphereEnabled ? 180 : 0);
+            SetCaptionHover(true);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
-            hover.To(0.0, Motion.AtmosphereEnabled ? 180 : 0);
+            SetCaptionHover(false);
+        }
+
+        internal void SetCaptionHover(bool over)
+        {
+            hover.To(over ? 1.0 : 0.0, Motion.AtmosphereEnabled ? 180 : 0);
         }
 
         private static double NowMilliseconds()
@@ -2032,7 +2607,7 @@ namespace Fluxform
                     using (var pen = new Pen(Prism.Edge, 1))
                         g.DrawLine(pen, x, Height / 2 - Ui.S(15), x, Height / 2 + Ui.S(15));
                     x += Ui.S(14);
-                    var wordBounds = new Rectangle(x, Height / 2 - Ui.S(19), Width - x, Ui.S(24));
+                    var wordBounds = new Rectangle(x, Height / 2 - Ui.S(12), Width - x, Ui.S(24));
                     int cursor = wordBounds.Left;
                     int tracking = Ui.S(5);
                     for (int i = 0; i < Word.Length; i++)
@@ -2045,7 +2620,6 @@ namespace Fluxform
                         else TextRenderer.DrawText(g, glyph, Prism.Wordmark, cell, Prism.Warm, DrawFlags);
                         cursor += gw + tracking;
                     }
-                    DisplayText.Draw(g, subline, Prism.WordmarkSub, new Rectangle(x + 1, Height / 2 + Ui.S(5), Width - x, Ui.S(14)), Ui.Muted, Ui.S(2), false);
                 }
             }
             if (!Compact && xCell.Width > 0) BuildXAssets(xCell);

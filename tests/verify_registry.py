@@ -42,7 +42,7 @@ def main():
     presets = doc["presets"]
 
     check("schema_version", doc["schema_version"] == 1)
-    check("parameter count", len(params) == 164, str(len(params)))
+    check("parameter count", len(params) == 166, str(len(params)))
     check("unique ids", len(params) == len(doc["parameters"]))
 
     # ---- OCULATRIX: import the audited ocular_settings module directly ----
@@ -246,6 +246,25 @@ def main():
     check("gpen_strength", params["gpen_strength"]["neutral"] == 70.0 and
           params["gpen_strength"]["precision"] == 2 and
           params["gpen_strength"]["reset_class"] == "residency_audit")
+    # ---- split sculpting presets + bounded extended entry ----
+    check("split neotrix preset groups exist",
+          "neotrix_face" in presets and "neotrix_nose" in presets and
+          "extreme_sculpted" in presets["neotrix_face"] and
+          "extreme_narrow" in presets["neotrix_nose"])
+    if "neotrix_face" in presets:
+        check("extreme face preset uses extended jaw range",
+              presets["neotrix_face"]["extreme_sculpted"].get("jaw_width") == -85 and
+              presets["neotrix_face"]["extreme_sculpted"].get("cheek_contour") == 65)
+    if "neotrix_nose" in presets:
+        check("extreme nose preset uses extended nose range",
+              presets["neotrix_nose"]["extreme_narrow"].get("nose_width") == -120 and
+              presets["neotrix_nose"]["extreme_narrow"].get("midface_compression") == 36)
+    geometry_rows = [p for p in params.values() if p["subsystem"] == "neotrix_geometry"]
+    complexion_rows = [p for p in params.values() if p["subsystem"] == "neotrix_complexion"]
+    check("neotrix extended-entry schema bounds",
+          all(p.get("entry_min") == -200 and p.get("entry_max") == 200 for p in geometry_rows) and
+          all(p.get("entry_min") == -200 and p.get("entry_max") == 200 for p in complexion_rows))
+
     cosmetrix = [p for p in params.values() if p["subsystem"] == "cosmetrix"]
     check("cosmetrix count", len(cosmetrix) == 62, str(len(cosmetrix)))
     check("cosmetrix master", params["cosmetrix_enabled"]["neutral"] is False and

@@ -31,7 +31,15 @@ integration and synthetic validation are the available evidence here.
 3. **No audio over the control channel.** Audio stays inside the native engine and its
    shared-memory worker transport. The control channel carries lifecycle/params/telemetry only.
 4. **Fail-closed voice semantics mirror the visual pipeline:** worker death, engine death,
-   or transport failure produce silence (or engine stop) — never raw microphone passthrough —
+   or transport failure produce silence (or engine stop) — never raw microphone passthrough — The single deliberate exception is the operator's opt-in ambient
+   passthrough (voice tuning): conversion blocks the host-side speech-absence
+   gate proves voice-free substitute the input block itself INSIDE the healthy
+   conversion output — never around it, so failure paths stay silent exactly as
+   before, and the substitution is sample-aligned with the conversion stream
+   (worker-side, wire protocol v2). The residual leak surface is speech the
+   classifier mistakes for noise (whispers, unnaturally steady monotone
+   humming); the feature is session-only, never identity-authored, default off,
+   and telemetry-visible exactly while raw room sound is on the wire.
    with the UX surfacing state distinctly (converting / degraded / silent-safe / error).
 5. **Identity model:** voice parameters (model reference, pitch, formant, index ratio,
    rms mix, quality profile) become part of the FLUXFORM profile/identity document so a

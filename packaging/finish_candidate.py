@@ -190,6 +190,10 @@ def main():
         build_portable.audit_release_zip(voice_zip)
         distribution["voice_addon"] = build_portable.distribution_record(voice_zip)
 
+    # The finished metadata must carry the same distribution identity the
+    # uninterrupted builder would have written; the release gate reads these
+    # fields to decide whether inference evidence applies.
+    checkpoint_free = bool(build_info.get("checkpoint_free"))
     candidate = {
         "schema_version": 1,
         "build_id": build_id,
@@ -197,6 +201,9 @@ def main():
         "builder_version": build_portable.BUILDER_VERSION,
         "artifact_tree": dest.name,
         "zip": zip_info,
+        "distribution_class": build_info.get("distribution_class") or
+            ("PUBLIC_CORE_CANDIDATE" if checkpoint_free else "PRIVATE_REFERENCE"),
+        "checkpoint_free": checkpoint_free,
         "status": "unvalidated",
         "validation": {},
         "voice_addon": voice_meta,

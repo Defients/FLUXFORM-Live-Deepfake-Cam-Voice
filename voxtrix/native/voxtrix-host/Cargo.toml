@@ -12,4 +12,5 @@ voxtrix-neural = { path = "../voxtrix-neural" }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 ringbuf = { workspace = true }
+cpal = "0.15"
 arc-swap = "1.7"
