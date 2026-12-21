@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -139,6 +139,42 @@ namespace Fluxform.Bootstrapper
         protected override void OnMouseDown(MouseEventArgs e){base.OnMouseDown(e);if(e.Y<52){ReleaseCapture();SendMessage(Handle,0xA1,new IntPtr(2),IntPtr.Zero);}}
     }
 
+    internal sealed class ComponentOption:CheckBox
+    {
+        private bool hovered;
+        internal ComponentOption()
+        {
+            AutoSize=false;
+            FlatStyle=FlatStyle.Flat;
+            Cursor=Cursors.Hand;
+            Font=T.Body(10,FontStyle.Bold);
+            AccessibleRole=AccessibleRole.CheckButton;
+            SetStyle(ControlStyles.UserPaint|ControlStyles.ResizeRedraw|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint|ControlStyles.SupportsTransparentBackColor,true);
+            BackColor=Color.Transparent;
+        }
+        protected override void OnMouseEnter(EventArgs e){base.OnMouseEnter(e);hovered=true;Invalidate();}
+        protected override void OnMouseLeave(EventArgs e){base.OnMouseLeave(e);hovered=false;Invalidate();}
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g=e.Graphics;
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            float scale=Width/280f;
+            int pad=(int)(14*scale), track=(int)(40*scale), h=(int)(20*scale);
+            int x=Width-pad-track, y=pad;
+            var bounds=new Rectangle(1,1,Width-3,Height-3);
+            Color edge=Focused?T.Cyan:hovered?T.Hi:Checked?T.Violet:T.Scar;
+            T.FillRound(g,bounds,12,hovered?T.Raised:Checked?T.Carbon:T.Obsidian,edge);
+            T.FillRound(g,new Rectangle(x,y,track,h),h/2,Checked?T.Violet:T.Void,Checked?T.Hi:T.Dim);
+            int inset=(int)(3*scale), dot=h-2*inset;
+            using(var brush=new SolidBrush(Checked?Color.White:T.Dim))
+                g.FillEllipse(brush,Checked?x+track-dot-inset:x+inset,y+inset,dot,dot);
+            const TextFormatFlags flags=TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
+            TextRenderer.DrawText(g,Text,Font,new Rectangle(pad,y-2,x-2*pad,h+4),T.Text,flags|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter);
+            int top=y+h+(int)(8*scale);
+            using(var body=T.Body(9,FontStyle.Regular))
+                TextRenderer.DrawText(g,AccessibleDescription,body,new Rectangle(pad,top,Width-2*pad,Height-top-4),T.Muted,flags|TextFormatFlags.WordBreak);
+        }
+    }
     internal class FT:CheckBox
     {
         internal FT(){AutoSize=false;Height=30;ForeColor=T.Text;Font=T.Body(9,FontStyle.Regular);FlatStyle=FlatStyle.Flat;SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.UserPaint,true);AccessibleRole=AccessibleRole.CheckButton;}
@@ -155,7 +191,7 @@ namespace Fluxform.Bootstrapper
     {
         private readonly FluxformBootstrapperApplication ba;private readonly Dictionary<string,BP> pages=new Dictionary<string,BP>(StringComparer.OrdinalIgnoreCase);
         private readonly FB backB=new FB(),nextB=new FB(),cancelB=new FB(),closeB=new FB();private readonly Label hint=new Label(),shareCountdown=new Label(),configSummary=new Label(),manifestState=new Label(),phaseTitle=new Label(),phaseDetail=new Label(),byteLabel=new Label(),tipLabel=new Label();
-        private readonly TextBox folderBox=new TextBox(),logBox=new TextBox();private readonly FT voiceT=new FT(),renderT=new FT(),vcamT=new FT(),shareT=new FT(),backgroundT=new FT(),logonT=new FT();private readonly FP bar=new FP();
+        private readonly TextBox folderBox=new TextBox(),logBox=new TextBox();private readonly ComponentOption voiceT=new ComponentOption(),renderT=new ComponentOption(),vcamT=new ComponentOption();private readonly FT downloadT=new FT(),shareT=new FT(),backgroundT=new FT(),logonT=new FT();private readonly FP bar=new FP();
         private readonly Timer countdownTimer=new Timer(),progressTimer=new Timer(),tipTimer=new Timer(),ambientTimer=new Timer(),featureFadeTimer=new Timer();
         private readonly Art heroArt=new Art(),featureArt=new Art(),anatomyArt=new Art();private readonly Label featureTitle=new Label(),featureBody=new Label(),featureCounter=new Label(),featureCapture=new Label();private readonly List<Thumb> featureThumbs=new List<Thumb>();private readonly List<Label> readinessRows=new List<Label>();
         private readonly Image imgBrand=T.ResImage("brand.png"),imgHero=T.ResImage("hero.jpg"),imgGenesis=T.ResImage("genesis.jpg");private readonly Image[] shots={T.ResImage("studio.jpg"),T.ResImage("identities.jpg"),T.ResImage("refinement.jpg"),T.ResImage("makeup.jpg"),T.ResImage("lighting.jpg"),T.ResImage("voice.jpg"),T.ResImage("output.jpg"),T.ResImage("render.jpg")};
@@ -180,7 +216,7 @@ namespace Fluxform.Bootstrapper
             try
             {
                 string[] args=ba.Command.GetCommandLineArgs();if(args==null)return;
-                var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"InstallFolder","InstallVoice","TorrentSharing","TorrentContinueAfterExit","TorrentStartAtLogon","TorrentUploadLimitKbps","InstallCancelFile","InstallOperationId"};
+                var allowed=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"InstallFolder","InstallVoice","InstallRender","InstallVcam","TorrentTransport","TorrentSharing","TorrentContinueAfterExit","TorrentStartAtLogon","TorrentUploadLimitKbps","InstallCancelFile","InstallOperationId"};
                 foreach(string arg in args)
                 {
                     int at=arg==null?-1:arg.IndexOf('=');if(at<=0)continue;string name=arg.Substring(0,at);if(!allowed.Contains(name))continue;string value=arg.Substring(at+1);ba.Engine.StringVariables[name]=value;ba.Engine.Log(LogLevel.Verbose,"INITIATRIX command-line variable override: "+name);
@@ -223,20 +259,40 @@ namespace Fluxform.Bootstrapper
         }
         private void Config()
         {
-            var p=P("config");p.Controls.Add(L("CHOOSE COMPONENTS",42,24,520,32,18,FontStyle.Bold,T.Text));p.Controls.Add(LE("Choose where to install FLUXFORM. Download sizes update when setup connects.",44,58,720,28,9.2f,FontStyle.Regular,T.Muted));
-            p.Controls.Add(L("FLUXFORM CORE",54,108,310,24,12,FontStyle.Bold,T.Text));p.Controls.Add(L("Required. Studio, identities and clean output. Visual models are separate.",54,134,390,42,8.5f,FontStyle.Regular,T.Muted));renderT.Text="Render Studio";renderT.Font=T.Body(9.2f,FontStyle.Bold);
-            renderT.SetBounds(54,157,400,28);renderT.Checked=true;p.Controls.Add(renderT);
-            renderT.CheckedChanged+=delegate{UpdateConfig();};
-            p.Controls.Add(L("53 MiB from Python.org and PyPI. AI models are separate.",54,185,450,22,8.5f,FontStyle.Regular,T.Muted));voiceT.Text="Voice conversion";voiceT.Font=T.Body(9.2f,FontStyle.Bold);voiceT.SetBounds(518,104,400,28);voiceT.Checked=true;p.Controls.Add(voiceT);voiceT.CheckedChanged+=delegate{UpdateConfig();};p.Controls.Add(L("Optional. Adds the local voice runtime. Large download.",518,132,390,30,8.5f,FontStyle.Regular,T.Muted));vcamT.Text="Virtual camera";vcamT.Font=T.Body(9.2f,FontStyle.Bold);vcamT.SetBounds(518,166,400,28);vcamT.Checked=true;p.Controls.Add(vcamT);vcamT.CheckedChanged+=delegate{UpdateConfig();};p.Controls.Add(L("Optional. Windows 11 camera registration requires elevation.",518,194,390,18,8.5f,FontStyle.Regular,T.Muted));
-            p.Controls.Add(L("INSTALL LOCATION",54,214,180,20,8.5f,FontStyle.Bold,T.Gold));folderBox.SetBounds(54,240,660,32);folderBox.BackColor=T.Carbon;folderBox.ForeColor=T.Text;folderBox.BorderStyle=BorderStyle.FixedSingle;p.Controls.Add(folderBox);p.Controls.Add(B("Browse…",730,236,112,delegate{using(var d=new FolderBrowserDialog{SelectedPath=folderBox.Text,Description="Choose the FLUXFORM installation folder"})if(d.ShowDialog(this)==DialogResult.OK)folderBox.Text=d.SelectedPath;},false));
-            configSummary.SetBounds(54,300,770,72);configSummary.ForeColor=T.Text;configSummary.Font=T.Body(9.4f,FontStyle.Regular);p.Controls.Add(configSummary);manifestState.SetBounds(54,382,770,44);manifestState.ForeColor=T.Dim;manifestState.Font=T.Body(8.2f,FontStyle.Regular);p.Controls.Add(manifestState);
-            string[] assurances={"SHA-256 VERIFIED|Every payload part and assembled archive is proven before extraction.","RESUMABLE DELIVERY|Interrupted verified parts remain available for continuation.","STATE PRESERVED|Identities, settings, faces, recordings and profiles are not installation payload."};for(int i=0;i<assurances.Length;i++){string[] q=assurances[i].Split('|');var card=new InfoCard(q[0],q[1],i==0?T.Cyan:i==1?T.Gold:T.Flux);card.SetBounds(54+i*260,424,246,58);p.Controls.Add(card);}
+            var p=P("config");
+            p.Controls.Add(L("CHOOSE COMPONENTS",54,18,860,32,18,FontStyle.Bold,T.Text));
+            p.Controls.Add(L("FLUXFORM CORE",54,58,130,22,9,FontStyle.Bold,T.Cyan));
+            p.Controls.Add(L("Required   /   Studio, identities and clean output. Visual models are separate.",186,58,678,22,9,FontStyle.Regular,T.Muted));
+            p.Controls.Add(L("OPTIONAL COMPONENTS",54,94,400,20,8.5f,FontStyle.Bold,T.Gold));
+            AddOption(p,vcamT,54,"Virtual camera","Use FLUXFORM in camera apps. Windows 11 registration needs admin access.");
+            AddOption(p,voiceT,346,"Voice conversion","Transform your voice locally. Includes a large runtime download.");
+            AddOption(p,renderT,638,"Render Studio","Edit video offline. 53 MiB from Python.org and PyPI. AI models are separate.");
+            p.Controls.Add(L("INSTALL LOCATION",54,228,180,20,8.5f,FontStyle.Bold,T.Gold));
+            folderBox.SetBounds(54,257,736,32);folderBox.BackColor=T.Carbon;folderBox.ForeColor=T.Text;folderBox.BorderStyle=BorderStyle.FixedSingle;p.Controls.Add(folderBox);
+            p.Controls.Add(B("Browse...",804,250,114,delegate{using(var d=new FolderBrowserDialog{SelectedPath=folderBox.Text,Description="Choose the FLUXFORM installation folder"})if(d.ShowDialog(this)==DialogResult.OK)folderBox.Text=d.SelectedPath;},false));
+            configSummary.SetBounds(54,306,864,58);configSummary.ForeColor=T.Text;configSummary.Font=T.Body(9.4f,FontStyle.Regular);p.Controls.Add(configSummary);
+            manifestState.SetBounds(54,368,864,28);manifestState.ForeColor=T.Dim;manifestState.Font=T.Body(8.5f,FontStyle.Regular);p.Controls.Add(manifestState);
+            string[] assurances={"SHA-256 VERIFIED|Setup verifies each part and the assembled archive before extraction.","RESUMABLE DELIVERY|Verified parts are saved so interrupted downloads can resume.","STATE PRESERVED|Upgrades keep your identities, settings, faces, recordings and profiles."};
+            for(int i=0;i<assurances.Length;i++){string[] q=assurances[i].Split('|');var card=new InfoCard(q[0],q[1],i==0?T.Cyan:i==1?T.Gold:T.Flux);card.SetBounds(54+i*292,408,280,68);p.Controls.Add(card);}
             folderBox.TextChanged+=delegate{UpdateConfig();};UpdateConfig();
+        }
+        private void AddOption(Control page,ComponentOption option,int x,string title,string detail)
+        {
+            option.SetBounds(x,118,280,96);
+            option.Text=title;
+            option.AccessibleDescription=detail;
+            option.Checked=true;
+            page.Controls.Add(option);
+            option.CheckedChanged+=delegate{UpdateConfig();};
         }
         private void Readiness(){var p=P("readiness");p.Controls.Add(L("SYSTEM READINESS",42,24,520,32,18,FontStyle.Bold,T.Text));p.Controls.Add(L("A truthful preflight. Recommendations are not performance promises; camera compatibility is validated by FLUXFORM at first launch.",44,58,820,34,9.2f,FontStyle.Regular,T.Muted));for(int i=0;i<6;i++){var row=new Label{Left=58,Top=112+i*53,Width=820,Height=44,ForeColor=T.Text,Font=T.Mono(8.35f,FontStyle.Regular),BackColor=T.Carbon,Padding=new Padding(12,8,8,4)};readinessRows.Add(row);p.Controls.Add(row);}RefreshReadiness();}
         private void Sharing()
         {
-            var p=P("sharing");p.Controls.Add(L("HELP DISTRIBUTE FLUXFORM",42,24,560,32,18,FontStyle.Bold,T.Text));p.Controls.Add(L("Optional BitTorrent participation can help obtain and redistribute exact verified public release parts. Peers can see your IP address. Sharing uses upload bandwidth and retains several GiB of release files in the download cache. Only public release payload parts are shared; settings, identities, faces, voice data, recordings, diagnostics and other user data are never included.",48,68,820,86,9.2f,FontStyle.Regular,T.Muted));
+            var p=P("sharing");p.Controls.Add(L("HELP DISTRIBUTE FLUXFORM",42,24,560,32,18,FontStyle.Bold,T.Text));p.Controls.Add(L("Peer transfers can use upload bandwidth and reveal your IP address. Only public release files are eligible. Sharing retains several GiB of cached files. Confirm your choices in Settings > Sharing for your Windows account before sharing after setup.",48,68,820,86,9.2f,FontStyle.Regular,T.Muted));
+            downloadT.Text="Use peer-assisted downloads during setup (peers can see your IP address)";
+            downloadT.SetBounds(64,150,810,28);
+            downloadT.Checked=false;
+            p.Controls.Add(downloadT);
             shareT.Text="Help distribute FLUXFORM release packages";shareT.Font=T.Body(9.2f,FontStyle.Bold);shareT.SetBounds(64,180,560,32);shareT.Checked=false;p.Controls.Add(shareT);backgroundT.Text="Continue sharing after FLUXFORM exits";backgroundT.SetBounds(92,222,530,30);p.Controls.Add(backgroundT);logonT.Text="Start the sharing helper when I sign in to Windows";logonT.SetBounds(92,258,530,30);p.Controls.Add(logonT);shareT.CheckedChanged+=delegate{ShareState();};shareCountdown.SetBounds(64,310,760,30);shareCountdown.ForeColor=T.Amber;shareCountdown.Font=T.Body(9,FontStyle.Bold);p.Controls.Add(shareCountdown);
             string[] facts={"DEFAULT OFF|Nothing is shared unless you explicitly enable distribution.","PUBLIC PARTS ONLY|Only flat public release payload parts can enter a torrent.","IP VISIBILITY|Peers can see your IP address while you participate."};for(int i=0;i<facts.Length;i++){string[] q=facts[i].Split('|');var card=new InfoCard(q[0],q[1],i==0?T.Gold:i==1?T.Cyan:T.Flux);card.SetBounds(64+i*256,354,238,82);p.Controls.Add(card);}ShareState();
         }
@@ -267,12 +323,12 @@ p.Controls.Add(L("Avoid deceptive impersonation, disclose synthetic media where 
         private void Back(){if(current=="features")ShowPage("contact");else if(current=="anatomy")ShowPage("features");else if(current=="config")ShowPage("anatomy");else if(current=="readiness")ShowPage("config");else if(current=="sharing")ShowPage("readiness");}
         private void Forward(){if(current=="contact")ShowPage("features");else if(current=="features")ShowPage("anatomy");else if(current=="anatomy")ShowPage("config");else if(current=="config"){if(ValidConfig())ShowPage("readiness");}else if(current=="readiness"){if(blocker)MessageBox.Show(this,"Resolve the marked blocker before installing.","FLUXFORM Setup",MessageBoxButtons.OK,MessageBoxIcon.Warning);else ShowPage("sharing");}else if(current=="sharing")AcceptAndInstall();}
         private bool ValidConfig(){if(string.IsNullOrWhiteSpace(folderBox.Text)){MessageBox.Show(this,"Choose an installation folder.","FLUXFORM Setup",MessageBoxButtons.OK,MessageBoxIcon.Warning);return false;}try{Path.GetFullPath(folderBox.Text);return true;}catch{MessageBox.Show(this,"The installation path is invalid.","FLUXFORM Setup",MessageBoxButtons.OK,MessageBoxIcon.Warning);return false;}}
-        private void UpdateConfig(){long c=coreC+(renderT.Checked?55497761L:0)+(voiceT.Checked?voiceC:0)+(vcamT.Checked?vcamC:0),u=coreU+(renderT.Checked?220200960L:0)+(voiceT.Checked?voiceU:0)+(vcamT.Checked?vcamU:0);configSummary.Text="Download  "+T.Bytes(c)+"   •   installed payload  "+T.Bytes(u)+"\nConservative temporary peak requirement  "+T.Bytes(c+u+268435456)+"\nExisting identities, settings, faces, recordings and user profiles are preserved during upgrades.";manifestState.Text=manifestExact?"Exact component sizes loaded from the acquisition manifest.":"Using built-in approximate size metadata; manifest probe is unavailable or still running. Acquisition remains authoritative.";}
+        private void UpdateConfig(){long c=coreC+(renderT.Checked?55497761L:0)+(voiceT.Checked?voiceC:0)+(vcamT.Checked?vcamC:0),u=coreU+(renderT.Checked?220200960L:0)+(voiceT.Checked?voiceU:0)+(vcamT.Checked?vcamU:0);configSummary.Text="Download  "+T.Bytes(c)+"   •   installed payload  "+T.Bytes(u)+"\nPeak disk space during setup  "+T.Bytes(c+u+268435456)+"";manifestState.Text=manifestExact?"Download sizes confirmed by the release manifest.":"Estimated sizes. Setup updates these figures when it connects.";}
         private void RefreshReadiness(){bool x64=Environment.Is64BitOperatingSystem;long free=0;try{free=new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folderBox.Text))).AvailableFreeSpace;}catch{}bool gpu=false;try{using(var s=new ManagementObjectSearcher("select Name from Win32_VideoController"))foreach(ManagementObject o in s.Get())if((""+o["Name"]).ToLowerInvariant().Contains("nvidia"))gpu=true;}catch{}long need=coreC+(renderT.Checked?314572800L:0)+coreU+(voiceT.Checked?voiceC+voiceU:0)+(vcamT.Checked?vcamC+vcamU:0)+268435456;blocker=!x64||free<need;string[] rows={(x64?"✓":"✕")+"  Windows x64 — "+(x64?"compatible":"64-bit Windows is required"),(free>=need?"✓":"✕")+"  Storage — "+T.Bytes(free)+" free; approximately "+T.Bytes(need)+" temporarily required",(gpu?"✓":"•")+"  Acceleration — "+(gpu?"NVIDIA display adapter detected":"no NVIDIA adapter detected; CPU fallback may be limited"),"•  Existing installation — "+(installed?"detected; user-controlled state is preserved during upgrade":"none detected"),(manifestExact?"✓":"•")+"  Release manifest — "+(manifestExact?"reachable; exact payload sizes loaded":"not yet reachable; exact verification still occurs in acquisition"),"•  Camera — validated by FLUXFORM first-run tooling rather than guessed by the installer"};for(int i=0;i<rows.Length&&i<readinessRows.Count;i++){readinessRows[i].Text=rows[i];readinessRows[i].ForeColor=rows[i].StartsWith("✕")?T.Danger:rows[i].StartsWith("✓")?T.Green:T.Text;}}
         private void StartCountdown(){countdownTicks=30;nextB.Enabled=false;shareCountdown.Text="Please review this choice. Install will be available in 3 seconds.";countdownTimer.Stop();countdownTimer.Start();}
         private void CountdownTick(){if(current!="sharing"){countdownTimer.Stop();return;}countdownTicks--;if(countdownTicks>0)shareCountdown.Text="Please review this choice. Install will be available in "+((countdownTicks+9)/10)+" seconds.";else{countdownTimer.Stop();shareCountdown.Text="You may continue. Sharing remains optional and off unless explicitly enabled.";nextB.Enabled=true;}}
         private void ShareState(){backgroundT.Enabled=shareT.Checked;logonT.Enabled=shareT.Checked;if(!shareT.Checked){backgroundT.Checked=false;logonT.Checked=false;}}
-        private void AcceptAndInstall(){try{ba.Engine.StringVariables["InstallFolder"]=folderBox.Text;ba.Engine.StringVariables["InstallVoice"]=voiceT.Checked?"on":"off";ba.Engine.StringVariables["InstallRender"]=renderT.Checked?"on":"off";ba.Engine.StringVariables["InstallVcam"]=vcamT.Checked?"on":"off";ba.Engine.StringVariables["TorrentSharing"]=shareT.Checked?"on":"off";ba.Engine.StringVariables["TorrentContinueAfterExit"]=shareT.Checked&&backgroundT.Checked?"on":"off";ba.Engine.StringVariables["TorrentStartAtLogon"]=shareT.Checked&&logonT.Checked?"on":"off";ba.Engine.StringVariables["TorrentUploadLimitKbps"]="0";}catch(Exception e){MessageBox.Show(this,e.Message,"FLUXFORM Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}BeginAction(LaunchAction.Install);}
+        private void AcceptAndInstall(){try{ba.Engine.StringVariables["InstallFolder"]=folderBox.Text;ba.Engine.StringVariables["InstallVoice"]=voiceT.Checked?"on":"off";ba.Engine.StringVariables["InstallRender"]=renderT.Checked?"on":"off";ba.Engine.StringVariables["InstallVcam"]=vcamT.Checked?"on":"off";ba.Engine.StringVariables["TorrentTransport"]=downloadT.Checked?"on":"off";ba.Engine.StringVariables["TorrentSharing"]=shareT.Checked?"on":"off";ba.Engine.StringVariables["TorrentContinueAfterExit"]=shareT.Checked&&backgroundT.Checked?"on":"off";ba.Engine.StringVariables["TorrentStartAtLogon"]=shareT.Checked&&logonT.Checked?"on":"off";ba.Engine.StringVariables["TorrentUploadLimitKbps"]="0";}catch(Exception e){MessageBox.Show(this,e.Message,"FLUXFORM Setup",MessageBoxButtons.OK,MessageBoxIcon.Error);return;}BeginAction(LaunchAction.Install);}
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData){if(keyData==Keys.Escape){if(applying)RequestCancel();else Close();return true;}if(keyData==Keys.Enter&&nextB.Visible&&nextB.Enabled){Forward();return true;}if(keyData==Keys.Left&&backB.Visible){Back();return true;}if(keyData==Keys.Right&&nextB.Visible&&nextB.Enabled){Forward();return true;}return base.ProcessCmdKey(ref msg,keyData);}
         private void Wire(){backB.Click+=delegate{Back();};nextB.Click+=delegate{Forward();};cancelB.Click+=delegate{if(applying)RequestCancel();else Close();};ba.DetectBegin+=delegate(object s,DetectBeginEventArgs a){installed=a.Installed;};ba.DetectComplete+=delegate(object s,DetectCompleteEventArgs a){Ui(delegate{Detected(a.Status);});};ba.PlanComplete+=delegate(object s,PlanCompleteEventArgs a){Ui(delegate{Planned(a.Status);});};ba.ApplyComplete+=delegate(object s,ApplyCompleteEventArgs a){Ui(delegate{Applied(a.Status);});};ba.Error+=delegate(object s,Microsoft.Tools.WindowsInstallerXml.Bootstrapper.ErrorEventArgs a){ba.Engine.Log(LogLevel.Error,a.ErrorMessage);};}
         private void Ui(Action a){if(IsDisposed)return;try{if(InvokeRequired)BeginInvoke(a);else a();}catch(ObjectDisposedException){}catch(InvalidOperationException){}}

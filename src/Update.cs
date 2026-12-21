@@ -306,17 +306,8 @@ namespace Fluxform
 
         private bool DetectInstalledLayout(out string installRoot)
         {
-            installRoot = null;
-            string appRoot = TrimDirectory(root);
-            var parent = Directory.GetParent(appRoot);
-            if (parent == null || !string.Equals(Path.GetFileName(appRoot), "app", StringComparison.OrdinalIgnoreCase)) return false;
-            if (File.Exists(Path.Combine(parent.FullName, "install-state.json")) ||
-                File.Exists(Path.Combine(parent.FullName, "FLUXFORM.Acquisition.exe")))
-            {
-                installRoot = parent.FullName;
-                return true;
-            }
-            return false;
+            installRoot = ComponentLayout.Managed(root);
+            return installRoot != null;
         }
 
         private void DetectUpdateComponents(out bool voice, out bool vcam)
@@ -343,8 +334,8 @@ namespace Fluxform
                     if (string.Equals(Convert.ToString(id), "voice", StringComparison.OrdinalIgnoreCase)) recordedVoice = true;
                     if (string.Equals(Convert.ToString(id), "vcam", StringComparison.OrdinalIgnoreCase)) recordedVcam = true;
                 }
-                voice = recordedVoice;
-                vcam = recordedVcam;
+                voice = recordedVoice || File.Exists(Path.Combine(root,"voxtrix","addon.json"));
+                vcam = recordedVcam || File.Exists(Path.Combine(root,"vcam","native","FluxformVcamSource.dll"));
             }
             catch (Exception)
             {

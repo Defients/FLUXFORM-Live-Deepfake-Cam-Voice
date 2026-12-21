@@ -570,8 +570,8 @@ namespace Fluxform
         private string VoiceWorker { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("worker", "rvc_worker.py")); } }
         private string VoiceCore { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("worker", "rvc_core")); } }
         private string VoiceModelHelper { get { return Path.Combine(VoiceRoot, "GET-VOXTRIX-MODELS.cmd"); } }
-        private string VoiceBundledModel { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.pth")); } }
-        private string VoiceBundledIndex { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.index")); } }
+        private string VoiceBundledModel { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.pth"), Path.Combine("bundled", "deffy", "deffy.pth")); } }
+        private string VoiceBundledIndex { get { return VoiceFirstExisting(VoiceRoot, Path.Combine("voices", "deffy", "deffy.index"), Path.Combine("bundled", "deffy", "deffy.index")); } }
 
         // The designated starter voice is payload content, not user state.  It is
         // only a fallback for an unconfigured installation; a saved user model
@@ -617,8 +617,18 @@ namespace Fluxform
                 return "Voice addon.json does not identify a FLUXFORM voice add-on. Reinstall the optional voice add-on.";
             if (!addon.TryGetValue("layout", out layout) || !string.Equals(Convert.ToString(layout), "voxtrix-portable-v1", StringComparison.Ordinal))
                 return "This voice add-on uses an unsupported layout. Install the add-on built for FLUXFORM " + Version + ".";
-            if (!addon.TryGetValue("compatible_portal_version", out compatible) ||
-                !string.Equals(Convert.ToString(compatible), Version, StringComparison.OrdinalIgnoreCase))
+            // MODULATRIX changes servicing only. Allow the exact predecessor descriptor,
+            // never a version range or arbitrary add-on claiming the same protocol.
+            bool declared = addon.TryGetValue("compatible_portal_version", out compatible);
+            bool prior = false;
+            if (Version == "2.0.1" && declared && Convert.ToString(compatible) == "2.0.0")
+            {
+                try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
+                    "0D01FB91C8E2EA12B500F57F4C0C259EAAF642179506DFF604F2B2DA415598A5"); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if (!prior && (!declared || !string.Equals(Convert.ToString(compatible), Version, StringComparison.OrdinalIgnoreCase)))
                 return "This voice add-on is incompatible with FLUXFORM " + Version + ". Install the add-on released for the same application version.";
             return null;
         }

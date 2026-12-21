@@ -402,7 +402,9 @@ def build(args):
             },
         },
     }
-    if args.enable_bittorrent:
+    # Publish peer metadata for the serviced release. Transport and seeding
+    # consent remain independent settings, both disabled on new installations.
+    if args.enable_bittorrent or (args.version == "2.0.1" and not getattr(args,"http_only",False)):
         torrent_name, webseeds = common_torrent_webseed_layout(mirrors)
         torrent_components = {}
         for row in components:
@@ -437,7 +439,9 @@ def main():
                         help="select the optional voice component by default in interactive installs")
     parser.add_argument("--skip-content-verify", action="store_true",
                         help="trust input part hashes without re-hashing local payload files")
-    parser.add_argument("--enable-bittorrent", action="store_true",
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--http-only", action="store_true", help="omit peer metadata for an explicitly HTTP-only build")
+    transport.add_argument("--enable-bittorrent", action="store_true",
                         help="embed deterministic trackerless per-component BitTorrent v1 metadata")
     parser.add_argument("--torrent-piece-length", type=int, default=4 * 1024 * 1024,
                         help="BitTorrent piece length in bytes; tests may reduce it")

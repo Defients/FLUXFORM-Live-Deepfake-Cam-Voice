@@ -96,7 +96,7 @@ def check_static_sources():
         fail("complex network acquisition must not be implemented as an MSI custom action")
 
     boot = text(INSTALLER / "FluxformBootstrapper.cs")
-    for token in ["vcamT", "InstallVcam", "vcamT.Checked=true", 'ReadBytes(json,"vcam"', 'vcamT.Text="Virtual camera"']:
+    for token in ["vcamT", "InstallVcam", "option.Checked=true", 'vcamT.Checked=ba.Engine.StringVariables["InstallVcam"]!="off"', 'ba.Engine.StringVariables["InstallVcam"]=vcamT.Checked?"on":"off"' , 'ReadBytes(json,"vcam"', 'AddOption(p,vcamT,54,"Virtual camera"', "option.Text=title", "option.AccessibleDescription=detail"]:
         if token not in boot:
             fail("bootstrapper missing virtual-camera checkbox token " + token)
 
@@ -128,7 +128,7 @@ def check_static_sources():
         if token not in seeder:
             fail("Seeder.cs missing trust/lifecycle token " + token)
     bootstrapper = text(INSTALLER / "FluxformBootstrapper.cs")
-    for token in ["countdownTicks=30", "shareT.Checked=false", "TorrentSharing", "Continue sharing after FLUXFORM exits", "Start the sharing helper when I sign in to Windows", "FLUXFORM   /   SETUP", "RENDER STUDIO", "YOUR FORM", "awaits.", "T.Editorial", "T.Mono", "checkpoint-free", 'renderT.Checked=true', 'InstallRender"]=renderT.Checked?"on":"off"' , "SystemParametersInfo", "FluxformManifestUrl", "existingInstall"]:
+    for token in ["countdownTicks=30", "shareT.Checked=false", "TorrentSharing", "Continue sharing after FLUXFORM exits", "Start the sharing helper when I sign in to Windows", "FLUXFORM   /   SETUP", "RENDER STUDIO", "YOUR FORM", "awaits.", "T.Editorial", "T.Mono", "checkpoint-free",  'AddOption(p,renderT,638,"Render Studio"', 'AddOption(p,voiceT,346,"Voice conversion"', 'option.Checked=true' , 'InstallRender"]=renderT.Checked?"on":"off"' , "SystemParametersInfo", "FluxformManifestUrl", "existingInstall"]:
         if token not in bootstrapper:
             fail("custom Burn bootstrapper missing delayed default-off consent token " + token)
     if "Prepare-InitiatrixAssets.ps1" not in wix_build or "Fluxform.Initiatrix" not in wix_build or "installer-icon.ico" not in wix_build:

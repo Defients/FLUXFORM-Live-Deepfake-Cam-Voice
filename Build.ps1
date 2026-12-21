@@ -15,7 +15,7 @@ $assets = Join-Path $Destination 'assets'
 [IO.Directory]::CreateDirectory($chronotrix) | Out-Null
 [IO.Directory]::CreateDirectory($profiles) | Out-Null
 [IO.Directory]::CreateDirectory($assets) | Out-Null
-$names = @('Aesthetrix.cs', 'Assembly.cs', 'CleanOutput.cs', 'Dependencies.cs', 'DesignSystem.cs', 'Engine.cs', 'Identity.cs', 'IdentityWorkspace.cs', 'Materials.cs', 'Motion.cs', 'Portal.cs', 'Portable.cs', 'Primitives.cs', 'Profiles.cs', 'ProfilePanel.cs', 'Preferences.cs', 'Registry.cs', 'Settings.cs', 'ShmTransport.cs', 'Update.cs', 'Voxtrix.cs', 'VoiceAudit.cs', 'VoiceWorkspace.cs', 'VoiceWizard.cs', 'Studio.cs', 'Tempo.cs', 'TorrentSharing.cs', 'Validation.cs', 'OutputComposition.cs', 'VirtualCamera.cs', 'VirtualCameraHost.cs', 'WindowChrome.cs', 'WorkspaceSurfaces.cs', 'Spectrix.cs', 'SpectrixIntegration.cs', 'SpectrixAudit.cs', 'RefinementWorkspace.cs', 'MakeupWorkspace.cs', 'BlemishWorkspace.cs', 'Onboarding.cs', 'Prismatix.cs', 'Shell.cs', 'StudioSurface.cs', 'EditLook.cs', 'HybratrixWorkspace.cs', 'HybratrixCamera.cs', 'HybratrixAutotune.cs', 'Wardrobe.cs', 'VoiceStudio.cs', 'VocalResonance.cs', 'PrismatixTour.cs', 'Symmetrix.cs', 'SymmetrixCompare.cs', 'SymmetrixCompareUI.cs', 'SymmetrixUI.cs', 'SymmetrixWorkspace.cs', 'WizardChrome.cs')
+$names = @('Aesthetrix.cs', 'Assembly.cs', 'CleanOutput.cs', 'Dependencies.cs', 'DesignSystem.cs', 'Engine.cs', 'Identity.cs', 'IdentityWorkspace.cs', 'Materials.cs', 'Motion.cs', 'Portal.cs', 'Portable.cs', 'Primitives.cs', 'Profiles.cs', 'ProfilePanel.cs', 'Preferences.cs', 'Registry.cs', 'Settings.cs', 'ShmTransport.cs', 'Update.cs', 'Voxtrix.cs', 'VoiceAudit.cs', 'VoiceWorkspace.cs', 'VoiceWizard.cs', 'Studio.cs', 'Tempo.cs', 'TorrentSharing.cs', 'Components.cs', 'ComponentLayout.cs', 'Validation.cs', 'OutputComposition.cs', 'VirtualCamera.cs', 'VirtualCameraHost.cs', 'WindowChrome.cs', 'WorkspaceSurfaces.cs', 'Spectrix.cs', 'SpectrixIntegration.cs', 'SpectrixAudit.cs', 'RefinementWorkspace.cs', 'MakeupWorkspace.cs', 'BlemishWorkspace.cs', 'Onboarding.cs', 'Prismatix.cs', 'Shell.cs', 'StudioSurface.cs', 'EditLook.cs', 'HybratrixWorkspace.cs', 'HybratrixCamera.cs', 'HybratrixAutotune.cs', 'Wardrobe.cs', 'VoiceStudio.cs', 'VocalResonance.cs', 'PrismatixTour.cs', 'Symmetrix.cs', 'SymmetrixCompare.cs', 'SymmetrixCompareUI.cs', 'SymmetrixUI.cs', 'SymmetrixWorkspace.cs', 'WizardChrome.cs')
 $sources = $names | ForEach-Object { Join-Path $PSScriptRoot ('src\' + $_) }
 $sources += Join-Path $PSScriptRoot 'src\RenderWorkspace.cs'
 $manifest = Join-Path $PSScriptRoot 'src\Portal.manifest'
@@ -41,12 +41,20 @@ foreach ($worker in @('worker.py','media.py','transform.py','subjects.py','check
     $workerPath = Join-Path $PSScriptRoot "chronotrix\$worker"
     $options += "/resource:$workerPath,Render.$worker"
 }
-& $compiler @options @sources
-if ($LASTEXITCODE -ne 0) { throw 'PORTAL build failed.' }
-
 if ([string]::IsNullOrWhiteSpace($AcquisitionDestination)) { $AcquisitionDestination = Join-Path $PSScriptRoot 'dist\installer' }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'packaging\installer\Build-Acquisition.ps1') -Destination $acquisitionDestination
 if ($LASTEXITCODE -ne 0) { throw 'Update helper build failed.' }
+$pins = Join-Path $acquisitionDestination 'component-pins.json'
+$catalog = @{}
+$catalog['updater\FLUXFORM.Updater.exe'] = (Get-FileHash -LiteralPath (Join-Path $acquisitionDestination 'FLUXFORM.Acquisition.exe')).Hash
+foreach ($file in Get-ChildItem (Join-Path $acquisitionDestination 'sharing-runtime') -File) {
+    $catalog[$file.Name] = (Get-FileHash -LiteralPath $file.FullName).Hash
+}
+$catalog | ConvertTo-Json | Set-Content -LiteralPath $pins -Encoding UTF8
+$options += "/resource:$pins,ComponentPins"
+& $compiler @options @sources
+if ($LASTEXITCODE -ne 0) { throw 'PORTAL build failed.' }
+
 $updaterDir = Join-Path $Destination 'updater'
 [IO.Directory]::CreateDirectory($updaterDir) | Out-Null
 Copy-Item -LiteralPath (Join-Path $acquisitionDestination 'FLUXFORM.Acquisition.exe') -Destination (Join-Path $updaterDir 'FLUXFORM.Updater.exe') -Force

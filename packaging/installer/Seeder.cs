@@ -42,9 +42,19 @@ namespace Fluxform.Seeder
             }
         }
 
+        private static bool IsLoopbackFixture(string manifest)
+        {
+            var row=Json.Deserialize<Dictionary<string,object>>(File.ReadAllText(manifest));
+            foreach (Dictionary<string,object> mirror in (System.Collections.IEnumerable)row["mirrors"])
+                if (!new Uri(Convert.ToString(mirror["base_url"])).IsLoopback) return false;
+            return true;
+        }
+
         private static async Task<int> MainAsync(Options options)
         {
             stateRoot = Path.GetFullPath(options.StateRoot);
+            bool loopback = options.Mode == "seed" && !String.IsNullOrEmpty(options.InstallRoot) &&
+                File.Exists(options.ManifestPath) && IsLoopbackFixture(options.ManifestPath);
             Directory.CreateDirectory(stateRoot);
             logPath = Path.Combine(stateRoot, "seeder.log");
             Log("seeder starting mode=" + options.Mode);
@@ -71,6 +81,7 @@ namespace Fluxform.Seeder
             {
                 if (string.IsNullOrWhiteSpace(options.InstallRoot)) throw new ArgumentException("--install-root is required in seed mode");
                 var initial = SharingSettings.Load(options.InstallRoot);
+                if (File.Exists(StopPath(options)) && !options.Autostart) return 0;
                 if (!initial.Enabled || (options.Autostart && !initial.StartAtLogon))
                 {
                     Log("sharing is not enabled for this invocation; exiting");
@@ -79,6 +90,16 @@ namespace Fluxform.Seeder
                 }
             }
 
+            if (options.Mode == "seed")
+            {
+                string home = Path.GetFullPath(options.InstallRoot);
+                if (!String.Equals(Fluxform.ComponentLayout.UserState(home), stateRoot, StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(Path.GetFullPath(options.CacheRoot), Path.Combine(home,"download-cache"), StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(Path.GetFullPath(options.ManifestPath), Path.Combine(home,"acquisition-manifest.json"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("Invalid installed sharing paths.");
+                if (options.Autostart && File.Exists(StopPath(options))) File.Delete(StopPath(options));
+                options.DisableWebseeds = true;
+            }
             var manifest = TorrentManifest.Load(options.ManifestPath);
             var selected = string.IsNullOrWhiteSpace(options.Components)
                 ? new HashSet<string>(manifest.Components.Select(row => row.Id), StringComparer.OrdinalIgnoreCase)
@@ -94,12 +115,12 @@ namespace Fluxform.Seeder
             {
                 AllowPortForwarding = false,
                 AllowLocalPeerDiscovery = false,
-                AutoSaveLoadDhtCache = true,
+                AutoSaveLoadDhtCache = !loopback,
                 AutoSaveLoadFastResume = true,
                 AutoSaveLoadMagnetLinkMetadata = true,
                 CacheDirectory = Path.Combine(stateRoot, "engine-cache"),
-                DhtEndPoint = listen ? new IPEndPoint(IPAddress.Any, 0) : null,
-                ListenEndPoints = listen ? new Dictionary<string, IPEndPoint> { { "ipv4", new IPEndPoint(IPAddress.Any, port) } } : new Dictionary<string, IPEndPoint>(),
+                DhtEndPoint = listen && !loopback ? new IPEndPoint(IPAddress.Any, 0) : null,
+                ListenEndPoints = listen ? new Dictionary<string, IPEndPoint> { { "ipv4", new IPEndPoint(loopback ? IPAddress.Loopback : IPAddress.Any, port) } } : new Dictionary<string, IPEndPoint>(),
                 MaximumConnections = 100,
                 MaximumOpenFiles = 64,
                 MaximumUploadRate = 0,
@@ -116,6 +137,23 @@ namespace Fluxform.Seeder
                 foreach (var component in manifest.Components)
                 {
                     if (!selected.Contains(component.Id)) continue;
+                    if (options.Mode == "seed")
+                    {
+                        if (component.Id != "core" && component.Id != "voice" && component.Id != "vcam") continue;
+                        bool complete = component.Parts.Count > 0;
+                        WriteStatus(options, "checking cache", managers, port, 0, null);
+                        foreach (var part in component.Parts)
+                        {
+                            if (!System.Text.RegularExpressions.Regex.IsMatch(part.Name, @"\AFLUXFORM-[a-zA-Z0-9-]+\.zip(\.part[0-9]+)?\z"))
+                                throw new InvalidDataException("Invalid release file name.");
+                            var info = new FileInfo(Path.Combine(cacheRoot,part.Name));
+                            if (!info.Exists || info.Length != part.Bytes || (info.Attributes & FileAttributes.ReparsePoint) != 0 ||
+                                !String.Equals(Fluxform.ComponentLayout.Digest(info.FullName),part.Hash,StringComparison.OrdinalIgnoreCase))
+                            { complete = false; break; }
+                            if (File.Exists(StopPath(options)) || !SharingSettings.Load(options.InstallRoot).Enabled) return 0;
+                        }
+                        if (!complete) continue;
+                    }
                     string torrentPath = Path.Combine(stateRoot, component.Id + ".torrent");
                     byte[] metadata = Convert.FromBase64String(component.TorrentBase64);
                     if (!StringComparer.OrdinalIgnoreCase.Equals(Sha256Bytes(metadata), component.TorrentSha256))
@@ -126,11 +164,11 @@ namespace Fluxform.Seeder
                     if (options.DisableWebseeds) torrent.HttpSeeds.Clear();
                     var torrentSettings = new TorrentSettingsBuilder
                     {
-                        AllowDht = listen,
-                        AllowPeerExchange = true,
+                        AllowDht = listen && !loopback,
+                        AllowPeerExchange = !loopback,
                         CreateContainingDirectory = false,
                         MaximumConnections = 60,
-                        MaximumUploadRate = 0,
+                        MaximumUploadRate = listen ? checked(SharingSettings.Load(options.InstallRoot).UploadLimitKiBps * 1024) : 0,
                         UploadSlots = 8
                     }.ToSettings();
                     var manager = await engine.AddAsync(torrent, cacheRoot, torrentSettings).ConfigureAwait(false);
@@ -141,7 +179,13 @@ namespace Fluxform.Seeder
                     }
                     managers.Add(manager);
                 }
+                if (managers.Count == 0 && listen)
+                {
+                    WriteStatus(options,"no verified cache",managers,port,0,null);
+                    return 0;
+                }
                 if (managers.Count == 0) throw new ArgumentException("no selected components have torrent metadata");
+                if (listen && (File.Exists(StopPath(options)) || !SharingSettings.Load(options.InstallRoot).Enabled)) return 0;
                 foreach (var manager in managers) await manager.StartAsync().ConfigureAwait(false);
 
                 long uploadedBase = 0;
@@ -158,12 +202,12 @@ namespace Fluxform.Seeder
                     WriteStatus(options, state, managers, port, uploadedBase, null);
                     if (options.Mode == "acquire" && managers.TrueForAll(m => m.Complete)) break;
 
-                    if (options.Mode == "seed" && File.Exists(StopPath(options))) throw new OperationCanceledException("stop requested");
+                    if (options.Mode == "seed" && File.Exists(StopPath(options))) break;
                     if (options.Mode == "seed")
                     {
                         var settings = SharingSettings.Load(options.InstallRoot);
-                        if (!settings.Enabled) throw new OperationCanceledException("sharing disabled");
-                        if (options.ParentPid > 0 && !settings.ContinueAfterExit && !ProcessAlive(options.ParentPid)) throw new OperationCanceledException("parent exited");
+                        if (!settings.Enabled) break;
+                        if (options.ParentPid > 0 && !settings.ContinueAfterExit && !ProcessAlive(options.ParentPid)) break;
                         int rate = settings.UploadLimitKiBps <= 0 ? 0 : settings.UploadLimitKiBps * 1024;
                         foreach (var manager in managers)
                         {
@@ -228,10 +272,12 @@ namespace Fluxform.Seeder
                     { "components", components }, { "error", error }
                 };
                 string path = Path.Combine(stateRoot, "status.json");
-                string temp = path + ".tmp";
-                File.WriteAllText(temp, Json.Serialize(row) + "\n", new UTF8Encoding(false));
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(temp, path);
+                // Status is transient telemetry. A reader must tolerate an incomplete sample.
+                using (var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(Json.Serialize(row)+"\n");
+                    output.Write(bytes,0,bytes.Length);
+                }
                 File.WriteAllText(Path.Combine(stateRoot, "seeder.pid"), Process.GetCurrentProcess().Id.ToString(), Encoding.ASCII);
                 Console.Out.WriteLine(Json.Serialize(row));
                 Console.Out.Flush();
@@ -320,23 +366,25 @@ namespace Fluxform.Seeder
             public static SharingSettings Load(string installRoot)
             {
                 var result = new SharingSettings();
-                string path = Path.Combine(installRoot, "app", "settings", "torrent-sharing.json");
+                string path = Path.Combine(Fluxform.ComponentLayout.UserState(installRoot), "torrent-sharing.json");
                 if (!File.Exists(path)) return result;
                 try
                 {
                     var row = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(path, Encoding.UTF8));
                     object value;
-                    if (row.TryGetValue("enabled", out value)) result.Enabled = Convert.ToBoolean(value);
+                    if (!row.TryGetValue("consent_version",out value) || !Object.Equals(value,"sharing-v1")) return result;
+                    if (row.TryGetValue("enabled", out value)) result.Enabled = true.Equals(value);
                     if (row.TryGetValue("continue_after_exit", out value)) result.ContinueAfterExit = Convert.ToBoolean(value);
                     if (row.TryGetValue("start_at_logon", out value)) result.StartAtLogon = Convert.ToBoolean(value);
                     if (row.TryGetValue("upload_limit_kibps", out value)) result.UploadLimitKiBps = Convert.ToInt32(value);
+                    if (result.UploadLimitKiBps<0 || result.UploadLimitKiBps>1048576) return new SharingSettings();
                 }
                 catch { return new SharingSettings(); }
                 return result;
             }
         }
 
-        private sealed class TorrentPart { public string Name; public long Bytes; }
+        private sealed class TorrentPart { public string Name, Hash; public long Bytes; }
         private sealed class TorrentComponent
         {
             public string Id, TorrentBase64, TorrentSha256;
@@ -369,7 +417,7 @@ namespace Fluxform.Seeder
                     TorrentComponent component;
                     if (!rows.TryGetValue(id, out component)) continue;
                     foreach (Dictionary<string, object> part in (System.Collections.IEnumerable)crow["parts"])
-                        component.Parts.Add(new TorrentPart { Name = Convert.ToString(part["name"]), Bytes = Convert.ToInt64(part["bytes"]) });
+                        component.Parts.Add(new TorrentPart { Hash = Convert.ToString(part["sha256"]), Name = Convert.ToString(part["name"]), Bytes = Convert.ToInt64(part["bytes"]) });
                     result.Components.Add(component);
                 }
                 return result;

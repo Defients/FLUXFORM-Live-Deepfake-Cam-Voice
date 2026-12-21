@@ -40,7 +40,7 @@ namespace Fluxform
         private NoticeToast notice;
         private Label inspectorHeading;
 
-        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Interface", "Sharing", "Help", "About" };
+        private static readonly string[] SettingsSections = { "Camera", "Clean output", "Performance", "Interface", "Components", "Sharing", "Help", "About" };
 
         private sealed class WorkspaceItem
         {
@@ -319,16 +319,17 @@ namespace Fluxform
                 BackColor = Prism.Panel };
             var icons = new Dictionary<string, FluxIcon> {
                 { "Camera", FluxIcon.Camera }, { "Clean output", FluxIcon.Output },
-                { "Performance", FluxIcon.Performance }, { "Interface", FluxIcon.Settings }, { "Sharing", FluxIcon.Settings }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
+                { "Performance", FluxIcon.Performance }, { "Interface", FluxIcon.Settings }, { "Components", FluxIcon.Settings }, { "Sharing", FluxIcon.Settings }, { "Help", FluxIcon.Help }, { "About", FluxIcon.Info } };
             var iconTints = new Dictionary<string, Color> {
                 { "Camera", Color.FromArgb(116, 175, 184) }, { "Clean output", Color.FromArgb(161, 147, 198) },
-                { "Performance", Color.FromArgb(199, 160, 103) }, { "Interface", Ui.Gold }, { "Sharing", Color.FromArgb(116, 169, 139) },
+                { "Performance", Color.FromArgb(199, 160, 103) }, { "Interface", Ui.Gold }, { "Components", Ui.Gold }, { "Sharing", Color.FromArgb(116, 169, 139) },
                 { "Help", Color.FromArgb(126, 153, 197) }, { "About", Color.FromArgb(184, 137, 158) } };
             var descriptions = new Dictionary<string, string> {
                 { "Camera", "Camera details: backend, advertised formats, requested and negotiated mode, discovery" },
                 { "Clean output", "Clean output window, output policy and preview display options" },
                 { "Performance", "Performance profile, capture preset, scheduler and live telemetry" },
                 { "Interface", "Motion, layout and first-use guidance" },
+                { "Components", "Install, check and manage optional features" },
                 { "Sharing", "Peer-assisted release distribution, cache, helper lifecycle and upload controls" },
                 { "Help", "First-run guide, feature tour, demo, troubleshooting" },
                 { "About", "Version, runtime, model dependencies, diagnostics and licenses" } };
@@ -372,6 +373,7 @@ namespace Fluxform
                 case "Clean output": return "Output";
                 case "Interface": return "Interface";
                 case "Performance": return "Performance";
+                case "Components": return "Components";
                 case "Sharing": return "Sharing";
                 case "Help": return "Help";
                 default: return "About";
@@ -947,6 +949,7 @@ namespace Fluxform
                 case "Output": destination = DestSettings; settingsSection = "Clean output"; break;
                 case "Interface": destination = DestSettings; settingsSection = "Interface"; break;
                 case "Performance": destination = DestSettings; settingsSection = "Performance"; break;
+                case "Components": destination = DestSettings; settingsSection = "Components"; break;
                 case "Sharing": destination = DestSettings; settingsSection = "Sharing"; break;
                 case "Help": destination = DestSettings; settingsSection = "Help"; break;
                 default: destination = DestSettings; page = "Settings"; break;
@@ -1006,6 +1009,7 @@ namespace Fluxform
                 case "Capture": DrawCamera(); break;
                 case "Interface": DrawInterfaceSettings(); break;
                 case "Performance": DrawPerformance(); break;
+                case "Components": DrawComponents(); break;
                 case "Sharing": DrawSharing(); break;
                 case "Output": DrawOutput(); break;
                 case "Settings": DrawSettingsWorkspace(requested); break;

@@ -10,13 +10,13 @@ Unicode true
 !endif
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "2.0.0"
+  !define PRODUCT_VERSION "2.0.1"
 !endif
 !ifndef INSTALLER_VERSION
-  !define INSTALLER_VERSION "2.0.0.65535"
+  !define INSTALLER_VERSION "2.0.1.65535"
 !endif
 !ifndef MANIFEST_URL
-  !define MANIFEST_URL "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0/fluxform-acquisition-manifest.json"
+  !define MANIFEST_URL "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.1/fluxform-acquisition-manifest.json"
 !endif
 !ifndef ACQUISITION_EXE
   !define ACQUISITION_EXE "..\..\dist\installer\FLUXFORM.Acquisition.exe"

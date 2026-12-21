@@ -31,6 +31,9 @@ namespace Fluxform.Acquisition
             ServicePointManager.SecurityProtocol = ServicePointManager.SecurityProtocol | (SecurityProtocolType)3072;
             ServicePointManager.DefaultConnectionLimit = 8;
 
+            if (args.Length > 0 && args[0] == "--service-component")
+                return AcquisitionEngine.ServiceMain(args);
+
             InstallOptions options;
             try
             {
@@ -238,6 +241,7 @@ namespace Fluxform.Acquisition
         public string InstallRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "FLUXFORM");
         public string TargetAppRoot;
         public int WaitForExitPid;
+        public bool PreserveComponents;
         public bool SkipRegistration;
         public bool SkipDriverRegistration;
         public string ResultJson;
@@ -286,6 +290,7 @@ namespace Fluxform.Acquisition
                         if (!int.TryParse(value, out result.WaitForExitPid) || result.WaitForExitPid <= 0)
                             throw new ArgumentException("--wait-for-exit-pid must be a positive process id");
                         break;
+                    case "--preserve-components": result.PreserveComponents = true; break;
                     case "--skip-registration": result.SkipRegistration = true; break;
                     case "--skip-driver-registration": result.SkipDriverRegistration = true; break;
                     case "--result-json": result.ResultJson = RequiredValue(args, ref index, arg); break;
@@ -891,7 +896,7 @@ namespace Fluxform.Acquisition
         }
     }
 
-    internal sealed class AcquisitionEngine
+    internal sealed partial class AcquisitionEngine
     {
         private readonly CancellationFlag cancellation;
         private readonly List<string> completedComponents = new List<string>();
@@ -929,6 +934,17 @@ namespace Fluxform.Acquisition
         public void Install(AcquisitionManifest manifest, InstallOptions options)
         {
             ValidateInstallRoot(options.InstallRoot);
+            Directory.CreateDirectory(options.InstallRoot);
+            using (MaintenanceLock(options.InstallRoot))
+            {
+                RecoverComponent(options.InstallRoot);
+                InstallLocked(manifest, options);
+            }
+        }
+
+        private void InstallLocked(AcquisitionManifest manifest, InstallOptions options)
+        {
+            ValidateInstallRoot(options.InstallRoot);
             string targetAppRoot = TargetApp(options);
             ValidateInstallRoot(targetAppRoot);
             if (!StringComparer.OrdinalIgnoreCase.Equals(manifest.ArchiveRoot, "FLUXFORM/"))
@@ -942,10 +958,11 @@ namespace Fluxform.Acquisition
             StopSharingHelper(options.InstallRoot);
             WaitForOwningProcess(options.WaitForExitPid);
             var sharing = TorrentSharingState.Resolve(options.InstallRoot, options);
-            bool useTorrent = options.TorrentTransportPolicy == "on" || (options.TorrentTransportPolicy == "" && sharing.Enabled);
+            bool useTorrent = options.TorrentTransportPolicy == "on";
             if (options.TorrentTransportPolicy == "off") useTorrent = false;
             WriteLog("BitTorrent transport policy: " + (useTorrent ? "enabled" : "disabled") + "; post-install seeding: " + (sharing.Enabled ? "enabled" : "disabled"));
 
+            if (options.PreserveComponents) RestoreSelection(options, targetAppRoot);
             var selected = manifest.SelectedComponents(options);
             long compressedTotal = 0;
             long uncompressedTotal = 0;
@@ -1037,10 +1054,10 @@ namespace Fluxform.Acquisition
                 GrantUserStateAccess(targetApp);
                 if (!options.SkipRegistration)
                 {
-                    CopySharingRuntime(options.InstallRoot);
+                    if (!SharingRemoved(options.InstallRoot)) CopySharingRuntime(options.InstallRoot);
                     PersistAcquisitionManifest(manifest, options.InstallRoot);
                     sharing.Save(options.InstallRoot);
-                    SyncSharingFirewallRule(options.InstallRoot, sharing.Enabled);
+                    if (!sharing.Enabled) SyncSharingFirewallRule(options.InstallRoot, false);
                     TryDeleteFile(Path.Combine(torrentStateRoot, "stop.request"));
                     WriteInstallState(manifest, selected, options);
                     InstallStandaloneAcquisitionCopy(options.InstallRoot);
@@ -1088,8 +1105,20 @@ namespace Fluxform.Acquisition
         public void Uninstall(InstallOptions options)
         {
             ValidateInstallRoot(options.InstallRoot);
+            Directory.CreateDirectory(options.InstallRoot);
+            using (MaintenanceLock(options.InstallRoot))
+            {
+                RecoverComponent(options.InstallRoot);
+                UninstallLocked(options);
+            }
+        }
+
+        private void UninstallLocked(InstallOptions options)
+        {
+            ValidateInstallRoot(options.InstallRoot);
             logPath = string.IsNullOrWhiteSpace(options.LogPath) ? Path.Combine(options.InstallRoot, "uninstall.log") : options.LogPath;
             WriteLog("FLUXFORM uninstall started");
+            StopSharingHelper(options.InstallRoot);
             string app = Path.Combine(options.InstallRoot, "app");
             if (Directory.Exists(app))
             {
@@ -1110,13 +1139,14 @@ namespace Fluxform.Acquisition
                 }
             }
 
-            StopSharingHelper(options.InstallRoot);
             SyncSharingFirewallRule(options.InstallRoot, false);
             try
             {
                 using (var runKey = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true))
                 {
-                    if (runKey != null) runKey.DeleteValue("FLUXFORM Sharing", false);
+                    if (runKey != null && Convert.ToString(runKey.GetValue("FLUXFORM Sharing")).StartsWith(
+                        "\"" + Path.Combine(options.InstallRoot,"sharing-runtime","FLUXFORM.Seeder.exe") + "\"",StringComparison.OrdinalIgnoreCase))
+                        runKey.DeleteValue("FLUXFORM Sharing", false);
                 }
             }
             catch (IOException) { }
@@ -1278,7 +1308,7 @@ namespace Fluxform.Acquisition
             // uninstall and whenever sharing resolves to disabled.
             const string ruleName = "FLUXFORM Sharing";
             string seeder = Path.Combine(installRoot, "sharing-runtime", "FLUXFORM.Seeder.exe");
-            try { RunNetsh("advfirewall firewall delete rule name=\"" + ruleName + "\""); }
+            try { RunNetsh("advfirewall firewall delete rule name=\"" + ruleName + "\" program=\"" + seeder + "\""); }
             catch (Exception error) { WriteLog("Could not remove stale sharing firewall rule: " + error.Message); }
             if (!enabled || !File.Exists(seeder)) return;
             try
@@ -1293,7 +1323,7 @@ namespace Fluxform.Acquisition
         {
             var start = new ProcessStartInfo
             {
-                FileName = "netsh.exe",
+                FileName = Path.Combine(Environment.SystemDirectory,"netsh.exe"),
                 Arguments = arguments,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -1322,33 +1352,30 @@ namespace Fluxform.Acquisition
 
         private void StopSharingHelper(string installRoot)
         {
-            string state = Path.Combine(installRoot, "torrent-state");
-            string pidFile = Path.Combine(state, "seeder.pid");
-            try
+            string expected=Path.Combine(installRoot,"sharing-runtime","FLUXFORM.Seeder.exe");
+            foreach (var process in Process.GetProcessesByName("FLUXFORM.Seeder"))
+            using (process)
             {
-                Directory.CreateDirectory(state);
-                File.WriteAllText(Path.Combine(state, "stop.request"), DateTime.UtcNow.ToString("o"), Encoding.ASCII);
-                if (!File.Exists(pidFile)) return;
-                int pid;
-                if (!int.TryParse(File.ReadAllText(pidFile), out pid)) return;
-                try
-                {
-                    var process = Process.GetProcessById(pid);
-                    if (!process.WaitForExit(5000))
+                try {
+                    if (!String.Equals(process.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase)) continue;
+                    foreach (string path in new[] { Path.Combine(installRoot,"torrent-state"), ComponentLayout.UserState(installRoot) })
                     {
-                        process.Kill();
-                        process.WaitForExit(5000);
+                        if (!Directory.Exists(path) || (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0) continue;
+                        if (IsAdministrator() && path==ComponentLayout.UserState(installRoot)) continue;
+                        File.WriteAllText(Path.Combine(path,"stop.request"), DateTime.UtcNow.ToString("o"),Encoding.ASCII);
                     }
-                }
-                catch (ArgumentException) { }
-                catch (InvalidOperationException) { }
+                    if (!process.WaitForExit(5000))
+                        throw new IOException("Stop sharing in FLUXFORM before servicing this installation.");
+                } catch (InvalidOperationException) { /* exited during inspection */ }
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
         }
 
-        private void DownloadPart(List<Mirror> mirrors, ReleasePart part, string destination, long downloadBase, long downloadTotal)
+        private void DownloadPart(List<Mirror> mirrors, ReleasePart part, string destination, long downloadBase, long downloadTotal, bool trustCompletedLength = false)
         {
+            if (trustCompletedLength && File.Exists(destination) && new FileInfo(destination).Length == part.Bytes) {
+                WriteLog("Using cached " + part.Name + " pending payload-level verification");
+                return;
+            }
             if (VerifyCompletedPart(part, destination)) return;
             string temporary = destination + ".downloading";
             Exception lastError = null;
@@ -1571,7 +1598,8 @@ namespace Fluxform.Acquisition
                     }
                     string relative = normalized.Substring(componentArchiveRoot(component).Length);
                     if (string.IsNullOrEmpty(relative)) continue;
-                    string destination = SafeDestination(stagingApp, relative);
+                    if (component.UncompressedBytes > 0 && entry.Length > component.UncompressedBytes - extractedBytes) throw new InvalidDataException("Archive exceeds declared expanded size.");
+                    string destination = SafeDestination(stagingApp, relative.TrimEnd('/'));
                     if (normalized.EndsWith("/", StringComparison.Ordinal))
                     {
                         Directory.CreateDirectory(destination);
@@ -1624,7 +1652,8 @@ namespace Fluxform.Acquisition
             string[] pieces = normalized.Split('/');
             foreach (string piece in pieces)
             {
-                if (string.IsNullOrEmpty(piece) || piece == "." || piece == "..")
+                if (string.IsNullOrEmpty(piece) || piece == "." || piece == ".." || piece.EndsWith(".", StringComparison.Ordinal) ||
+                    piece.EndsWith(" ", StringComparison.Ordinal) || piece.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
                     throw new InvalidDataException("Unsafe archive path: " + relative);
             }
             string combined = Path.GetFullPath(Path.Combine(root, normalized.Replace('/', Path.DirectorySeparatorChar)));
@@ -1925,6 +1954,8 @@ namespace Fluxform.Acquisition
             {
                 { "schema_version", 1 },
                 { "kind", "fluxform-install-state" },
+                { "render_installed", File.Exists(Path.Combine(TargetApp(options),"chronotrix","managed.version")) },
+                { "sharing_installed", File.Exists(Path.Combine(options.InstallRoot,"sharing-runtime","FLUXFORM.Seeder.exe")) },
                 { "installed_utc", DateTime.UtcNow.ToString("o") },
                 { "product_version", manifest.Version },
                 { "build_id", manifest.BuildId },
@@ -1933,11 +1964,16 @@ namespace Fluxform.Acquisition
                 { "components", rows }
             };
             string path = Path.Combine(options.InstallRoot, "install-state.json");
-            string temporary = path + ".tmp";
             var serializer = new JavaScriptSerializer();
-            File.WriteAllText(temporary, serializer.Serialize(state) + Environment.NewLine, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(temporary, path);
+            if (File.Exists(path)) {
+                var prior=serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(path));
+                foreach (var item in prior)
+                    if (!state.ContainsKey(item.Key) && !item.Key.EndsWith("_ownership",StringComparison.Ordinal) &&
+                        !item.Key.EndsWith("_removed",StringComparison.Ordinal) && !item.Key.EndsWith("_installed",StringComparison.Ordinal))
+                        state[item.Key]=item.Value;
+                state["sharing_removed"]=SharingRemoved(options.InstallRoot);
+            }
+            ComponentLayout.Atomic(path,serializer.Serialize(state)+Environment.NewLine);
 
             var stateRoot = IsAdministrator() ? Registry.LocalMachine : Registry.CurrentUser;
             if (!TryWriteInstallStateValues(stateRoot, options.InstallRoot, manifest.Version))

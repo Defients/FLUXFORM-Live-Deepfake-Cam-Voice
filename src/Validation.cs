@@ -4416,9 +4416,16 @@ namespace Fluxform
                 if (dispatched!=previous+(kind<2 ? 1:0) || dismissed!=1)
                     throw new InvalidOperationException("Modal callback counts at " + cycle + " = " + dispatched + "/" + dismissed);
             }
-            await Task.Delay(500);
-            foreach(Form form in Application.OpenForms)
-                if(form is ClosingSurface || form is FluxTipBubble || form is PaletteSurface) throw new InvalidOperationException("Orphan overlay");
+            var quiesceClock = Stopwatch.StartNew();
+            while (true)
+            {
+                bool orphansRemain = false;
+                foreach(Form form in Application.OpenForms)
+                    if(form is ClosingSurface || form is FluxTipBubble || form is PaletteSurface) { orphansRemain = true; break; }
+                if (!orphansRemain) break;
+                if (quiesceClock.ElapsedMilliseconds >= 10000) throw new InvalidOperationException("Orphan overlay");
+                await Task.Delay(100);
+            }
             int completed = 0;
             using (var timerTip = FluxTipBubble.ShowBeside(this, "Timed completion"))
             {

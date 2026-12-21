@@ -45,12 +45,23 @@ foreach ($worker in @('worker.py','media.py','transform.py','subjects.py','check
     $workerPath = Join-Path $root "chronotrix\$worker"
     $common += "/resource:$workerPath,Render.$worker"
 }
+$layout = Join-Path $root 'src\ComponentLayout.cs'
+$maintenance = Join-Path $PSScriptRoot 'Maintenance.cs'
+$runtime = Join-Path $Destination 'sharing-runtime'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Build-TorrentRuntime.ps1') -OutDir $runtime
+if ($LASTEXITCODE -ne 0) { throw 'Sharing runtime build failed.' }
+foreach ($file in Get-ChildItem -LiteralPath $runtime -Recurse -File) {
+    $relative = $file.FullName.Substring($runtime.Length+1).Replace('\','/')
+    if ($relative -match '^(FLUXFORM\.Seeder\.exe|[^/]+\.dll|licenses/[^/]+)$') {
+        $common += "/resource:$($file.FullName),Sharing/$relative"
+    }
+}
 $interactive = Join-Path $Destination 'FLUXFORM.Acquisition.exe'
 $console = Join-Path $Destination 'FLUXFORM.Acquisition.Console.exe'
 try {
-    & $compiler @common '/target:winexe' "/out:$interactive" $generated $source $delivery
+    & $compiler @common '/target:winexe' "/out:$interactive" $generated $source $delivery $layout $maintenance
     if ($LASTEXITCODE -ne 0) { throw 'FLUXFORM.Acquisition.exe build failed.' }
-    & $compiler @common '/target:exe' '/define:CONSOLE' "/out:$console" $generated $source $delivery
+    & $compiler @common '/target:exe' '/define:CONSOLE' "/out:$console" $generated $source $delivery $layout $maintenance
     if ($LASTEXITCODE -ne 0) { throw 'FLUXFORM.Acquisition.Console.exe build failed.' }
 }
 finally {

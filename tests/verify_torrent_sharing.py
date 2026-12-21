@@ -108,7 +108,7 @@ def validate_torrent_metadata(manifest_path, rebuilt_path):
         if b"announce" in decoded or b"announce-list" in decoded or b"creation date" in decoded:
             raise AssertionError("tracker or nondeterministic timestamp present")
         name = decoded[b"info"][b"name"]
-        if name != b"release":
+        if name != data["mirrors"][0]["base_url"].rstrip("/").split("/")[-1].encode():
             raise AssertionError("torrent name is not the common release leaf")
         files = decoded[b"info"][b"files"]
         expected = [(part["name"].encode(), part["bytes"]) for part in expected_components[component_id]["parts"]]
@@ -121,9 +121,13 @@ def validate_torrent_metadata(manifest_path, rebuilt_path):
                 raise AssertionError("unsafe torrent path")
         urls = decoded.get(b"url-list")
         mirror_bases = [mirror["base_url"].encode() for mirror in data["mirrors"]]
-        if not urls or sorted(urls) != sorted(base[:-len(b"release/")] for base in mirror_bases):
+        expected_urls = [base + expected[0][0] if len(expected)==1 else base[:-len(name)-1] for base in mirror_bases]
+        if not urls or sorted(urls) != sorted(expected_urls):
             raise AssertionError("web seeds are not parent release URLs")
-        piece_count = (sum(length for _, length in expected) + 32767) // 32768
+        piece_length = int(bt["piece_length"])
+        if decoded[b"info"][b"piece length"] != piece_length:
+            raise AssertionError("torrent piece length mismatch")
+        piece_count = (sum(length for _, length in expected) + piece_length - 1) // piece_length
         if len(decoded[b"info"][b"pieces"]) != piece_count * 20:
             raise AssertionError("torrent piece hash count mismatch")
     # Rebuilding the unchanged input must produce byte-identical embedded torrents.
@@ -141,8 +145,13 @@ def acquisition_install(exe, manifest_url, install, extra):
     return va.run_command(cmd)
 
 
+def user_state(install):
+    key = hashlib.sha256(str(install.resolve()).upper().encode()).hexdigest()[:24].upper()
+    return Path(os.environ["LOCALAPPDATA"]) / "FLUXFORM" / "Sharing" / key
+
+
 def write_settings(install, enabled=True, continue_after_exit=False, logon=False, rate=0):
-    settings = install / "app" / "settings"
+    settings = user_state(install)
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "torrent-sharing.json").write_text(json.dumps({
         "schema_version": 1, "kind": "fluxform-torrent-sharing-settings",
@@ -166,6 +175,12 @@ def main():
     if work.exists():
         shutil.rmtree(str(work))
     work.mkdir(parents=True)
+    # The seeder keys its machine-local state (including stop.requests) by install
+    # path under LOCALAPPDATA; a prior run's residue must not leak into this run.
+    for fixture_install in (work / "install-sharing", work / "install-default-off", work / "seed-install"):
+        stale = user_state(fixture_install)
+        if stale.exists():
+            shutil.rmtree(str(stale))
     payload, _, _ = va.make_fixture(work)
     server = ThreadingHTTPServer(("127.0.0.1", 0), va.RangeFixtureHandler)
     server.fixture_dir = payload
@@ -232,15 +247,15 @@ def main():
         check("unspecified quiet install defaults off and cleans cache")
 
         # Direct peer proof: a complete seeder serves an empty client whose web seeds are disabled.
-        seed_cache = work / "seed-cache"
-        seed_state = work / "seed-state"
-        seed_cache.mkdir(); seed_state.mkdir()
+        seed_install = work / "seed-install"
+        seed_cache = seed_install / "download-cache"
+        seed_state = user_state(seed_install)
+        seed_cache.mkdir(parents=True)
+        shutil.copyfile(install / "acquisition-manifest.json", seed_install / "acquisition-manifest.json")
         for part in (install / "download-cache").glob("*.part*"):
             shutil.copy2(str(part), str(seed_cache / part.name))
-        seed_install = work / "seed-install"
-        (seed_install / "app" / "settings").mkdir(parents=True)
         write_settings(seed_install, True, True, False, 0)
-        seed_cmd = [str(args.seeder), "--mode", "seed", "--manifest", str(install / "acquisition-manifest.json"),
+        seed_cmd = [str(args.seeder), "--mode", "seed", "--manifest", str(seed_install / "acquisition-manifest.json"),
                     "--cache", str(seed_cache), "--state", str(seed_state), "--install-root", str(seed_install)]
         seed = subprocess.Popen(seed_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd=str(args.seeder.parent))
         children.append(seed)

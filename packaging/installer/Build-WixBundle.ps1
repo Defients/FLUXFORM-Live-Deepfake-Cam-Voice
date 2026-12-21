@@ -26,8 +26,6 @@ if ($uri.Scheme -ne 'https' -and $uri.Scheme -ne 'file' -and -not $loopback) { t
 
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Build-Acquisition.ps1') -Destination $Destination
 if ($LASTEXITCODE -ne 0) { throw 'Acquisition engine build failed.' }
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Build-TorrentRuntime.ps1') -OutDir (Join-Path $Destination 'sharing-runtime')
-if ($LASTEXITCODE -ne 0) { throw 'Torrent runtime build failed.' }
 $acquisition = Join-Path $Destination 'FLUXFORM.Acquisition.exe'
 $seederRuntime = Join-Path $Destination 'sharing-runtime'
 

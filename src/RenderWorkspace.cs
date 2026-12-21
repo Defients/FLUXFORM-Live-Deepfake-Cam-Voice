@@ -124,8 +124,11 @@ namespace Fluxform
         private async void InstallRenderRuntime()
         {
             if (renderBusy || renderInstalling || renderActiveId != null) return;
-            if (MessageBox.Show(this, "Download about 53 MiB from Python.org and PyPI for this Windows account? Includes Python, PyAV with FFmpeg and NumPy. Optional AI models are separate. Your projects and videos stay local.",
-                "Render Studio setup", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
+            if (FluxDialog.Show(this,"Render Studio setup","Download about 53 MiB from Python.org and PyPI for this Windows account?",
+                "Includes Python, PyAV with FFmpeg and NumPy. Optional AI models are separate. Your projects and videos stay local.",
+                FluxIcon.Info,
+                new FluxDialog.ActionSpec { Text="Download", Kind=FluxButtonKind.Primary, Default=true },
+                new FluxDialog.ActionSpec { Text="Cancel", Kind=FluxButtonKind.Ghost, Cancel=true }) != 0) return;
 
             string home = RenderUserBase;
             string stage = Path.Combine(home, "stage-" + Guid.NewGuid().ToString("N"));

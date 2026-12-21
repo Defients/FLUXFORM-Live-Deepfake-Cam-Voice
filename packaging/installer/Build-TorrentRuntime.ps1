@@ -87,7 +87,7 @@ foreach ($reference in $references) {
 foreach ($dll in Get-ChildItem $outDir -Filter *.dll) { $refArgs += "/reference:$($dll.FullName)" }
 $outExe = Join-Path $outDir "FLUXFORM.Seeder.exe"
 $source = Join-Path $root "packaging\installer\Seeder.cs"
-& $csc /nologo /target:exe /platform:anycpu /optimize+ /nostdlib /out:$outExe @refArgs $source
+& $csc /nologo /deterministic /target:exe /platform:anycpu /optimize+ /nostdlib /out:$outExe @refArgs $source (Join-Path $root 'src\ComponentLayout.cs')
 if ($LASTEXITCODE -ne 0) { throw "FLUXFORM.Seeder compilation failed" }
 & $outExe --help | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "FLUXFORM.Seeder smoke test failed" }

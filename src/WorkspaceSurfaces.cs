@@ -744,6 +744,23 @@ namespace Fluxform
 
         private void DrawSettingsSurface()
         {
+            if (page == "Components")
+            {
+                if (runtimeSummary == null || runtimeSummary.IsDisposed)
+                {
+                    settingsSummaryPage = page;
+                    SurfaceHeading("Optional components", "Manage what is installed and what runs on this PC.");
+                    settingsMode = SurfaceCard("Installation", "", Ui.Gold);
+                    runtimeSummary = SurfaceCard("Your work", "", Ui.Cyan);
+                    settingsDetail = SurfaceCard("Network access", "", Ui.Gold);
+                }
+                int span = SurfaceWidth();
+                settingsMode.SetContent(span, "FLUXFORM  " + Version + "    /    " +
+                    (ComponentLayout.Managed(root) != null ? "Managed installation" : "Setup ownership unconfirmed"), Ui.Gold);
+                runtimeSummary.SetContent(span, "Removing a runtime keeps your identities, saved voices and render jobs.", Ui.Cyan);
+                settingsDetail.SetContent(span, "Installing the sharing helper does not enable uploads. Review permissions in Sharing.", Ui.GoldDim);
+                return;
+            }
             bool ui = page == "Interface", sharing = page == "Sharing";
             if (runtimeSummary == null || runtimeSummary.IsDisposed)
             {

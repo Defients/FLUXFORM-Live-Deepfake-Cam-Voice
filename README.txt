@@ -1,8 +1,19 @@
-FLUXFORM PORTAL 2.0.0 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 2.0.1 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
 REALITY IS EDITABLE.
+
+MANAGING OPTIONAL COMPONENTS
+Open Settings > Components to check your installation. The default managed
+Program Files installation supports individual runtime changes. Save your work
+and close FLUXFORM after accepting Windows approval. Manage camera driver
+registration separately in Clean output. Portable copies keep their existing
+add-on workflow.
+
+Peer-assisted setup downloads and later sharing are separate choices. Confirm
+uploads for your Windows account in Settings > Sharing. Public peers can see
+your IP address. An HTTP-only release cannot seed without peer metadata.
 
 WHAT FLUXFORM IS
 FLUXFORM is a local-first, real-time identity studio. It captures a camera,
@@ -19,7 +30,7 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v2.0.0)
+PUBLIC-CORE STATUS (v2.0.1)
 This portable tree is the checkpoint-free public core. Visual inference
 checkpoints and the restoration provider are user-acquired and never bundled.
 On first use FLUXFORM downloads the official SimSwap release artifacts plus
