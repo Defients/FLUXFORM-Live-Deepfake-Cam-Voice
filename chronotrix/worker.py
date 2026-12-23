@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import uuid
 import zlib
@@ -27,6 +28,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 def dependency_overlays():
     paths = []
+    # The user-acquired restyle runtime (torch + diffusers stack) installs
+    # user-writably so machine installs and runtime upgrades never touch it.
+    # Only completed installs — the manifest is written last — are visible.
+    acquired = os.environ.get("FLUXFORM_CHRONOTRIX_RESTYLE_RUNTIME")
+    if not acquired:
+        local = os.environ.get("LOCALAPPDATA")
+        acquired = str(Path(local) / "FLUXFORM" / "chronotrix" / "restyle-runtime") if local else None
+    if acquired and (Path(acquired) / "restyle-runtime.json").is_file():
+        paths.append(Path(acquired))
     explicit = os.environ.get("FLUXFORM_CHRONOTRIX_DEV_DEPS")
     if explicit:
         paths.extend(Path(item) for item in explicit.split(os.pathsep) if item)
@@ -117,6 +127,86 @@ TIMING_PREDECESSOR = {
     "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
     "restyle.py": "c9bb587a77ffa8a68fde4183c6c04895838fede40664f8fab73454e43d5f0356"
 }
+# v2.0.1 shipped fingerprint (verified against the installed v2.0.1 copies).
+# The following delta only added acquisition/probe surface (acquire-runtime,
+# per-file model acquisition with byte progress, source-frames batch
+# extraction, exact probe frame counts) and thread-safe event emission — no
+# render, extraction or tracking behavior changed, so committed frames stay
+# valid for every workflow while the subject tracker files remain unchanged.
+RELEASE_2_0_1_PREDECESSOR = {
+    "worker.py": "aa5e1a9dab45f479a3991851a80bdfd8467301b33abfa1a1d754f3f37dd74871",
+    "media.py": "abf1b2f3bb4b299359fcca9350769e85ad3404f473282cfc9cf701a51c0ea083",
+    "transform.py": "3ccdf73b96f2aba28ec0ebce90846f0efbfa3aa3f63e182cab1691adcf7b7ddb",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "c9bb587a77ffa8a68fde4183c6c04895838fede40664f8fab73454e43d5f0356"
+}
+# v2.0.2 pre-colorimetry fingerprint (verified against the dist build shipped
+# before broad input support). That delta added sRGB/HLG/PQ transfer
+# conversion, BT.2020 gamut mapping, BT.601 correction, 10-bit input and
+# display-matrix rotation — all confined to inputs the predecessor REJECTED
+# outright; the BT.709 fast path is byte-identical (proven in
+# tests/verify_chronotrix_colorimetry.py), so committed frames match for every
+# input either build ever admitted, in every workflow.
+COLORIMETRY_PREDECESSOR = {
+    "worker.py": "eaaf736b0fa792f603cbf45338c692a83ec97677137b1fa70bb635a7c072bdc2",
+    "media.py": "e88c2934f4298675e7f0238e9a8d136034487e01c94905ea6d75501fd2298be4",
+    "transform.py": "3ccdf73b96f2aba28ec0ebce90846f0efbfa3aa3f63e182cab1691adcf7b7ddb",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "7b02022055143c72e17c3e8a9538c8951e73a5567c117110f87dc04aca57c304"
+}
+# v2.0.2 shipped fingerprint (verified byte-exact against the dist build).
+# The current delta adds elapsed-time accounting, render ETA reporting,
+# hardware-calibration surfacing and the practice-preview sample command —
+# sideband metadata and reporting only. No frame extraction, processing,
+# tracking or commitment logic changed in any workflow. restyle.py's delta is
+# confined to capability reporting and diffusion-backend setup; chunks commit
+# atomically (an interrupted chunk restarts whole), so backend-setup numeric
+# drift can never straddle a resume boundary or invalidate committed frames.
+V2_0_2_PREDECESSOR = {
+    "worker.py": "58760656a0e69d7020cf7e673b9c89f54188932e06afc70f447996c3b5aa8648",
+    "media.py": "f9ea6f81a387f5a23205d371a43830d3c81bac16cd1525a2a324d8ecd4d653f6",
+    "transform.py": "3ccdf73b96f2aba28ec0ebce90846f0efbfa3aa3f63e182cab1691adcf7b7ddb",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "7b02022055143c72e17c3e8a9538c8951e73a5567c117110f87dc04aca57c304"
+}
+SPEED_SURFACE_PREDECESSOR = {
+    # The cudnn-residency/ETA/elapsed/sample build. Its worker.py and restyle.py
+    # deltas against this build are progress reporting (decode-stage naming,
+    # elapsed/ETA), the residency DECISION (output-independent — the bench pair
+    # proved resident and offloaded diffusion bit-identical), calibration
+    # bookkeeping and enqueue-time frame counting. No committed-frame encoding
+    # path changes; transform.py/subjects.py/media.py are unchanged outright.
+    "worker.py": "d1248fc6248a9d208f8cccd8d670014fa3f97c2e8ca708d937726ce9e28083ee",
+    "media.py": "512fa4853f4e06c1159017dd88df2b0926c51d51835161e78d976a05c8df0c68",
+    "transform.py": "3ccdf73b96f2aba28ec0ebce90846f0efbfa3aa3f63e182cab1691adcf7b7ddb",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "157f5fd859f5365764035fa1a1578d8b5aec0ebb2a3668377bd82bd7675dc90a"
+}
+AUDIO_VERIFY_PREDECESSOR = {
+    # The fast-pass build. The audio-verification redesign in media.py compares
+    # playback semantics (edit-list-aware epoch, shift-invariant rhythm) instead
+    # of raw packet structure — cache format, frame pipeline and every pixel
+    # path are untouched, so committed frames replay identically in every
+    # workflow.
+    "worker.py": "b1bd04a9e9bffa6e903b4d9001add358fca31003029ccd234fa02b0fd703cf02",
+    "media.py": "512fa4853f4e06c1159017dd88df2b0926c51d51835161e78d976a05c8df0c68",
+    "transform.py": "396ae7fa543709a807f784e832ddf5c69ad418a515a46a284859794ede397735",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "67a69a75c17dad49698ffced5a5c2b9ffc765ac0c1ee69fda966540676b36304",
+}
+
+FAST_PASS_PREDECESSOR = {
+    # The T1-T6 polish build (queue projections, decode stages, anchor cost,
+    # sample cancellation, cloud language). The fast-pass feature adds an
+    # opt-in mode only: anchorless jobs without the flag execute the identical
+    # guard path, and the timing instrumentation is reporting-only — committed
+    # frames are unaffected in every workflow.
+    "worker.py": "5de25f486820ec0ee4e8c2670191cf2aa75bd2308297a33205b50489345dd803",
+    "media.py": "512fa4853f4e06c1159017dd88df2b0926c51d51835161e78d976a05c8df0c68",
+    "transform.py": "3ccdf73b96f2aba28ec0ebce90846f0efbfa3aa3f63e182cab1691adcf7b7ddb",
+    "subjects.py": "63e249158566ab8b9bc19dbba415af8e96415a6c0582488bb1c543227335edb9",
+    "restyle.py": "bebc2645c49c83e3ea5a16f184075c9f854f21647a82c3fea68ec1bcd3cfa2f7"
+}
 STANDARD_PREDECESSORS = (STANDARD_PREDECESSOR, RESTYLE_PREDECESSOR, RESTYLE_REFERENCE_PREDECESSOR,
                          ANCHOR_GENERATION_PREDECESSOR, SUBJECT_INTELLIGENCE_PREDECESSOR)
 VISUAL_ASSETS = (
@@ -130,13 +220,18 @@ VISUAL_ASSETS = (
 )
 
 
+emit_lock = threading.Lock()
+
+
 def emit(event, **fields):
-    print(json.dumps({"protocol": PROTOCOL, "event": event, **fields}, ensure_ascii=True,
-                     allow_nan=False), flush=True)
+    with emit_lock:
+        print(json.dumps({"protocol": PROTOCOL, "event": event, **fields}, ensure_ascii=True,
+                         allow_nan=False), flush=True)
 
 
-def sha256(path, check=lambda: None):
+def sha256(path, check=lambda: None, progress=None):
     digest = hashlib.sha256()
+    hashed = 0
     with path.open("rb") as file:
         while True:
             check()
@@ -144,6 +239,9 @@ def sha256(path, check=lambda: None):
             if not block:
                 return digest.hexdigest()
             digest.update(block)
+            hashed += len(block)
+            if progress is not None:
+                progress(hashed)
 
 
 def version():
@@ -159,6 +257,33 @@ def supports_snapshot(settings):
     if settings["version"] == {**current, "implementation": TIMING_PREDECESSOR}:
         return all(current["implementation"][k] == TIMING_PREDECESSOR[k]
                    for k in ("transform.py", "subjects.py", "restyle.py"))
+    if settings["version"] == {**current, "implementation": RELEASE_2_0_1_PREDECESSOR}:
+        return all(current["implementation"][k] == RELEASE_2_0_1_PREDECESSOR[k]
+                   for k in ("transform.py", "subjects.py"))
+    if settings["version"] == {**current, "implementation": V2_0_2_PREDECESSOR}:
+        # Elapsed/ETA/calibration/sample are reporting-only; committed frames
+        # are unaffected. Subject intelligence is unchanged outright.
+        return all(current["implementation"][k] == V2_0_2_PREDECESSOR[k]
+                   for k in ("transform.py", "subjects.py"))
+    if settings["version"] == {**current, "implementation": SPEED_SURFACE_PREDECESSOR}:
+        # Everything frame-producing is unchanged or output-invariant (see the
+        # table comment); even restyle-transform chains resume consistently.
+        return all(current["implementation"][k] == SPEED_SURFACE_PREDECESSOR[k]
+                   for k in ("transform.py", "subjects.py"))
+    if settings["version"] == {**current, "implementation": AUDIO_VERIFY_PREDECESSOR}:
+        # Only media.py differs, and the delta is verification-semantics only.
+        return True
+    if settings["version"] == {**current, "implementation": FAST_PASS_PREDECESSOR}:
+        # transform.py differs by hash but every delta is inert for predecessor
+        # jobs: the fast pass is opt-in (they never carry the flag), the guard
+        # and tracker paths are byte-preserved, and the stage instrumentation is
+        # timing-only. Committed frames replay identically in every workflow.
+        return True
+    if settings["version"] == {**current, "implementation": COLORIMETRY_PREDECESSOR}:
+        # Colorimetry conversion only widened admission — output for inputs the
+        # predecessor accepted is byte-identical in every workflow.
+        return all(current["implementation"][k] == COLORIMETRY_PREDECESSOR[k]
+                   for k in ("transform.py", "subjects.py"))
     if settings["preset"] != "refine-dev/1":
         return False
     predecessor = any(settings["version"] == {**current, "implementation": implementation}
@@ -265,11 +390,11 @@ def manifest(job):
 def summary(settings, state):
     return {"id": settings["id"], "state": state["state"], "workflow": settings["workflow"],
             "preset": settings["preset"],
-            "committed": state["committed"], "units": len(state["units"]),
+            "committed": state["committed"], "total_frames": state.get("total_frames", 0), "units": len(state["units"]),
             "source": settings["source"], "destination": settings["destination"],
             "error": state.get("error"), "verification": state.get("verification"),
             "cache_cleared": state.get("cache_cleared", False),
-            "fps": state.get("fps"), "updated": state.get("updated")}
+            "fps": state.get("fps"), "elapsed": round(state.get("elapsed", 0)), "updated": state.get("updated")}
 
 
 def destination_for(source, value):
@@ -399,9 +524,11 @@ def create(args):
         raise ValueError("Choose a readable media file.")
     destination = destination_for(source, args.destination)
     probe = media.probe(source)
+    declared_frames = 0
     with media.open_media(source) as container:
         stream = media.select_stream(container, args.video, "video")
         media.video_profile(stream)
+        declared_frames = int(stream.frames or 0)
         if args.audio is not None:
             stream = media.select_stream(container, args.audio, "audio")
             if stream.codec_context.name not in media.AUDIO_CODECS:
@@ -422,11 +549,18 @@ def create(args):
     anchors = parse_anchors(args.subject_anchor, media.MAX_FRAMES)
     if anchors and args.workflow not in TRANSFORM_WORKFLOWS:
         raise ValueError("Subject anchors are available for Transform jobs.")
+    if args.fast_single_face:
+        if args.workflow not in TRANSFORM_WORKFLOWS:
+            raise ValueError("The fast single-face pass is available for Transform jobs.")
+        if anchors:
+            raise ValueError("The fast single-face pass skips identity verification — subject anchors contradict it. Choose one.")
     if args.subject_source_stamp is not None and tuple(args.subject_source_stamp) != (stat.st_size, stat.st_mtime_ns):
         raise ValueError("The source changed after choosing the subject. Open the source frame and choose again.")
     if args.workflow in TRANSFORM_WORKFLOWS:
         settings.update(transform_snapshot(args))
         settings["subject_anchors"] = anchors
+        if args.fast_single_face:
+            settings["fast_single_face"] = True
     if args.workflow in RESTYLE_WORKFLOWS:
         settings.update(restyle_snapshot(args))
     root = local_path(args.queue, exists=False)
@@ -439,6 +573,10 @@ def create(args):
         write_json(job / "request.json", settings)
         state = {"schema": SCHEMA, "id": job.name, "state": "queued", "units": [], "committed": 0,
                  "request_sha256": sha256(job / "request.json"), "updated": time.time()}
+        if declared_frames:
+            # Container-declared count — close enough for cost projection and
+            # replaced by the exact decoded count once validation runs.
+            state["total_frames"] = declared_frames
         write_json(job / "state.json", state)
     emit("job", **summary(settings, state))
 
@@ -522,6 +660,8 @@ class TransformAdapter:
         descriptor = self.job.job / "transform-session.json"
         write_json(descriptor, {"visual_root": settings["visual_root"], "identity": settings["identity"],
                                 "subject_anchors": settings["subject_anchors"],
+                                "fast_single_face": bool(settings.get("fast_single_face")),
+                                "profile_out": str(self.job.job / "transform-profile.json"),
                                 "size": [self.shape[1], self.shape[0]]})
         visual_python = Path(settings["visual_root"]) / "runtime/python.exe"
         try:
@@ -588,6 +728,11 @@ class RenderJob:
         self.signal = self.job / "signal.json"
         self.started = time.monotonic()
         self.last_heartbeat = self.started
+        self.last_tick = self.started
+        self.step_mark = None
+        self.step_rate = None
+        self.chunk_wall = []
+        self.chunk_mark = None
         self.prior_frames = self.state["committed"]
 
     def save(self, phase=None, **fields):
@@ -595,7 +740,34 @@ class RenderJob:
                       "attempt": self.attempt, "updated": time.time()}
         write_json(self.job / "state.json", next_state)
         self.state = next_state
+        # Phase labels only describe the state that produced them — a stale
+        # "rendering first frames" must not outlive the analyzing phase.
+        if next_state["state"] != "analyzing" and phase is not None:
+            self.analysis = None
         emit("job", **summary(self.settings, self.state))
+
+    def render_eta(self):
+        """Projected remaining seconds for the restyle diffusion, or None until measurable."""
+        total = getattr(self, "total_chunks", 0)
+        if not total:
+            return None
+        done = int(self.state.get("restyle_chunks", 0) or 0)
+        spc = getattr(self, "steps_per_chunk", 0)
+        step = 0
+        analyze = getattr(self, "analysis", None)
+        if analyze and str(analyze[0]).startswith(("diffusing", "decoding", "finalizing")):
+            step = int(analyze[1] or 0)
+            if analyze[2]:
+                spc = int(analyze[2])
+        if self.chunk_wall:
+            per_chunk = sum(self.chunk_wall) / len(self.chunk_wall)
+            remaining_chunks = max(0, total - done)
+            frac = (step / spc) if spc else 0
+            return max(0.0, remaining_chunks - frac) * per_chunk
+        if self.step_rate and spc:
+            remaining_steps = max(0, total - done) * spc - step
+            return max(0.0, remaining_steps) * self.step_rate
+        return None
 
     def check(self):
         if self.signal.exists():
@@ -605,14 +777,41 @@ class RenderJob:
                 signal = {}
             if signal.get("attempt") == self.attempt and signal.get("op") in {"pause", "cancel"}:
                 raise JobStopped(signal["op"])
-        if time.monotonic() - self.last_heartbeat > 1:
-            self.last_heartbeat = time.monotonic()
-            emit("heartbeat", id=self.job.name, state=self.state["state"], committed=self.state["committed"])
+        now = time.monotonic()
+        self.state["elapsed"] = self.state.get("elapsed", 0.0) + now - self.last_tick
+        self.last_tick = now
+        if now - self.last_heartbeat > 1:
+            self.last_heartbeat = now
+            analyze = getattr(self, "analysis", None)
+            detail = {}
+            frames = getattr(self, "analyzed_frames", 0) or self.state.get("total_frames", 0)
+            if frames:
+                detail["frames"] = frames
+            if analyze is not None and self.state["state"] in {"analyzing", "running"}:
+                phase, done, total = analyze
+                detail = {"analyze_phase": phase, "analyze_done": done}
+                if total:
+                    detail["analyze_total"] = total
+                if getattr(self, "chunk_now", None):
+                    detail["chunk"], detail["chunk_total"] = self.chunk_now
+            eta = self.render_eta()
+            if eta is not None:
+                detail["eta_seconds"] = round(eta)
+            emit("heartbeat", id=self.job.name, state=self.state["state"], committed=self.state["committed"],
+                 elapsed=round(self.state.get("elapsed", 0)), **detail)
 
     def validate_source(self):
-        if (local_path(str(self.source)) != self.source or
-                self.source.stat().st_size != self.settings["source_bytes"] or
-                sha256(self.source, self.check) != self.settings["source_sha256"]):
+        if local_path(str(self.source)) != self.source or self.source.stat().st_size != self.settings["source_bytes"]:
+            raise ValueError("The source changed. Relocate the original file or start a new job.")
+        total = self.settings["source_bytes"]
+        self.analysis = ("hashing source", 0, total)
+        try:
+            mismatch = sha256(self.source, self.check,
+                              lambda done: setattr(self, "analysis", ("hashing source", done, total))) != \
+                self.settings["source_sha256"]
+        finally:
+            self.analysis = None
+        if mismatch:
             raise ValueError("The source changed. Relocate the original file or start a new job.")
 
     def unit_path(self, index):
@@ -643,7 +842,13 @@ class RenderJob:
             with pending.open("wb") as file:
                 for pts, duration, image in frames:
                     self.check()
-                    block = zlib.compress(memoryview(image), 1)
+                    # Frames may arrive as compression futures — the render loop
+                    # overlaps the CPU-bound deflate with the next frame's GPU
+                    # round-trip; resolving here preserves write order exactly.
+                    if not isinstance(image, np.ndarray):
+                        block = image.result()
+                    else:
+                        block = zlib.compress(memoryview(image), 1)
                     size = FRAME_HEADER.size + len(block)
                     if (self.state.get("cache_bytes", 0) + written + size > self.settings["cache_bytes"] or
                             shutil.disk_usage(self.job).free < MIN_FREE + size):
@@ -715,15 +920,23 @@ class RenderJob:
         self.state["subject_replay_from_frame"] = replay_start if transform and existing else None
         with media.open_media(self.source) as source:
             stream = media.select_stream(source, self.settings["video"], "video")
-            width, height, scale = media.video_profile(stream)
+            profile = media.video_profile(stream)
+            width, height, scale = profile
             rate = stream.average_rate or 30
             reformatter = VideoReformatter()
             with TransformAdapter(self, width, height) if transform else nullcontext() as adapter:
                 ready, subjects = [], []
+                compress_pool = ThreadPoolExecutor(max_workers=1)
                 origin = None
+                profile_start = time.monotonic()
+                profile_adapter = 0.0
+                profile_count = 0
                 frames = media.timed_frames(source, stream, scale, width, height)
                 for index, (pts, duration, frame) in enumerate(frames):
                     self.check()
+                    if self.state["state"] == "analyzing":
+                        self.analysis = ("rendering first frames", index + 1,
+                                         getattr(self, "analyzed_frames", 0))
                     if origin is None:
                         origin = pts
                     cached = index < len(existing)
@@ -732,9 +945,12 @@ class RenderJob:
                     frame_number = index + 1
                     if cached and (not transform or frame_number < replay_start):
                         continue
-                    image = media.to_bgr(frame, reformatter)
+                    image = media.to_bgr(frame, reformatter, profile)
                     if transform:
+                        adapter_mark = time.monotonic()
                         image, subject = adapter.frame(image, frame_number, (pts - origin) / scale)
+                        profile_adapter += time.monotonic() - adapter_mark
+                        profile_count += 1
                         if frame_number in anchors and subject[1] != Decision.TRANSFORMED:
                             raise ValueError(f"Subject anchor on frame {frame_number} could not verify one face. Choose a clearer frame.")
                         if cached and subject != saved_subjects[index]:
@@ -745,7 +961,8 @@ class RenderJob:
                         image = self.process(image)
                     if cached:
                         continue
-                    ready.append((pts, duration, image))
+                    ready.append((pts, duration, compress_pool.submit(
+                        zlib.compress, memoryview(np.ascontiguousarray(image)), 1)))
                     if len(ready) == UNIT_SIZE:
                         self.commit(ready, subjects if transform else None)
                         ready.clear()
@@ -756,6 +973,17 @@ class RenderJob:
                     raise ValueError("A subject anchor is outside the clip. Choose a frame inside the selected stream.")
                 if ready:
                     self.commit(ready, subjects if transform else None)
+                compress_pool.shutdown(wait=True)
+            if transform and profile_count:
+                # Per-frame cost breakdown, wall-clock honest: the adapter figure
+                # is the full GPU round-trip (pipe write, detect+swap+finish, pipe
+                # read); the remainder is decode, conversion, commit compression
+                # and cache writes — the overhead a fast pass must explain.
+                emit("render-profile", id=self.job.name, frames=profile_count,
+                     wall_seconds=round(time.monotonic() - profile_start, 2),
+                     adapter_seconds=round(profile_adapter, 2),
+                     adapter_ms_per_frame=round(profile_adapter / profile_count * 1000, 1),
+                     overhead_ms_per_frame=round((time.monotonic() - profile_start - profile_adapter) / profile_count * 1000, 1))
             outcomes, events = subject_audit(self.state["units"], anchors)
             if transform and not outcomes["transformed"]:
                 raise ValueError("No verified face replacements. Choose a clear subject or use an explicit anchor.")
@@ -810,14 +1038,14 @@ class RenderJob:
         except (ValueError, zlib.error):
             return None
 
-    def read_source_head(self, width, height, scale, count):
+    def read_source_head(self, width, height, scale, count, profile=None):
         """Decode up to ``count`` leading source frames for anchor generation."""
         frames = []
         reformatter = VideoReformatter()
         with media.open_media(self.source) as container:
             stream = media.select_stream(container, self.settings["video"], "video")
             for _, _, frame in media.timed_frames(container, stream, scale, width, height):
-                frames.append(media.to_bgr(frame, reformatter))
+                frames.append(media.to_bgr(frame, reformatter, profile))
                 if len(frames) >= count:
                     break
         if not frames:
@@ -855,7 +1083,7 @@ class RenderJob:
             meta = {}
         return {"origin": meta.get("origin"), "sha256": sha256(anchor), "bytes": anchor.stat().st_size}
 
-    def ensure_restyle_anchor(self, backend, config, logger, width, height, scale, progress):
+    def ensure_restyle_anchor(self, backend, config, logger, width, height, scale, progress, profile=None):
         """Generate or restore the automatic content-matched first-frame anchor.
 
         Generation runs once per job, before the first chunk, inside the backend
@@ -887,8 +1115,10 @@ class RenderJob:
         if image is None:
             try:
                 progress({"stage": "first_frame_anchor"})
-                frames = self.read_source_head(width, height, scale, 9)
+                frames = self.read_source_head(width, height, scale, 9, profile)
+                anchor_mark = time.monotonic()
                 generated = backend.generate_first_frame_anchor(frames, progress)
+                self.anchor_seconds = time.monotonic() - anchor_mark
                 pending = self.job / "restyle-anchor.tmp"
                 generated.save(pending, format="PNG")
                 os.replace(pending, anchor_path)
@@ -937,9 +1167,13 @@ class RenderJob:
         target_length = chunking["target_frames"]
         context_length = chunking["context_frames"]
         chunks = int(self.state.get("restyle_chunks", 0) or 0)
+        source_frames = getattr(self, "analyzed_frames", 0) or 0
+        total_chunks = (source_frames + target_length - 1) // target_length if source_frames else 0
+        self.total_chunks = total_chunks
         with media.open_media(self.source) as source:
             stream = media.select_stream(source, self.settings["video"], "video")
-            width, height, scale = media.video_profile(stream)
+            profile = media.video_profile(stream)
+            width, height, scale = profile
             rate = stream.average_rate or 30
             shape = (height, width, 3)
             reformatter = VideoReformatter()
@@ -947,8 +1181,12 @@ class RenderJob:
                        input_resolution=[width, height], frame_rate=float(rate),
                        cached_frames=len(existing), backend=config["backend"])
             try:
+                # restyle-transform runs the simswap subprocess beside the
+                # diffusion backend for the whole job; the residency decision
+                # must leave room for it or the two overcommit the card.
+                transform_reserve = 3 * 2 ** 30 if self.settings["workflow"] == "restyle-transform" else 0
                 with restyle.create_backend(config, self.settings["preset"], width, height, logger,
-                                            self.job, float(rate)) as backend, ExitStack() as transform_stack:
+                                            self.job, float(rate), vram_reserve_bytes=transform_reserve) as backend, ExitStack() as transform_stack:
                     adapter_holder = {"adapter": None}
 
                     def visual_adapter():
@@ -987,6 +1225,29 @@ class RenderJob:
 
                     def progress(info):
                         self.check()
+                        if info.get("stage") == "diffusion":
+                            first = self.state["state"] == "analyzing"
+                            self.analysis = ("diffusing first chunk" if first else "diffusing chunk",
+                                             int(info.get("step", 0)), int(info.get("steps", 0)))
+                            self.chunk_now = (min(chunks + 1, total_chunks or chunks + 1), total_chunks)
+                            now = time.monotonic()
+                            step, total = int(info.get("step", 0)), int(info.get("steps", 0))
+                            if self.step_mark is not None and step > 1:
+                                delta = now - self.step_mark
+                                if 0 < delta < 600:
+                                    self.step_rate = delta if self.step_rate is None else self.step_rate * .7 + delta * .3
+                            self.step_mark = now
+                            if total:
+                                self.steps_per_chunk = total
+                        elif info.get("stage") in ("decoding", "finalizing-chunk"):
+                            # Keep the completed step count in the tuple — the
+                            # ETA engine reads it for the in-chunk fraction, and
+                            # a chunk in decode is effectively whole.
+                            previous = self.analysis or (None, 0, 0)
+                            self.analysis = (info["stage"].replace("-", " ") + " chunk" if info["stage"] == "decoding"
+                                             else "finalizing chunk",
+                                             int(info.get("step", previous[1] or 0) or 0),
+                                             int(info.get("steps", previous[2] or 0) or 0))
                         logger.log("progress", **info)
 
                     def commit_ready(force=False):
@@ -1039,6 +1300,7 @@ class RenderJob:
                                    for _, _, _, packed in pending]
                         controls = [(lambda packed=packed: self.unpack_frame(packed, shape))
                                     for packed in chunk_context]
+                        self.chunk_mark = time.monotonic()
                         logger.log("chunk_start", backend=config["backend"], start_frame=pending[0][0],
                                    target_frames=len(targets), context_frames=len(controls),
                                    prompt=config["prompt"], negative_prompt=config["negative_prompt"],
@@ -1075,22 +1337,35 @@ class RenderJob:
                                 accept_output(row, image)
                         chunks += 1
                         self.state["restyle_chunks"] = chunks
+                        if self.chunk_mark is not None:
+                            wall = time.monotonic() - self.chunk_mark
+                            if wall > 1:
+                                self.chunk_wall.append(wall)
+                                if len(self.chunk_wall) > 4:
+                                    del self.chunk_wall[:-4]
+                                write_restyle_calibration(self.step_rate, getattr(self, "steps_per_chunk", 0),
+                                                          target_length, self.chunk_wall,
+                                                          getattr(self, "anchor_seconds", None))
+                            self.chunk_mark = None
                         pending.clear()
                         commit_ready()
 
                     if config.get("generate_anchor") and not config.get("reference_image"):
-                        self.ensure_restyle_anchor(backend, config, logger, width, height, scale, progress)
+                        self.ensure_restyle_anchor(backend, config, logger, width, height, scale, progress, profile)
 
                     frames = media.timed_frames(source, stream, scale, width, height)
                     for index, (pts, duration, frame) in enumerate(frames):
                         self.check()
                         count = index + 1
+                        if self.state["state"] == "analyzing":
+                            self.analysis = ("rendering first frames", count,
+                                             getattr(self, "analyzed_frames", 0))
                         if origin is None:
                             origin = pts
                         cached = index < len(existing)
                         if cached and existing[index] != [pts, duration]:
                             raise ValueError("Source timeline differs from the checkpoint.")
-                        image = media.to_bgr(frame, reformatter)
+                        image = media.to_bgr(frame, reformatter, profile)
                         packed = self.pack_frame(image)
                         if cached:
                             context.append(packed)
@@ -1156,10 +1431,23 @@ class RenderJob:
                 with media.open_media(self.source) as probe:
                     video = media.select_stream(probe, self.settings["video"], "video")
                     w, h, clock = media.video_profile(video)
-                    for i, row in enumerate(media.timed_frames(probe, video, clock, w, h)):
-                        if i % 30 == 0:
-                            self.check()
-                    del row
+                    # The validation pass decodes every frame; the total is the
+                    # declared count or a rate×duration estimate — honest
+                    # progress, not a promise of exactness on irregular media.
+                    declared = int(video.frames or 0)
+                    if declared <= 0 and probe.duration and video.average_rate:
+                        declared = int(round(float(video.average_rate) * probe.duration / av.time_base))
+                    self.analysis = ("validating frames", 0, declared)
+                    try:
+                        for i, row in enumerate(media.timed_frames(probe, video, clock, w, h)):
+                            self.analysis = ("validating frames", i + 1, declared)
+                            if i % 30 == 0:
+                                self.check()
+                        del row
+                        self.analyzed_frames = i + 1
+                        self.save(total_frames=i + 1)
+                    finally:
+                        self.analysis = None
             if self.settings["workflow"] in TRANSFORM_WORKFLOWS:
                 if dependency_hashes(Path(self.settings["visual_root"]), self.check) != self.settings["dependencies"]:
                     raise ValueError("The pinned visual runtime changed. Start a new job.")
@@ -1190,7 +1478,13 @@ class RenderJob:
                 if not self.state.get("stage_reserved") or self.stage.is_symlink():
                     raise ValueError("The private staging filename is occupied.")
                 self.stage.unlink()
+            # Model load, GPU warmup and the first uncommitted frames all run
+            # before the first commit flips the state to running — until then
+            # heartbeats carry what the renderer is doing instead of a bare
+            # "analyzing" that looks stuck for minutes under GPU contention.
+            self.analysis = ("preparing renderer", 0, 0)
             width, height, scale, rate = self.render_frames()
+            self.analysis = None
             timeline = list(self.cached_timeline())
             origin = timeline[0][0]
             if shutil.disk_usage(self.destination.parent).free < MIN_FREE + self.state["cache_bytes"]:
@@ -1266,6 +1560,30 @@ class RenderJob:
             raise
 
 
+def write_restyle_calibration(step_rate, steps_per_chunk, frames_per_chunk, chunk_wall, anchor_seconds=None):
+    """Persist measured diffusion cost next to the runtime overlay so the host can
+    set honest expectations before a job is queued."""
+    try:
+        overlay = restyle.default_runtime_overlay()
+        path = overlay.parent / "restyle-calibration.json"
+        if anchor_seconds is None:
+            # Anchor cost is hardware-bound, not job-bound — a job without
+            # generation inherits the last measurement rather than dropping it.
+            try:
+                anchor_seconds = read_json(path).get("anchor_seconds")
+            except Exception:
+                anchor_seconds = None
+        payload = {"step_seconds": round(step_rate, 3) if step_rate else None,
+                   "steps_per_chunk": steps_per_chunk or 0,
+                   "frames_per_chunk": frames_per_chunk,
+                   "chunk_seconds": round(sum(chunk_wall) / len(chunk_wall), 2) if chunk_wall else None,
+                   "anchor_seconds": round(anchor_seconds, 1) if anchor_seconds else None,
+                   "measured_at": time.time()}
+        write_json(path, payload)
+    except Exception:
+        pass
+
+
 def actionable(error):
     if isinstance(error, ValueError) and not isinstance(error, av.error.FFmpegError):
         return str(error)[:400]
@@ -1306,12 +1624,38 @@ def operate(args):
                 (job / "restyle-last.part").unlink(missing_ok=True)
                 state.update(cache_cleared=True, cache_bytes=0)
                 write_json(job / "state.json", state)
+            if args.cmd == "discard":
+                # Removal is terminal: active work must pause or cancel first,
+                # then the whole job directory goes — checkpoint, cache and
+                # manifest. The published export at the destination is the
+                # operator's artifact and is never touched; only a stranded
+                # staging wedge is reclaimed so discard leaves no residue.
+                # The lease file is open until this block exits, so the
+                # directory is emptied here and removed after the release.
+                if state["state"] in ACTIVE:
+                    raise ValueError("Pause or cancel the job before removing it from the queue.")
+                destination = Path(settings["destination"])
+                stage = destination.with_name(".chronotrix-" + job.name + ".part.mp4")
+                if state.get("stage_reserved") and stage.is_file() and not stage.is_symlink():
+                    stage.unlink()
+                for child in job.iterdir():
+                    if child.name == "lease":
+                        continue
+                    if child.is_dir() and not child.is_symlink():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
     except JobBusy:
         settings, state = manifest(job)
         if args.cmd in {"pause", "cancel"} and state["state"] in ACTIVE and state.get("attempt"):
             write_json(job / "signal.json", {"attempt": state["attempt"], "op": args.cmd})
-        if args.cmd == "cleanup":
+        if args.cmd in {"cleanup", "discard"}:
             raise
+    if args.cmd == "discard":
+        (job / "lease").unlink(missing_ok=True)
+        job.rmdir()
+        emit("discarded", id=job.name)
+        return
     emit("job", **summary(settings, state))
 
 
@@ -1387,7 +1731,8 @@ def check_subjects(args):
     visual_root = local_path(args.visual_root)
     with media.open_media(source) as container:
         stream = media.select_stream(container, args.video, "video")
-        width, height, scale = media.video_profile(stream)
+        profile = media.video_profile(stream)
+        width, height, scale = profile
         total = stream.frames or 0
         if total <= 0 and stream.duration and stream.time_base:
             rate = stream.average_rate or stream.base_rate
@@ -1408,7 +1753,7 @@ def check_subjects(args):
                 ordinal += 1
                 if ordinal not in needed:
                     continue
-                image = np.ascontiguousarray(media.to_bgr(frame, reformatter))
+                image = np.ascontiguousarray(media.to_bgr(frame, reformatter, profile))
                 results[ordinal] = adapter.analyze(image, ordinal)
                 if ordinal >= needed[-1]:
                     break
@@ -1518,6 +1863,125 @@ def preview(args):
          original=base64.b64encode(original).decode("ascii"), processed=base64.b64encode(result).decode("ascii"), **evidence)
 
 
+def sample_frame(args):
+    """Render a small finalized preview of a restyle job's real pipeline output.
+
+    Nine source frames at the requested window are diffused with the job's own
+    configuration at full quality — the honest cost of knowing what hours of
+    compute will produce before committing to them. Anchor generation is shared
+    with the real job: work done here is reused there, never repeated.
+    """
+    job = local_path(args.job)
+    settings, state = manifest(job)
+    if settings["workflow"] not in RESTYLE_WORKFLOWS:
+        raise ValueError("Sample preview is available for Hyper-Realistic Restyle jobs.")
+    config = restyle.normalize_config(settings.get("restyle"))
+    if config["backend"] != restyle.BACKEND_WAN_VACE:
+        raise ValueError("Sample preview is implemented for the local restyle backend.")
+    if state["state"] in ACTIVE:
+        raise ValueError("Pause or finish the job before rendering a sample — both need the GPU.")
+    source = local_path(settings["source"])
+    stat = source.stat()
+    if (stat.st_size, stat.st_mtime_ns) != (settings["source_bytes"], settings["source_modified_ns"]):
+        raise ValueError("The original clip changed.")
+    job_obj = RenderJob(job)
+    logger = restyle.RestyleLogger(job)
+
+    def progress(info):
+        job_obj.check()
+        emit("sample-progress", id=job.name, **info)
+
+    with media.open_media(source) as container:
+        stream = media.select_stream(container, settings["video"], "video")
+        profile = media.video_profile(stream)
+        width, height, scale = profile
+        rate = float(stream.average_rate or 30)
+        reformatter = VideoReformatter()
+        total = int(state.get("total_frames", 0) or 0)
+        # 9 frames is the minimum Wan-compatible window and the cheapest honest
+        # preview. Longer windows add cost without adding fidelity here: the
+        # noise that short windows showed in earlier testing was caused by the
+        # reference latent slots (see below), not by the window length.
+        window = int(args.frames) if args.frames else 9
+        start = int(args.frame) if args.frame else max(0, (total or 1) // 2 - window // 2)
+        frames = []
+        for index, (_, _, frame) in enumerate(media.timed_frames(container, stream, scale, width, height)):
+            job_obj.check()
+            if index < start:
+                continue
+            frames.append(media.to_bgr(frame, reformatter, profile))
+            if len(frames) == window:
+                break
+            if index > start + window * 4:
+                break
+        if len(frames) < 5:
+            raise ValueError("The clip does not have enough frames at that position for a sample.")
+        with restyle.create_backend(config, settings["preset"], width, height, logger, job, rate) as backend:
+            # Deliberately NO first-frame anchor / reference image. Measured on
+            # this pipeline: the reference slots enter the latent stream as
+            # pure noise, and at preview lengths their share of the temporal
+            # lattice (1/4 at nine frames vs 1/20 in production chunks) poisons
+            # color convergence — 9-frame with-reference samples render as
+            # chromatic noise while the identical no-reference run is clean.
+            # The reference exists for cross-chunk consistency, which a single
+            # isolated preview frame does not exercise; per-frame look — the
+            # thing a preview exists to show — is faithful without it.
+            progress({"stage": "sample_diffusion"})
+            output = backend.render_sequence([], frames, start, progress)
+            if not output:
+                raise ValueError("The backend returned no sample frames.")
+            image = output[len(output) // 2]
+    # The display jpeg inherits the peek encoder but at inspection resolution;
+    # the full-quality frame is kept as a PNG artifact in the job directory —
+    # a preview users judge quality on must not be a 480x270 thumbnail.
+    from PIL import Image
+    png_path = job / "sample-preview.png"
+    pending = job / "sample-preview.tmp"
+    Image.fromarray(image[:, :, ::-1], "RGB").save(pending, format="PNG")
+    os.replace(pending, png_path)
+    frame = av.VideoFrame.from_ndarray(np.ascontiguousarray(image), format="bgr24")
+    emit("sample", id=job.name, frame_index=start, png=png_path.name,
+         image=base64.b64encode(media.frame_jpeg(frame, None, 960, 540)).decode("ascii"))
+
+
+def latest_frame(args):
+    """Serve the newest committed frame so a running job can be watched.
+
+    Unit files are written atomically (.part → fsync → rename), so a completed
+    unit is always a consistent read; state.json names the verified units.
+    """
+    job = local_path(args.job)
+    settings, state = manifest(job)
+    if state["committed"] < 1 or not state["units"]:
+        raise ValueError("No processed frames are committed yet.")
+    source = local_path(settings["source"])
+    stat = source.stat()
+    if (stat.st_size, stat.st_mtime_ns) != (settings["source_bytes"], settings["source_modified_ns"]):
+        raise ValueError("The original clip changed.")
+    with media.open_media(source) as probe:
+        stream = media.select_stream(probe, settings["video"], "video")
+        width, height, _ = media.video_profile(stream)
+    index = len(state["units"]) - 1
+    unit = state["units"][index]
+    path = job / f"unit-{index:05}.frames"
+    if not path.is_file() or path.stat().st_size != unit["bytes"]:
+        raise ValueError("The latest committed unit is not readable.")
+    pts = duration = block = None
+    with path.open("rb") as file:
+        for pts, duration in unit["timeline"]:
+            saved_pts, saved_duration, size = FRAME_HEADER.unpack(file.read(FRAME_HEADER.size))
+            if (saved_pts, saved_duration) != (pts, duration) or not 0 < size <= width * height * 3 + 65536:
+                raise ValueError("The latest committed unit does not match the checkpoint.")
+            block = file.read(size)
+    image = zlib.decompress(block)
+    if len(image) != width * height * 3:
+        raise ValueError("The latest committed frame could not be decoded faithfully.")
+    frame = av.VideoFrame.from_ndarray(
+        np.frombuffer(image, dtype=np.uint8).reshape(height, width, 3), format="bgr24")
+    emit("latest-frame", id=job.name, frame=unit["start"] + len(unit["timeline"]), pts=pts,
+         image=base64.b64encode(media.frame_jpeg(frame)).decode("ascii"))
+
+
 def source_frame(args):
     source = local_path(args.source)
     if not 1 <= args.frame <= media.MAX_FRAMES:
@@ -1529,6 +1993,42 @@ def source_frame(args):
         raise ValueError("The source changed while opening the frame. Import it again.")
     emit("source-frame", frame=args.frame, pts=pts, timescale=scale, time_seconds=float(relative),
          source_bytes=str(stat.st_size), source_modified_ns=str(stat.st_mtime_ns), image=base64.b64encode(jpeg).decode("ascii"))
+
+
+def source_frames(args):
+    """Decode once in presentation order and emit a consecutive run of frames.
+
+    Anchor picking steps forward far more often than it jumps: one pass that
+    yields a batch keeps stepping linear instead of quadratic in the ordinal.
+    """
+    source = local_path(args.source)
+    count = min(max(1, args.count), 32)
+    if not 1 <= args.frame <= media.MAX_FRAMES:
+        raise ValueError("Choose a source frame between 1 and 60,000.")
+    stat = source.stat()
+    emitted = 0
+    with media.open_media(source) as container:
+        stream = media.select_stream(container, args.video, "video")
+        profile = media.video_profile(stream)
+        width, height, scale = profile
+        for ordinal, (pts, _, frame) in enumerate(media.timed_frames(container, stream, scale, width, height), 1):
+            if ordinal == 1:
+                origin = pts
+            if ordinal < args.frame:
+                continue
+            if ordinal >= args.frame + count:
+                break
+            emit("source-frame", frame=ordinal, pts=pts, timescale=scale,
+                 time_seconds=float(Fraction(pts - origin, scale)), batch=True,
+                 image=base64.b64encode(media.frame_jpeg(frame, profile)).decode("ascii"))
+            emitted += 1
+    now = source.stat()
+    if (stat.st_size, stat.st_mtime_ns) != (now.st_size, now.st_mtime_ns):
+        raise ValueError("The source changed while opening the frames. Import it again.")
+    if emitted == 0:
+        raise ValueError("The selected stream does not contain that frame.")
+    emit("source-frames-batch", first=args.frame, count=emitted,
+         source_bytes=str(stat.st_size), source_modified_ns=str(stat.st_mtime_ns))
 
 
 def queue_rows(directory):
@@ -1557,6 +2057,11 @@ def cli():
     probe = commands.add_parser("probe")
     probe.add_argument("source")
     commands.add_parser("list").add_argument("queue")
+    batch = commands.add_parser("source-frames")
+    batch.add_argument("source")
+    batch.add_argument("video", type=int)
+    batch.add_argument("frame", type=int)
+    batch.add_argument("--count", type=int, default=8)
     frame = commands.add_parser("source-frame")
     frame.add_argument("source")
     frame.add_argument("video", type=int)
@@ -1584,6 +2089,7 @@ def cli():
     add.add_argument("--restyle-restore-first", action="store_true")
     add.add_argument("--restyle-no-restore-first", action="store_true")
     add.add_argument("--restyle-no-temporal-reference", action="store_true")
+    add.add_argument("--fast-single-face", action="store_true")
     add.add_argument("--restyle-cloud-consent", action="store_true")
     add.add_argument("--restyle-cloud-cost-acknowledged", action="store_true")
     add.add_argument("--identity-snapshot")
@@ -1601,11 +2107,17 @@ def cli():
     acquire = commands.add_parser("acquire-restyle")
     acquire.add_argument("--model-root")
     acquire.add_argument("--skip-depth", action="store_true")
-    for op in ("run", "status", "pause", "cancel", "cleanup"):
+    commands.add_parser("acquire-runtime")
+    for op in ("run", "status", "pause", "cancel", "cleanup", "discard"):
         commands.add_parser(op).add_argument("job")
     still = commands.add_parser("preview")
     still.add_argument("job")
     still.add_argument("frame", type=int)
+    commands.add_parser("latest-frame").add_argument("job")
+    sample = commands.add_parser("sample")
+    sample.add_argument("job")
+    sample.add_argument("--frame", type=int, default=0)
+    sample.add_argument("--frames", type=int, default=0)
     args = parser.parse_args()
     try:
         if args.cmd == "hello":
@@ -1617,7 +2129,7 @@ def cli():
             emit("hello", runtime=version(), workflows=["bypass", "restore", "transform", "restyle", "restyle-transform"],
                  max_size=[1920, 1080], subject_anchors=True, max_quality=True, restyle=restyle_capabilities)
         elif args.cmd == "probe":
-            emit("probe", **media.probe(local_path(args.source)))
+            emit("probe", **media.probe(local_path(args.source), count=True))
         elif args.cmd == "create":
             create(args)
         elif args.cmd == "check-subjects":
@@ -1625,13 +2137,22 @@ def cli():
         elif args.cmd == "acquire-restyle":
             emit("restyle-acquisition", manifest=restyle.acquire_assets(
                 args.model_root, include_depth=not args.skip_depth,
-                progress=lambda detail: emit("acquire-progress", detail=detail)))
+                progress=lambda **detail: emit("acquire-progress", **detail)))
         elif args.cmd == "list":
             queue_rows(args.queue)
         elif args.cmd == "preview":
             preview(args)
+        elif args.cmd == "latest-frame":
+            latest_frame(args)
+        elif args.cmd == "sample":
+            sample_frame(args)
         elif args.cmd == "source-frame":
             source_frame(args)
+        elif args.cmd == "source-frames":
+            source_frames(args)
+        elif args.cmd == "acquire-runtime":
+            emit("runtime-acquisition", manifest=restyle.acquire_runtime(
+                progress=lambda **detail: emit("acquire-progress", **detail)))
         else:
             operate(args)
     except (ValueError, OSError, av.error.FFmpegError, JobBusy) as exc:

@@ -619,9 +619,12 @@ namespace Fluxform
                 return "This voice add-on uses an unsupported layout. Install the add-on built for FLUXFORM " + Version + ".";
             // MODULATRIX changes servicing only. Allow the exact predecessor descriptor,
             // never a version range or arbitrary add-on claiming the same protocol.
+            // The 2.0.1->2.0.2 delta touches no voice-protocol surface (chronotrix
+            // render pipeline and host UI only), so the pinned 2.0.0 descriptor
+            // remains honest for 2.0.2; a genuine protocol change must retire this pin.
             bool declared = addon.TryGetValue("compatible_portal_version", out compatible);
             bool prior = false;
-            if (Version == "2.0.1" && declared && Convert.ToString(compatible) == "2.0.0")
+            if ((Version == "2.0.1" || Version == "2.0.2") && declared && Convert.ToString(compatible) == "2.0.0")
             {
                 try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
                     "0D01FB91C8E2EA12B500F57F4C0C259EAAF642179506DFF604F2B2DA415598A5"); }

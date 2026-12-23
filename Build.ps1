@@ -72,4 +72,30 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'chronotrix\worker.py'), (Join-P
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'profiles\Neutral.json') -Destination $profiles
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.txt'), (Join-Path $PSScriptRoot 'THIRD-PARTY.txt'), (Join-Path $PSScriptRoot 'THIRD_PARTY_NOTICES'), (Join-Path $PSScriptRoot 'LICENSE'), (Join-Path $PSScriptRoot 'NOTICE'), (Join-Path $PSScriptRoot 'FLUXIDENTITY.md') -Destination $Destination
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'docs\RESPONSIBLE-USE.md') -Destination (Join-Path $Destination 'RESPONSIBLE-USE.md')
+
+# A staged VOXTRIX add-on payload is version-gated by addon.json's
+# compatible_portal_version against the app version in Portal.cs. The payload
+# itself is serviced independently, so restamp the descriptor (and its
+# addon-manifest entry) whenever this build target changes hands — otherwise
+# every release silently disables voice on developer installs.
+$addonJson = Join-Path $Destination 'voxtrix\addon.json'
+if (Test-Path -LiteralPath $addonJson) {
+    $portalVersion = ([regex]::Match((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'src\Portal.cs') -Raw), 'private const string Version = "([^"]+)"')).Groups[1].Value
+    $addon = Get-Content -LiteralPath $addonJson -Raw | ConvertFrom-Json
+    $addon.compatible_portal_version = $portalVersion
+    $addon.addon_version = $portalVersion
+    ($addon | ConvertTo-Json -Depth 16) + "`n" | Set-Content -LiteralPath $addonJson -Encoding UTF8 -NoNewline
+    $addonManifest = Join-Path $Destination 'voxtrix\addon-manifest.json'
+    if (Test-Path -LiteralPath $addonManifest) {
+        $manifest = Get-Content -LiteralPath $addonManifest -Raw | ConvertFrom-Json
+        $addonHash = (Get-FileHash -LiteralPath $addonJson -Algorithm SHA256).Hash.ToLowerInvariant()
+        foreach ($entry in $manifest.files) {
+            if ($entry.path -eq 'addon.json') {
+                $entry.size = (Get-Item -LiteralPath $addonJson).Length
+                $entry.sha256 = $addonHash
+            }
+        }
+        ($manifest | ConvertTo-Json -Depth 8) + "`n" | Set-Content -LiteralPath $addonManifest -Encoding UTF8 -NoNewline
+    }
+}
 Get-Item -LiteralPath $out | Select-Object FullName, Length

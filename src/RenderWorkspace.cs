@@ -59,10 +59,35 @@ namespace Fluxform
         private FluxDropdown renderVideo, renderAudio, renderWorkflow, renderIdentity, renderQuality;
         private FluxList renderQueue;
         private Panel renderQueueHeader, renderQueueEmpty;
-        private FluxButton renderImport, renderSubjects, renderRestyleSettings, renderAdd, renderRun, renderPause, renderCancel, renderReveal, renderCompare, renderClean;
+        private FluxButton renderImport, renderSubjects, renderRestyleSettings, renderAdd, renderRun, renderJobMenu, renderHeroPause, renderHeroCancel;
+        private FluxToggleRow renderFastPass;
+        private Panel renderHero;
+        private Label renderHeroTitle, renderHeroDetail;
+        private RenderProgressBar renderHeroBar;
+        private string renderHeroId;
+        private Action renderDensityApply;
+        private readonly Dictionary<string, Tuple<long, long>> renderLive = new Dictionary<string, Tuple<long, long>>();
+        private readonly Dictionary<string, Tuple<long, int>> renderElapsed = new Dictionary<string, Tuple<long, int>>();
+        private readonly Dictionary<string, Tuple<long, int>> renderEta = new Dictionary<string, Tuple<long, int>>();
+        private System.Windows.Forms.Timer renderClock;
         private string renderSource, renderActiveId, renderExportDirectory;
         private bool renderReady, renderBusy, renderYielding, renderSubjectSupport;
         private bool renderRestyleAdvertised, renderRestyleTransformAdvertised, renderRestyleLocalReady, renderRestyleDepthReady, renderRestyleCloudKey;
+        private bool renderRestyleRuntimeReady, renderRestyleModelReady, renderAcquiring, renderRestyleDefaultsLoaded, renderRestyleCuda;
+        private int renderRestyleModulesMissing;
+        private string renderRestyleCudaDetail;
+        private double renderCalibSecondsPerFrame;
+        private double renderCalibAnchorSeconds;
+        private double renderRestyleVramBytes;
+        private readonly Dictionary<string, Tuple<string, long, long, long, long>> renderAnalyze = new Dictionary<string, Tuple<string, long, long, long, long>>();
+        private RenderPreview renderPicture;
+        private Label renderStamp;
+        private bool renderPeekBusy, renderLiveOutput, renderCloseApproved;
+        private CancellationTokenSource renderSampleCancel;
+        private long renderPeekCommitted = -1;
+        private readonly Dictionary<string, int> renderVideoFrameCounts = new Dictionary<string, int>();
+        private readonly Dictionary<string, bool> renderVideoFramesExact = new Dictionary<string, bool>();
+        private readonly Dictionary<string, string> renderStreamNotes = new Dictionary<string, string>();
         private string renderRestyleBackend = "wan-vace-local", renderRestyleControl = "gray", renderRestyleReference, renderRestyleReferenceKind;
         private static readonly string[] RenderRestyleReferenceExtensions = new[] { ".png", ".jpg", ".jpeg", ".webp" };
         private static readonly string[] RenderRestyleUserReferenceStems = new[] {
@@ -181,6 +206,15 @@ namespace Fluxform
             return row != null && row.TryGetValue(key, out value) ? Convert.ToString(value, CultureInfo.InvariantCulture) : "";
         }
 
+        private static long RenderNumber(Dictionary<string, object> row, string key)
+        {
+            object value;
+            if (row == null || !row.TryGetValue(key, out value) || value == null) return 0;
+            try { return Convert.ToInt64(value, CultureInfo.InvariantCulture); }
+            catch (FormatException) { return 0; }
+            catch (InvalidCastException) { return 0; }
+        }
+
         private static Dictionary<string, object> RenderChild(Dictionary<string, object> row, string key)
         {
             object value;
@@ -191,6 +225,22 @@ namespace Fluxform
         {
             var selected = choices.SelectedItem as RenderChoice;
             return selected == null ? null : selected.Value;
+        }
+
+        private int RenderCurrentFrameCount()
+        {
+            string video = RenderSelected(renderVideo);
+            int frames;
+            return video != null && renderVideoFrameCounts.TryGetValue(video, out frames) ? frames : 0;
+        }
+
+        private string RenderFrameCountText()
+        {
+            string video = RenderSelected(renderVideo);
+            int frames;
+            if (video == null || !renderVideoFrameCounts.TryGetValue(video, out frames)) return "";
+            bool exact = renderVideoFramesExact.ContainsKey(video) && renderVideoFramesExact[video];
+            return "of " + frames.ToString("#,0", CultureInfo.InvariantCulture) + (exact ? "" : " (estimated)");
         }
 
         private async void EnterRenderStudio()
@@ -217,38 +267,7 @@ namespace Fluxform
                 var capabilities = hello.FirstOrDefault(row => RenderValue(row, "event") == "hello");
                 if (capabilities == null || RenderValue(capabilities, "protocol") != "1")
                     throw new IOException("The runtime does not support this shell. Install a matching render runtime.");
-                renderSubjectSupport = RenderValue(capabilities, "subject_anchors") == "True";
-                object workflowRows;
-                var advertisedWorkflows = capabilities.TryGetValue("workflows", out workflowRows) ?
-                    ((System.Collections.IEnumerable)workflowRows).Cast<object>().Select(item => Convert.ToString(item)).ToList() :
-                    new List<string>();
-                renderRestyleAdvertised = advertisedWorkflows.Contains("restyle");
-                renderRestyleTransformAdvertised = advertisedWorkflows.Contains("restyle-transform");
-                if (!renderRestyleAdvertised && renderRestyleChoice != null) renderWorkflow.Items.Remove(renderRestyleChoice);
-                if (!renderRestyleTransformAdvertised && renderRestyleTransformChoice != null) renderWorkflow.Items.Remove(renderRestyleTransformChoice);
-                var restyleInfo = RenderChild(capabilities, "restyle");
-                var backends = RenderChild(restyleInfo, "backends");
-                var localBackend = RenderChild(backends, "wan-vace-local");
-                var cloudBackend = RenderChild(backends, "fal-ltx23-render-to-real");
-                renderRestyleLocalReady = RenderValue(localBackend, "runtime_ready") == "True" && RenderValue(localBackend, "model_ready") == "True";
-                renderRestyleDepthReady = RenderValue(localBackend, "depth_model_ready") == "True";
-                renderRestyleCloudKey = RenderValue(cloudBackend, "key_present") == "True";
-                var defaults = RenderChild(restyleInfo, "default_config");
-                if (defaults != null)
-                {
-                    renderRestyleBackend = RenderValue(defaults, "backend");
-                    renderRestyleControl = RenderValue(defaults, "control_mode");
-                    renderRestylePrompt = RenderValue(defaults, "prompt");
-                    renderRestyleNegative = RenderValue(defaults, "negative_prompt");
-                    decimal numeric;
-                    if (decimal.TryParse(RenderValue(defaults, "transformation_strength"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleStrength = numeric;
-                    if (decimal.TryParse(RenderValue(defaults, "source_adherence"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleAdherence = numeric;
-                    if (decimal.TryParse(RenderValue(defaults, "guidance_scale"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleGuidance = numeric;
-                    int seed;
-                    if (int.TryParse(RenderValue(defaults, "seed"), NumberStyles.Integer, CultureInfo.InvariantCulture, out seed)) renderRestyleSeed = seed;
-                    renderRestyleTemporalReference = RenderValue(defaults, "temporal_reference") == "True";
-                    renderRestyleRestoreFirst = RenderValue(defaults, "restore_first") == "True";
-                }
+                RenderApplyCapabilities(capabilities);
                 if (RenderValue(capabilities, "max_quality") == "True")
                     renderQuality.Items.Add(new RenderChoice { Text = "Max quality", Value = "max-quality/1" });
                 foreach (IdentityLibraryEntry item in IdentityStore.List(root).Where(item => item.Valid))
@@ -259,17 +278,84 @@ namespace Fluxform
             });
         }
 
+        private void RenderApplyCapabilities(Dictionary<string, object> capabilities)
+        {
+            renderSubjectSupport = RenderValue(capabilities, "subject_anchors") == "True";
+            object workflowRows;
+            var advertisedWorkflows = capabilities.TryGetValue("workflows", out workflowRows) ?
+                ((System.Collections.IEnumerable)workflowRows).Cast<object>().Select(item => Convert.ToString(item)).ToList() :
+                new List<string>();
+            renderRestyleAdvertised = advertisedWorkflows.Contains("restyle");
+            renderRestyleTransformAdvertised = advertisedWorkflows.Contains("restyle-transform");
+            if (!renderRestyleAdvertised && renderRestyleChoice != null) renderWorkflow.Items.Remove(renderRestyleChoice);
+            if (!renderRestyleTransformAdvertised && renderRestyleTransformChoice != null) renderWorkflow.Items.Remove(renderRestyleTransformChoice);
+            var restyleInfo = RenderChild(capabilities, "restyle");
+            var backends = RenderChild(restyleInfo, "backends");
+            var localBackend = RenderChild(backends, "wan-vace-local");
+            var cloudBackend = RenderChild(backends, "fal-ltx23-render-to-real");
+            renderRestyleRuntimeReady = RenderValue(localBackend, "runtime_ready") == "True";
+            renderRestyleModelReady = RenderValue(localBackend, "model_ready") == "True";
+            renderRestyleLocalReady = renderRestyleRuntimeReady && renderRestyleModelReady;
+            renderRestyleDepthReady = RenderValue(localBackend, "depth_model_ready") == "True";
+            renderRestyleCuda = RenderValue(localBackend, "cuda") == "True";
+            renderRestyleCudaDetail = RenderValue(localBackend, "cuda_detail");
+            double.TryParse(RenderValue(localBackend, "vram_bytes"), NumberStyles.Number, CultureInfo.InvariantCulture, out renderRestyleVramBytes);
+            object missingModuleRows;
+            renderRestyleModulesMissing = localBackend != null && localBackend.TryGetValue("missing_modules", out missingModuleRows) ?
+                ((System.Collections.IEnumerable)missingModuleRows).Cast<object>().Select(item => Convert.ToString(item)).Count() : 0;
+            renderRestyleCloudKey = RenderValue(cloudBackend, "key_present") == "True";
+            renderCalibSecondsPerFrame = 0;
+            var calibration = RenderChild(restyleInfo, "calibration");
+            if (calibration != null)
+            {
+                double chunkSeconds, framesPerChunk;
+                if (double.TryParse(RenderValue(calibration, "chunk_seconds"), NumberStyles.Number, CultureInfo.InvariantCulture, out chunkSeconds) &&
+                    double.TryParse(RenderValue(calibration, "frames_per_chunk"), NumberStyles.Number, CultureInfo.InvariantCulture, out framesPerChunk) &&
+                    chunkSeconds > 0 && framesPerChunk > 0)
+                    renderCalibSecondsPerFrame = chunkSeconds / framesPerChunk;
+                double anchorSeconds;
+                renderCalibAnchorSeconds =
+                    double.TryParse(RenderValue(calibration, "anchor_seconds"), NumberStyles.Number, CultureInfo.InvariantCulture, out anchorSeconds) &&
+                    anchorSeconds > 0 ? anchorSeconds : 0;
+            }
+            var defaults = RenderChild(restyleInfo, "default_config");
+            if (defaults != null && !renderRestyleDefaultsLoaded)
+            {
+                renderRestyleDefaultsLoaded = true;
+                renderRestyleBackend = RenderValue(defaults, "backend");
+                renderRestyleControl = RenderValue(defaults, "control_mode");
+                renderRestylePrompt = RenderValue(defaults, "prompt");
+                renderRestyleNegative = RenderValue(defaults, "negative_prompt");
+                decimal numeric;
+                if (decimal.TryParse(RenderValue(defaults, "transformation_strength"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleStrength = numeric;
+                if (decimal.TryParse(RenderValue(defaults, "source_adherence"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleAdherence = numeric;
+                if (decimal.TryParse(RenderValue(defaults, "guidance_scale"), NumberStyles.Number, CultureInfo.InvariantCulture, out numeric)) renderRestyleGuidance = numeric;
+                int seed;
+                if (int.TryParse(RenderValue(defaults, "seed"), NumberStyles.Integer, CultureInfo.InvariantCulture, out seed)) renderRestyleSeed = seed;
+                renderRestyleTemporalReference = RenderValue(defaults, "temporal_reference") == "True";
+                renderRestyleRestoreFirst = RenderValue(defaults, "restore_first") == "True";
+            }
+        }
+
+        private async Task RenderRefreshCapabilities()
+        {
+            var hello = await RenderCommand(new[] { "hello" });
+            var capabilities = hello.FirstOrDefault(row => RenderValue(row, "event") == "hello");
+            if (capabilities != null) RenderApplyCapabilities(capabilities);
+        }
+
         private void BuildRenderSurface()
         {
             var initialReference = RenderDefaultRestyleReference();
             renderRestyleReference = initialReference.Path;
             renderRestyleReferenceKind = initialReference.Kind;
             renderSurface = new PrismPanel { Padding = new Padding(Ui.S(18)), BackColor = Ui.Obsidian };
-            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = Ui.Obsidian };
+            var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, BackColor = Ui.Obsidian };
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(32)));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(55)));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(98)));
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(38)));
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(52)));
@@ -351,9 +437,11 @@ namespace Fluxform
             var strip = new FlowLayoutPanel { Dock = DockStyle.Bottom, WrapContents = false, Height = Ui.S(40) };
             var cursor = new FluxNumberBox { Minimum = 1, Maximum = 60000, Value = 1, Width = Ui.S(78), AccessibleName = "Preview frame" };
             var stamp = new Label { AutoSize = true, ForeColor = Ui.GoldDim, Font = Ui.Small, Margin = new Padding(4, 9, 0, 0) };
+            renderPicture = picture;
+            renderStamp = stamp;
             int shownFrame = 0;
             picture.Paint += delegate(object sender, PaintEventArgs e) {
-                if (shownFrame == 0 || picture.Image == null || !renderSubjects.Visible) return;
+                if (shownFrame == 0 || picture.Image == null || !renderSubjects.Visible || renderLiveOutput) return;
                 var point = renderAnchors.FirstOrDefault(a => a.Frame == shownFrame);
                 if (point == null) return;
                 var r = RenderImageBounds(picture.ClientSize, picture.Image.Size);
@@ -366,6 +454,7 @@ namespace Fluxform
             Action clearFrame = () => {
                 scrub.Stop();
                 if (frameRequest != null) frameRequest.Cancel();
+                renderLiveOutput = false;
                 var old = picture.Image; picture.Image = null; if (old != null) old.Dispose();
             };
             Action requestFrame = () => {
@@ -392,9 +481,18 @@ namespace Fluxform
                 catch (Exception error) { if (!picture.IsDisposed && !token.IsCancellationRequested) { stamp.Text = "Unavailable"; hints.SetToolTip(stamp, error.Message); } }
                 finally { if (frameRequest == token) frameRequest = null; token.Dispose(); }
             };
+            var count = new Label { AutoSize = true, ForeColor = Ui.Muted, Font = Ui.Small, Margin = new Padding(5, 9, 0, 0) };
+            Action refreshFrameBounds = () => {
+                int frames = RenderCurrentFrameCount();
+                decimal maximum = frames > 0 ? frames : 60000;
+                if (cursor.Maximum != maximum) cursor.Maximum = maximum;
+                count.Text = RenderFrameCountText();
+            };
+            renderVideo.SelectedIndexChanged += (s, e) => refreshFrameBounds();
             strip.Controls.AddRange(new Control[] { RenderButton("Prev", () => cursor.Value = Math.Max(1, cursor.Value - 1), 60), cursor,
-                RenderButton("Next", () => cursor.Value = Math.Min(60000, cursor.Value + 1), 60), stamp });
+                RenderButton("Next", () => cursor.Value = Math.Min(cursor.Maximum, cursor.Value + 1), 60), count, stamp });
             cursor.ValueChanged += delegate { requestFrame(); };
+            refreshFrameBounds();
             monitor.Controls.Add(picture); monitor.Controls.Add(strip);
             compose.Controls.Add(monitor, 0, 0); compose.Controls.Add(settings, 1, 0);
             layout.Controls.Add(compose, 0, 2);
@@ -440,8 +538,18 @@ namespace Fluxform
                 renderQueue.ItemHeight = Math.Max(Ui.S(26), Math.Min(Ui.S(52), renderQueue.ClientSize.Height));
                 renderQueueHeader.Invalidate();
             };
-            renderQueue.DrawItem += (sender, e) => PaintRenderRow(e.Graphics, e.Bounds, (Dictionary<string, object>)renderQueue.Items[e.Index]);
+            renderQueue.DrawItem += (sender, e) => {
+                var item = (Dictionary<string, object>)renderQueue.Items[e.Index];
+                Tuple<string, long, long, long, long> analyze;
+                PaintRenderRow(e.Graphics, e.Bounds, item,
+                    renderAnalyze.TryGetValue(RenderValue(item, "id"), out analyze) ? analyze : null);
+            };
             renderQueue.SelectedIndexChanged += (sender, e) => RenderSelectionChanged();
+            var queueMenu = new ContextMenuStrip();
+            queueMenu.Items.Add("Remove entry", null, async (s, e) => await RenderRemoveSelected());
+            queueMenu.Items.Add("Clear finished entries", null, async (s, e) => await RenderClearFinished());
+            Ui.StyleMenu(queueMenu);
+            renderQueue.ContextMenuStrip = queueMenu;
             var queuePanel = new PrismPanel { Dock = DockStyle.Fill, BackColor = Ui.Obsidian, Material = MaterialKind.ScarGlass,
                 Padding = new Padding(Ui.S(6)), Margin = new Padding(0, Ui.S(3), 0, Ui.S(6)) };
             renderQueueEmpty = new FluxPanel { BackColor = Ui.ScarDeep, Dock = DockStyle.Fill, Visible = false,
@@ -469,44 +577,101 @@ namespace Fluxform
             queuePanel.Controls.Add(renderQueue);
             queuePanel.Controls.Add(renderQueueHeader);
             RenderUpdateQueueEmpty();
-            layout.Controls.Add(queuePanel, 0, 3);
+            layout.Controls.Add(queuePanel, 0, 4);
+
+            // The hero band is the progress focus while a job is live: title,
+            // committed-fraction bar with an in-flight trail, phase detail, and
+            // the lifecycle buttons bound to the ACTIVE job (not the selection).
+            renderHero = new PrismPanel { Dock = DockStyle.Fill, BackColor = Ui.Obsidian, Material = MaterialKind.ScarGlass,
+                Padding = new Padding(Ui.S(10), Ui.S(7), Ui.S(10), Ui.S(7)), Margin = new Padding(0, 0, 0, Ui.S(3)), Visible = false };
+            var heroGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, Margin = Padding.Empty };
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            heroGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.S(158)));
+            var heroText = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, Margin = Padding.Empty };
+            heroText.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(22)));
+            heroText.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.S(20)));
+            heroText.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            renderHeroTitle = new Label { Dock = DockStyle.Fill, Font = Ui.BodyStrong, ForeColor = Ui.Spectral,
+                TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            renderHeroDetail = new Label { Dock = DockStyle.Fill, Font = Ui.Small, ForeColor = Ui.Muted,
+                TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+            renderHeroBar = new RenderProgressBar { Dock = DockStyle.Fill, Margin = new Padding(0, Ui.S(3), 0, Ui.S(2)) };
+            heroText.Controls.Add(renderHeroTitle, 0, 0);
+            heroText.Controls.Add(renderHeroDetail, 0, 1);
+            heroText.Controls.Add(renderHeroBar, 0, 2);
+            var heroButtons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false, Margin = Padding.Empty, Padding = new Padding(Ui.S(8), Ui.S(8), 0, 0) };
+            renderHeroPause = RenderButton("Pause", async () => await RenderHeroSignal("pause"), 60);
+            renderHeroCancel = RenderButton("Cancel", async () => await RenderHeroSignal("cancel"), 70);
+            heroButtons.Controls.Add(renderHeroPause);
+            heroButtons.Controls.Add(renderHeroCancel);
+            heroGrid.Controls.Add(heroText, 0, 0);
+            heroGrid.Controls.Add(heroButtons, 1, 0);
+            renderHero.Controls.Add(heroGrid);
+            layout.Controls.Add(renderHero, 0, 3);
+
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
             renderAdd = RenderButton("Add to queue", async () => await RenderEnqueue(), 115);
             renderRun = RenderButton("Run queue item", async () => await RenderRunSelected(), 105);
-            renderPause = RenderButton("Pause", async () => await RenderSignal("pause"), 64);
-            renderCancel = RenderButton("Cancel job", async () => await RenderSignal("cancel"), 84);
-            renderReveal = RenderButton("Reveal", RenderRevealOutput, 67);
-            renderCompare = RenderButton("Compare", RenderCompareOutput, 77);
-            renderClean = RenderButton("Clear cache", async () => await RenderSignal("cleanup"), 89);
+            var jobMenu = new ContextMenuStrip();
+            var jobReveal = jobMenu.Items.Add("Reveal in folder", null, (s, e) => RenderRevealOutput());
+            var jobCompare = jobMenu.Items.Add("Compare with source", null, (s, e) => RenderCompareOutput());
+            var jobSample = jobMenu.Items.Add("Render sample frame…", null, async (s, e) => {
+                if (renderSampleCancel != null) { renderSampleCancel.Cancel(); return; }
+                await RenderSampleFrame();
+            });
+            jobMenu.Items.Add(new ToolStripSeparator());
+            var jobClean = jobMenu.Items.Add("Clear cache", null, async (s, e) => await RenderSignal("cleanup"));
+            var jobRemove = jobMenu.Items.Add("Remove entry", null, async (s, e) => await RenderRemoveSelected());
+            jobMenu.Items.Add(new ToolStripSeparator());
+            var jobClearFinished = jobMenu.Items.Add("Clear finished entries", null, async (s, e) => await RenderClearFinished());
+            Ui.StyleMenu(jobMenu);
+            jobMenu.Opening += delegate {
+                var selected = RenderSelectedJob;
+                string phase = selected == null ? "" : RenderValue(selected, "state");
+                bool live = phase == "analyzing" || phase == "running" || phase == "finalizing";
+                jobReveal.Enabled = phase == "completed";
+                jobCompare.Enabled = renderReady && phase == "completed";
+                string sampleWorkflow = RenderValue(selected, "workflow");
+                bool sampling = renderSampleCancel != null;
+                jobSample.Text = sampling ? "Cancel sample render" : "Render sample frame…";
+                jobSample.Enabled = sampling || (renderReady && !renderBusy && !live && selected != null &&
+                    sampleWorkflow.IndexOf("restyle", StringComparison.Ordinal) == 0);
+                jobClean.Enabled = renderReady && (phase == "completed" || phase == "canceled") &&
+                    RenderValue(selected, "cache_cleared") != "True";
+                jobRemove.Enabled = renderReady && !renderBusy && selected != null && !live;
+                jobClearFinished.Enabled = renderQueue.Items.Cast<Dictionary<string, object>>().Any(row =>
+                {
+                    string rowState = RenderValue(row, "state");
+                    return rowState == "completed" || rowState == "canceled" || rowState == "failed";
+                });
+            };
+            renderJobMenu = RenderButton("Job actions", delegate {
+                jobMenu.Show(renderJobMenu, new Point(0, renderJobMenu.Height));
+            }, 100);
+            renderJobMenu.Icon = FluxIcon.More;
             renderImport.Icon = FluxIcon.Plus;
             renderImport.TextAlignCenteredWithIcon = true;
             renderAdd.Kind = FluxButtonKind.Primary;
             renderRun.Kind = FluxButtonKind.Accent;
-            var commands = new[] { renderAdd, renderRun, renderPause, renderCancel, renderReveal, renderCompare, renderClean };
-            var glyphs = new[] { FluxIcon.Output, FluxIcon.Play, FluxIcon.Pause, FluxIcon.Stop, FluxIcon.External, FluxIcon.Split, FluxIcon.Clean };
-            actions.Controls.AddRange(commands);
-            actions.Resize += delegate {
-                int full = commands.Sum(b => TextRenderer.MeasureText(b.Text, Ui.Button).Width + Ui.S(52));
-                int available = actions.ClientSize.Width;
-                bool compact = available < full;
-                int remaining = available;
-                for (int i = 0; i < commands.Length; i++)
-                {
-                    var b = commands[i];
-                    b.Icon = glyphs[i];
-                    b.IconOnly = compact && i >= (available < Ui.S(550) ? 1 : 2);
-                    int w = b.IconOnly ? Math.Min(Ui.S(44), remaining / (commands.Length - i)) :
-                        TextRenderer.MeasureText(b.Text, Ui.Button).Width + Ui.S(52);
-                    b.Size = new Size(Math.Max(1, w - b.Margin.Horizontal), Math.Max(1, actions.Height - Ui.S(4)));
-                    remaining -= w;
-                }
-            };
-            foreach (var b in commands) hints.SetToolTip(b, b.Text);
-            layout.Controls.Add(actions, 0, 4);
+            // Width must be explicit: the label is owner-drawn, so AutoSize
+            // would shrink the row to the switch alone and clip the text away.
+            renderFastPass = new FluxToggleRow { Text = "Fast single-face pass", Visible = false,
+                Width = Ui.S(46) + TextRenderer.MeasureText("Fast single-face pass", Ui.Body).Width,
+                Font = Ui.Body, ForeColor = Ui.Spectral, Margin = new Padding(Ui.S(10), Ui.S(7), 0, 0),
+                AccessibleName = "Fast single-face pass — skips identity verification" };
+            renderFastPass.Switch.CheckedChanged += delegate { RenderButtons(); };
+            var fastTip = new ToolTip();
+            fastTip.SetToolTip(renderFastPass, "For footage with exactly one face throughout: the swap no longer " +
+                "latches off after the first difficult frame, so every usable frame is transformed — frames with zero or multiple " +
+                "faces pass through unswapped. Roughly 2x faster on plain Transform exports; barely faster on Hyper-Realistic " +
+                "exports, where diffusion dominates. Cannot be combined with subject selection.");
+            actions.Controls.AddRange(new Control[] { renderAdd, renderRun, renderJobMenu, renderFastPass });
+            layout.Controls.Add(actions, 0, 5);
             renderStatus = new Label { Text = "Checking the local runtime…", Dock = DockStyle.Fill, Font = Ui.Body,
                 TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ui.Muted, AccessibleName = "Render status" };
             renderStatus.Click += delegate { if (!string.IsNullOrEmpty(renderFailure)) Details("Render details", renderFailure); };
-            layout.Controls.Add(renderStatus, 0, 5);
+            layout.Controls.Add(renderStatus, 0, 6);
             Action applyRenderDensity = () => {
                 bool compactRender = renderSurface.Height > 0 && renderSurface.Height < Ui.S(560);
                 int pad = compactRender ? Ui.S(4) : Ui.S(12);
@@ -514,11 +679,13 @@ namespace Fluxform
                 layout.RowStyles[0].Height = Ui.S(compactRender ? 26 : 32);
                 layout.RowStyles[1].Height = Ui.S(compactRender ? 39 : 55);
                 arrangeSource();
-                layout.RowStyles[4].Height = Ui.S(compactRender ? 34 : 40);
+                layout.RowStyles[3].Height = renderHero.Visible ? Ui.S(compactRender ? 62 : 76) : 0;
+                layout.RowStyles[5].Height = Ui.S(compactRender ? 34 : 40);
                 renderQueueHeader.Height = Ui.S(compactRender ? 22 : 28);
                 queuePanel.Padding = new Padding(Ui.S(compactRender ? 3 : 6));
-                layout.RowStyles[5].Height = Ui.S(compactRender ? 27 : 52);
+                layout.RowStyles[6].Height = Ui.S(compactRender ? 27 : 52);
             };
+            renderDensityApply = applyRenderDensity;
             renderSurface.Resize += (sender, e) => applyRenderDensity();
             applyRenderDensity();
             // Keep the opaque table inside the rounded inset, including at compact heights.
@@ -563,6 +730,7 @@ namespace Fluxform
             if (empty) renderQueueEmpty.BringToFront();
             renderQueueHeader.Invalidate();
             renderQueueEmpty.Invalidate();
+            RenderHeroRefresh();
         }
 
         internal static Color RenderTone(string state)
@@ -578,7 +746,21 @@ namespace Fluxform
             }
         }
 
-        private static void PaintRenderRow(Graphics g, Rectangle bounds, Dictionary<string, object> job)
+        private static string RenderProjectedDuration(double seconds)
+        {
+            if (seconds >= 3600)
+            {
+                long minutes = (long)Math.Round(seconds / 60);
+                return (minutes / 60).ToString(CultureInfo.InvariantCulture) + "h" +
+                    (minutes % 60).ToString(CultureInfo.InvariantCulture).PadLeft(2, '0') + "m";
+            }
+            if (seconds >= 90)
+                return Math.Round(seconds / 60).ToString(CultureInfo.InvariantCulture) + "min";
+            return Math.Round(seconds).ToString(CultureInfo.InvariantCulture) + "s";
+        }
+
+        private void PaintRenderRow(Graphics g, Rectangle bounds, Dictionary<string, object> job,
+            Tuple<string, long, long, long, long> analyze = null)
         {
             bool header = job == null, narrow = bounds.Width < Ui.S(770);
             int frames = Ui.S(narrow ? 82 : 116);
@@ -629,7 +811,34 @@ namespace Fluxform
             }
             TextRenderer.DrawText(g, state, Ui.SmallStrong, pill, tone, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             x += chip;
-            cell(frames, RenderValue(job, "committed"), Ui.BodyStrong, Ui.Spectral);
+            string progress = RenderValue(job, "committed");
+            if (state == "analyzing" && analyze != null && analyze.Item3 > 0)
+                progress = Math.Min(99, analyze.Item2 * 100 / Math.Max(1, analyze.Item3)) + "%";
+            string workflowKey = RenderValue(job, "workflow");
+            long totalFrames = RenderNumber(job, "total_frames");
+            if (state == "queued" && totalFrames > 0 && renderCalibSecondsPerFrame > 0 &&
+                (workflowKey == "restyle" || workflowKey == "restyle-transform"))
+            {
+                // Measured-cost projection — the same calibration the settings
+                // dialog quotes, applied to this clip's exact frame count. Only
+                // measured numbers are shown; unmeasured hardware keeps the
+                // generic warning there rather than an invented figure here.
+                double seconds = renderCalibSecondsPerFrame * totalFrames + renderCalibAnchorSeconds;
+                progress = "~" + RenderProjectedDuration(seconds);
+            }
+            cell(frames, progress, Ui.BodyStrong, Ui.Spectral);
+            long committedTotal = RenderNumber(job, "total_frames"), committedNow = RenderNumber(job, "committed");
+            if ((state == "running" || state == "finalizing") && committedTotal > 0)
+            {
+                // A thin committed-fraction strip along the row's foot — the
+                // queue itself answers "how far along" at a glance.
+                var track = new Rectangle(bounds.Left + Ui.S(8), bounds.Bottom - Ui.S(4), bounds.Width - Ui.S(16), Ui.S(2));
+                using (var brush = new SolidBrush(Ui.Blend(Ui.ScarDeep, Ui.Structure, .5)))
+                    g.FillRectangle(brush, track);
+                int fillWidth = (int)(track.Width * Math.Min(1, (double)committedNow / committedTotal));
+                if (fillWidth > 0)
+                    using (var brush = new SolidBrush(Ui.GoldDim)) g.FillRectangle(brush, track.Left, track.Top, fillWidth, track.Height);
+            }
         }
 
         private static string RenderNormalizeReferenceToken(string value)
@@ -741,10 +950,239 @@ namespace Fluxform
                     return "Cloud backend requires explicit upload and per-job cost authorization.";
                 return null;
             }
-            if (!renderRestyleLocalReady) return "Local Wan VACE model is not installed. Run worker.py acquire-restyle.";
+            if (!renderRestyleRuntimeReady)
+            {
+                if (renderRestyleModulesMissing == 0 && !renderRestyleCuda)
+                    return "The local restyle runtime needs an NVIDIA CUDA GPU. " +
+                        (string.IsNullOrEmpty(renderRestyleCudaDetail) ? "None was detected on this machine." : renderRestyleCudaDetail + ".");
+                return "The local restyle runtime is not installed. Open Restyle settings and choose Install local restyle.";
+            }
+            if (!renderRestyleModelReady)
+                return "The local Wan VACE models are not installed. Open Restyle settings and choose Install local restyle.";
             if (renderRestyleControl == "depth" && !renderRestyleDepthReady)
-                return "Depth control model is not installed. Run worker.py acquire-restyle.";
+                return "Depth control model is not installed. Open Restyle settings and choose Install local restyle.";
             return null;
+        }
+
+        private sealed class RenderProgressBar : Control
+        {
+            internal double Fraction;
+            internal double Trail;
+            internal bool Indeterminate;
+            private readonly System.Windows.Forms.Timer pulse = new System.Windows.Forms.Timer { Interval = 50 };
+            private double phase;
+            internal RenderProgressBar()
+            {
+                DoubleBuffered = true;
+                Height = Ui.S(10);
+                pulse.Tick += (s, e) => { phase += .04; if (phase > 1.4) phase = -.4; Invalidate(); };
+            }
+            internal void Running(bool on) { if (on) pulse.Start(); else pulse.Stop(); }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                var g = e.Graphics;
+                g.Clear(Ui.Carbon);
+                var bounds = Rectangle.Inflate(ClientRectangle, 1, 1);
+                if (Indeterminate)
+                {
+                    int width = Math.Max(Ui.S(24), (int)(bounds.Width * .28));
+                    int x = bounds.Left + (int)((bounds.Width - width) * Math.Max(0, Math.Min(1, phase)));
+                    using (var brush = new SolidBrush(Ui.Gold)) g.FillRectangle(brush, x, bounds.Top, width, bounds.Height);
+                }
+                else
+                {
+                    // The trail is work in flight beyond the committed fraction —
+                    // a lighter extension that keeps moving between checkpoint bursts.
+                    if (Trail > Fraction)
+                    {
+                        int trailWidth = (int)(bounds.Width * Math.Min(1, Trail));
+                        using (var brush = new SolidBrush(Ui.GoldDim)) g.FillRectangle(brush, bounds.Left, bounds.Top, trailWidth, bounds.Height);
+                    }
+                    if (Fraction > 0)
+                    {
+                        int width = (int)(bounds.Width * Math.Min(1, Fraction));
+                        using (var brush = new SolidBrush(Ui.Gold)) g.FillRectangle(brush, bounds.Left, bounds.Top, width, bounds.Height);
+                    }
+                }
+                using (var pen = new Pen(Ui.Structure)) g.DrawRectangle(pen, bounds.Left, bounds.Top, bounds.Width - 1, bounds.Height - 1);
+            }
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) pulse.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        private static string RenderFormatBytes(double bytes)
+        {
+            if (bytes >= 1e9) return (bytes / 1e9).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+            if (bytes >= 1e6) return (bytes / 1e6).ToString("0", CultureInfo.InvariantCulture) + " MB";
+            return (bytes / 1e3).ToString("0", CultureInfo.InvariantCulture) + " KB";
+        }
+
+        private static double RenderFreeSpace(string path)
+        {
+            try
+            {
+                string root = Path.GetPathRoot(Path.GetFullPath(path));
+                return new DriveInfo(root).AvailableFreeSpace;
+            }
+            catch (Exception) { return double.MaxValue; }
+        }
+
+        private string RenderAcquireSummary(bool runtimeMissing, bool modelsMissing)
+        {
+            double download = (runtimeMissing ? 4.4e9 : 0) + (modelsMissing ? 19.5e9 : 0);
+            if (runtimeMissing && modelsMissing)
+                return "download about " + RenderFormatBytes(download) + " (CUDA torch runtime plus the Wan VACE and depth-control models)";
+            if (runtimeMissing) return "download about " + RenderFormatBytes(download) + " (CUDA torch runtime and inference packages)";
+            return "download about " + RenderFormatBytes(download) + " (Wan VACE and depth-control models)";
+        }
+
+        private bool RenderAcquireSpaceProblem(bool runtimeMissing, bool modelsMissing, out string problem)
+        {
+            problem = null;
+            if (modelsMissing)
+            {
+                string modelsRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FLUXFORM", "chronotrix", "restyle-models");
+                double free = RenderFreeSpace(modelsRoot);
+                if (free < 21e9) problem = "The models need about 20 GB of free space on " + Path.GetPathRoot(modelsRoot) +
+                    " but only " + RenderFormatBytes(free) + " is available.";
+            }
+            if (problem == null && runtimeMissing)
+            {
+                string overlay = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "FLUXFORM", "chronotrix", "restyle-runtime");
+                double free = RenderFreeSpace(overlay);
+                if (free < 10e9) problem = "The runtime needs about 9 GB of free space on " + Path.GetPathRoot(overlay) +
+                    " during installation but only " + RenderFormatBytes(free) + " is available.";
+            }
+            return problem != null;
+        }
+
+        private void RenderOfferAcquisition(Form owner, Action completed)
+        {
+            bool runtimeMissing = renderRestyleModulesMissing != 0, modelsMissing = !renderRestyleModelReady || !renderRestyleDepthReady;
+            if (!runtimeMissing && !modelsMissing) return;
+            string spaceProblem;
+            if (RenderAcquireSpaceProblem(runtimeMissing, modelsMissing, out spaceProblem))
+            {
+                FluxDialog.Show(owner, "Install local restyle", spaceProblem, null, FluxIcon.Warning,
+                    new FluxDialog.ActionSpec { Text = "OK", Kind = FluxButtonKind.Primary, Default = true });
+                return;
+            }
+            if (FluxDialog.Show(owner, "Install local restyle",
+                "This will " + RenderAcquireSummary(runtimeMissing, modelsMissing) + ". Everything stays on this machine; the models are Apache-2.0 user-acquired components. Downloads resume if interrupted.\n\nContinue?",
+                null, FluxIcon.Info,
+                new FluxDialog.ActionSpec { Text = "Install", Kind = FluxButtonKind.Primary, Default = true },
+                new FluxDialog.ActionSpec { Text = "Cancel", Kind = FluxButtonKind.Ghost, Cancel = true }) != 0) return;
+            RenderRunAcquisition(owner, completed);
+        }
+
+        private void RenderRunAcquisition(Form owner, Action completed)
+        {
+            if (renderAcquiring) return;
+            renderAcquiring = true;
+            using (var dialog = new FluxWindow { Text = "Install local restyle", Size = new Size(Ui.S(520), Ui.S(190)),
+                MinimumSize = new Size(Ui.S(520), Ui.S(190)), MaximumSize = new Size(Ui.S(520), Ui.S(190)),
+                StartPosition = FormStartPosition.CenterParent, BackColor = Ui.Obsidian, ForeColor = Ui.Spectral,
+                ShowInTaskbar = false, MaximizeBox = false, MinimizeBox = false })
+            {
+                var phase = new Label { Text = "Preparing…", Dock = DockStyle.Top, Height = Ui.S(30), Font = Ui.Body,
+                    ForeColor = Ui.Spectral, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Ui.S(12), 0, 0, 0) };
+                var detail = new Label { Text = "", Dock = DockStyle.Top, Height = Ui.S(24), Font = Ui.Small,
+                    ForeColor = Ui.Muted, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(Ui.S(12), 0, 0, 0) };
+                var bar = new RenderProgressBar { Dock = DockStyle.Top, Indeterminate = true, Margin = new Padding(Ui.S(12)) };
+                var barHost = new Panel { Dock = DockStyle.Top, Height = Ui.S(26), Padding = new Padding(Ui.S(12), Ui.S(6), Ui.S(12), 0) };
+                barHost.Controls.Add(bar);
+                var cancelRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Ui.S(46), FlowDirection = FlowDirection.RightToLeft };
+                FluxButton cancel = null;
+                cancel = RenderButton("Cancel", () => {
+                    var token = cancel.Tag as CancellationTokenSource;
+                    if (token != null) token.Cancel();
+                    cancel.Enabled = false;
+                }, 86);
+                cancelRow.Controls.Add(cancel);
+                dialog.Controls.Add(barHost);
+                dialog.Controls.Add(detail);
+                dialog.Controls.Add(phase);
+                dialog.Controls.Add(cancelRow);
+                var cts = new CancellationTokenSource();
+                cancel.Tag = cts;
+                bool runtimeMissing = renderRestyleModulesMissing != 0;
+                bool modelsMissing = !renderRestyleModelReady || !renderRestyleDepthReady;
+                string failure = null;
+                bool finished = false;
+                Action<Dictionary<string, object>> progress = row => {
+                    if (dialog.IsDisposed) return;
+                    if (RenderValue(row, "event") != "acquire-progress") return;
+                    dialog.BeginInvoke((Action)(() => {
+                        if (dialog.IsDisposed) return;
+                        string stage = RenderValue(row, "phase"), text = RenderValue(row, "detail");
+                        phase.Text = string.IsNullOrEmpty(text) ? stage : text;
+                        long done = 0, total = 0;
+                        long.TryParse(RenderValue(row, "bytes_done"), out done);
+                        long.TryParse(RenderValue(row, "bytes_total"), out total);
+                        if (total > 0)
+                        {
+                            bar.Indeterminate = false;
+                            bar.Fraction = done / (double)total;
+                            detail.Text = RenderFormatBytes(done) + " of " + RenderFormatBytes(total);
+                        }
+                        else
+                        {
+                            bar.Indeterminate = true;
+                            detail.Text = "";
+                        }
+                        bar.Invalidate();
+                    }));
+                };
+                Func<Task> acquire = async () => {
+                    try
+                    {
+                        if (runtimeMissing)
+                            await RenderCommand(new[] { "acquire-runtime" }, progress, cts.Token);
+                        if (modelsMissing)
+                            await RenderCommand(new[] { "acquire-restyle" }, progress, cts.Token);
+                        finished = true;
+                    }
+                    catch (OperationCanceledException) { failure = null; }
+                    catch (Exception error) { failure = error.Message; }
+                };
+                dialog.Shown += async (s, e) => {
+                    await acquire();
+                    if (dialog.IsDisposed) return;
+                    if (finished)
+                    {
+                        phase.Text = "Verifying the installation…";
+                        detail.Text = "";
+                        try { await RenderRefreshCapabilities(); } catch (Exception) { }
+                        finished = renderRestyleRuntimeReady && renderRestyleModelReady && renderRestyleDepthReady;
+                        if (!finished && failure == null)
+                            failure = renderRestyleModulesMissing == 0 && !renderRestyleCuda ?
+                                "The runtime and models installed correctly, but no NVIDIA CUDA GPU was detected. Local restyle needs one; the cloud backend works without it." :
+                                "Installation finished but the runtime does not report ready. Check the restyle settings.";
+                    }
+                    dialog.DialogResult = finished ? DialogResult.OK : DialogResult.Cancel;
+                    dialog.Close();
+                };
+                bar.Running(true);
+                dialog.ShowDialog(owner);
+                cts.Cancel();
+                cts.Dispose();
+                renderAcquiring = false;
+                if (finished)
+                {
+                    RenderButtons();
+                    completed();
+                }
+                else if (failure != null)
+                {
+                    FluxDialog.Show(owner, "Install local restyle", failure + "\n\nDownloads resume where they stopped when you try again.",
+                        null, FluxIcon.Warning, new FluxDialog.ActionSpec { Text = "OK", Kind = FluxButtonKind.Primary, Default = true });
+                }
+            }
         }
 
         private void RenderEditRestyleSettings()
@@ -774,11 +1212,11 @@ namespace Fluxform
                 };
 
                 var backend = new FluxDropdown { AccessibleName = "Restyle backend" };
-                backend.Items.AddRange(new object[] {
-                    new RenderChoice { Text = "Local Wan2.1 VACE · private · offline", Value = "wan-vace-local" },
-                    new RenderChoice { Text = "fal.ai LTX 2.3 render-to-real · cloud · paid", Value = "fal-ltx23-render-to-real" }
-                });
-                backend.SelectedIndex = renderRestyleBackend == "fal-ltx23-render-to-real" ? 1 : 0;
+                backend.Items.Add(new RenderChoice { Text = "Local Wan2.1 VACE · private · offline", Value = "wan-vace-local" });
+                var cloudChoice = new RenderChoice { Text = "fal.ai LTX 2.3 render-to-real · cloud · billed per render", Value = "fal-ltx23-render-to-real" };
+                bool cloudRevealed = renderRestyleBackend == "fal-ltx23-render-to-real";
+                if (cloudRevealed) backend.Items.Add(cloudChoice);
+                backend.SelectedIndex = cloudRevealed ? 1 : 0;
                 var controlMode = new FluxDropdown { AccessibleName = "Source adherence control" };
                 controlMode.Items.AddRange(new object[] {
                     new RenderChoice { Text = "Luminance structure · balanced fidelity", Value = "gray" },
@@ -789,7 +1227,15 @@ namespace Fluxform
                 firstRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 firstRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                 firstRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-                var backendPanel = wrap(backend); backendPanel.Controls.Add(caption("Backend"));
+                var backendPanel = wrap(backend);
+                var backendCaption = new Panel { Dock = DockStyle.Top, Height = Ui.S(17) };
+                var cloudReveal = new FluxButton { Icon = FluxIcon.More, IconOnly = true, Kind = FluxButtonKind.Ghost,
+                    RestingPlate = true, ForeColor = Ui.Spectral,
+                    Size = new Size(Ui.S(26), Ui.S(17)), Dock = DockStyle.Right, AccessibleName = "Show cloud backend (fal.ai)" };
+                AdjacentTip.Attach(cloudReveal, "Toggle the fal.ai cloud backend — rendered on fal.ai infrastructure, billed per render by fal.ai (manual opt-in)");
+                backendCaption.Controls.Add(caption("Backend"));
+                backendCaption.Controls.Add(cloudReveal);
+                backendPanel.Controls.Add(backendCaption);
                 var controlPanel = wrap(controlMode); controlPanel.Controls.Add(caption("Motion/scene control"));
                 firstRow.Controls.Add(backendPanel, 0, 0);
                 firstRow.Controls.Add(controlPanel, 1, 0);
@@ -857,6 +1303,31 @@ namespace Fluxform
                     Dock = DockStyle.Fill, Font = Ui.Body, ForeColor = Ui.Spectral, AccessibleName = "Authorize cloud charges" };
                 hints.SetToolTip(temporal, "Guide the next generated chunk with the previous frame to reduce visual jumps.");
                 options.Controls.AddRange(new Control[] { restoreFirst, temporal, cloudUpload, cloudCost });
+                Action syncCloud = () => {
+                    bool selected = backend.SelectedItem == cloudChoice;
+                    cloudUpload.Visible = cloudCost.Visible = selected;
+                };
+                var cloudAction = new PickerAction { Text = cloudRevealed ? "Hide cloud backend" : "Reveal cloud backend · fal.ai — billed per render" };
+                Action toggleCloud = () => {
+                    cloudRevealed = !cloudRevealed;
+                    if (cloudRevealed)
+                    {
+                        if (!backend.Items.Contains(cloudChoice)) backend.Items.Add(cloudChoice);
+                    }
+                    else
+                    {
+                        if (backend.SelectedItem == cloudChoice) backend.SelectedIndex = 0;
+                        backend.Items.Remove(cloudChoice);
+                    }
+                    cloudReveal.AccessibleName = cloudRevealed ? "Hide cloud backend (fal.ai)" : "Show cloud backend (fal.ai)";
+                    cloudAction.Text = cloudRevealed ? "Hide cloud backend" : "Reveal cloud backend · fal.ai — billed per render";
+                    syncCloud();
+                };
+                cloudAction.Run = toggleCloud;
+                backend.FooterActions.Add(cloudAction);
+                cloudReveal.Click += delegate { toggleCloud(); };
+                backend.SelectedIndexChanged += delegate { syncCloud(); };
+                syncCloud();
                 layout.Controls.Add(options, 0, 5);
 
                 var referenceRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4 };
@@ -913,9 +1384,10 @@ namespace Fluxform
                 }, 70), 3, 0);
                 layout.Controls.Add(referenceRow, 0, 6);
 
+                string referenceNote = "Reference image priority: <video>-first-frame.png beside the source, then settings/restyle-realism-reference.png, otherwise a reference image is generated automatically once per job. Cloud is optional, paid, and never falls back silently.";
                 var warning = new Label { Dock = DockStyle.Fill, Font = Ui.Body, ForeColor = Ui.Muted,
                     TextAlign = ContentAlignment.MiddleLeft,
-                    Text = "Reference image priority: <video>-first-frame.png beside the source, then settings/restyle-realism-reference.png, otherwise a reference image is generated automatically once per job. Cloud is optional, paid, and never falls back silently." };
+                    Text = RenderRestyleCostNote(true) + referenceNote };
                 layout.Controls.Add(warning, 0, 7);
 
                 var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
@@ -944,6 +1416,24 @@ namespace Fluxform
                 }, 105));
                 buttons.Controls.Add(RenderButton("Cancel", () => dialog.Close(), 72));
                 ((FluxButton)buttons.Controls[0]).Kind = FluxButtonKind.Primary;
+                bool installNeeded = renderRestyleModulesMissing != 0 || !renderRestyleModelReady || !renderRestyleDepthReady;
+                if (installNeeded)
+                {
+                    FluxButton install = null;
+                    install = RenderButton("Install local restyle…", () => {
+                        RenderOfferAcquisition(dialog, () => {
+                            warning.Text = "Local restyle is installed and ready. The runtime and models stay on this machine.";
+                            warning.ForeColor = Ui.GoldDim;
+                        });
+                        install.Visible = renderRestyleModulesMissing != 0 || !renderRestyleModelReady || !renderRestyleDepthReady;
+                    }, 150);
+                    install.Name = "RestyleInstallButton";
+                    buttons.Controls.Add(install);
+                    if (renderRestyleBackend != "fal-ltx23-render-to-real")
+                        warning.Text = "The local backend is not installed yet. Choose Install local restyle to download the runtime and models; they never leave this machine.";
+                }
+                else if (!renderRestyleRuntimeReady && !renderRestyleCuda && renderRestyleBackend != "fal-ltx23-render-to-real")
+                    warning.Text = "The local backend is installed, but it needs an NVIDIA CUDA GPU and none was detected. The cloud backend works without one.";
                 layout.Controls.Add(buttons, 0, 8);
                 dialog.Controls.Add(layout);
                 dialog.ShowDialog(this);
@@ -1001,14 +1491,17 @@ namespace Fluxform
                 {
                     int steps = renderRestyleSteps > 0 ? renderRestyleSteps : max ? 50 : 30;
                     renderQualityNote.Text = chainPrefix + "Local · " + steps.ToString(CultureInfo.InvariantCulture) + " steps · " +
-                        (max ? "higher internal resolution" : "lower internal resolution");
+                        (max ? "higher internal resolution" : "lower internal resolution") +
+                        " · " + RenderRestyleCostNote(false);
                 }
             }
             else renderQualityNote.Text = max ? (RenderSelected(renderWorkflow) == "restore" ?
                 "Fine-detail cleanup · slower export" : "Finer compression · slower export") : "Source size · H.264 MP4";
             renderRestyleSettings.Visible = restyle;
             renderRestyleSettings.Enabled = renderReady && restyle && !renderBusy;
-            renderSubjects.Visible = transform && renderSubjectSupport;
+            renderFastPass.Visible = transform;
+            renderFastPass.Enabled = renderAnchors.Count == 0;
+            renderSubjects.Visible = transform && renderSubjectSupport && !renderFastPass.Checked;
             renderSubjects.Enabled = renderReady && renderSource != null && RenderSelected(renderVideo) != null && !renderBusy;
             renderImport.Text = renderSource == null ? "Import video" : "Import another";
             renderSubjects.Text = renderAnchors.Count == 0 ? "Select subject" :
@@ -1018,19 +1511,237 @@ namespace Fluxform
                 RenderSelected(renderVideo) != null && RenderSelected(renderAudio) != null &&
                 (!transform || RenderSelected(renderIdentity) != null) && (!restyle || RenderRestyleProblem() == null);
             bool resumable = phase == "queued" || phase == "paused" || phase == "interrupted" || phase == "failed";
-            bool running = phase == "analyzing" || phase == "running" || phase == "finalizing";
             string runText = phase == "paused" || phase == "interrupted" ? "Resume" : phase == "failed" ? "Retry" : "Run selected";
-            if (renderRun.Text != runText) { renderRun.Text = renderRun.AccessibleName = runText; hints.SetToolTip(renderRun, runText); }
+            if (renderRun.Text != runText) renderRun.Text = renderRun.AccessibleName = runText;
             renderRun.Enabled = renderReady && !renderBusy && renderActiveId == null && resumable;
-            renderPause.Enabled = renderReady && running;
-            renderCancel.Enabled = renderReady && (running || resumable);
-            renderReveal.Enabled = phase == "completed";
-            renderCompare.Enabled = renderReady && phase == "completed";
-            renderClean.Enabled = renderReady && (phase == "completed" || phase == "canceled") &&
-                RenderValue(job, "cache_cleared") != "True";
+            renderJobMenu.Enabled = renderReady && renderQueue.Items.Count > 0;
         }
 
         private string renderFailure;
+
+        private string RenderRestyleCostNote(bool full)
+        {
+            // Honest diffusion-cost expectation. Measured calibration (written by
+            // the worker after real chunks on this machine) beats the generic
+            // caution; nothing is promised that was not measured.
+            if (renderCalibSecondsPerFrame > 0)
+            {
+                double perOutputSecond = renderCalibSecondsPerFrame * 30 / 60;
+                string rate = perOutputSecond >= 1.5 ? "~" + Math.Round(perOutputSecond).ToString(CultureInfo.InvariantCulture) + "min" :
+                    "~" + Math.Round(perOutputSecond * 60).ToString(CultureInfo.InvariantCulture) + "s";
+                string anchor = renderCalibAnchorSeconds > 0
+                    ? " The first render additionally generates the reference anchor once — measured " +
+                      Math.Max(1, Math.Round(renderCalibAnchorSeconds / 60)).ToString(CultureInfo.InvariantCulture) + "min here."
+                    : " The first render additionally generates the reference anchor once (minutes).";
+                return full
+                    ? "Measured on this machine: " + rate + " of compute per output second of video — a 10-second clip means hours, not minutes." + anchor + " "
+                    : "measured " + rate + " compute/output-second here";
+            }
+            string lowSpec = renderRestyleVramBytes > 0 && renderRestyleVramBytes < 14e9
+                ? "This GPU (" + Math.Round(renderRestyleVramBytes / 1073741824d).ToString(CultureInfo.InvariantCulture) +
+                  " GB VRAM) is below what keeps the model resident — it will swap through system memory, roughly doubling render time. "
+                : "";
+            return full
+                ? "Full-video diffusion is heavy compute: expect many minutes per output second on a mid-range GPU — hours even for short clips. " + lowSpec +
+                  "The first render additionally generates the reference anchor once (minutes). "
+                : "heavy compute — hours even for short clips" + (lowSpec == "" ? "" : " · GPU will memory-swap (slower path)");
+        }
+
+        private string RenderElapsedText(string id, string state)
+        {
+            // The worker accumulates active seconds in job state (pause exits
+            // the process, so only real compute counts); the host extrapolates
+            // between worker events so the clock visibly ticks every second.
+            if (id == "") return "";
+            Tuple<long, int> mark;
+            if (!renderElapsed.TryGetValue(id, out mark)) return "";
+            long seconds = mark.Item1;
+            if (state == "analyzing" || state == "running" || state == "finalizing")
+                seconds += Math.Max(0, Environment.TickCount - mark.Item2) / 1000;
+            TimeSpan span = TimeSpan.FromSeconds(seconds);
+            return "elapsed " + (span.TotalHours >= 1
+                ? ((int)span.TotalHours).ToString(CultureInfo.InvariantCulture) + ":" + span.ToString(@"mm\:ss")
+                : span.ToString(@"mm\:ss"));
+        }
+
+        private string RenderEtaText(string id, string state)
+        {
+            // Projected remaining diffusion time, measured by the worker from real
+            // step/chunk rates on this hardware. Counts down between heartbeats.
+            if (id == "") return "";
+            Tuple<long, int> mark;
+            if (!renderEta.TryGetValue(id, out mark)) return "";
+            long seconds = mark.Item1;
+            if (state == "analyzing" || state == "running")
+                seconds = Math.Max(0, seconds - Math.Max(0, Environment.TickCount - mark.Item2) / 1000);
+            if (seconds <= 0) return "";
+            long minutes = (seconds + 30) / 60;
+            if (minutes < 1) return "~1min left";
+            if (minutes < 60) return "~" + minutes.ToString(CultureInfo.InvariantCulture) + "min left";
+            long hours = minutes / 60, rest = minutes % 60;
+            return "~" + hours.ToString(CultureInfo.InvariantCulture) + "h" +
+                rest.ToString("00", CultureInfo.InvariantCulture) + "m left";
+        }
+
+        private string RenderProgressDetail(Dictionary<string, object> job)
+        {
+            string detail = RenderProgressDetailCore(job);
+            string elapsed = RenderElapsedText(RenderValue(job, "id"), RenderValue(job, "state"));
+            if (elapsed != "") detail += " · " + elapsed;
+            string eta = RenderEtaText(RenderValue(job, "id"), RenderValue(job, "state"));
+            if (eta != "") detail += " · " + eta;
+            return detail;
+        }
+
+        private string RenderProgressDetailCore(Dictionary<string, object> job)
+        {
+            if (RenderValue(job, "state") == "analyzing")
+            {
+                Tuple<string, long, long, long, long> analyze;
+                if (renderAnalyze.TryGetValue(RenderValue(job, "id"), out analyze) && analyze != null)
+                {
+                    string phase = analyze.Item1;
+                    long done = analyze.Item2, total = analyze.Item3;
+                    string count = total > 0
+                        ? done.ToString("N0", CultureInfo.InvariantCulture) + " of " + total.ToString("N0", CultureInfo.InvariantCulture) +
+                          " (" + Math.Min(99, done * 100 / Math.Max(1, total)) + "%)"
+                        : "";
+                    if (phase == "hashing source")
+                        return total > 0 ? "Hashing the source for tamper evidence — " + Math.Min(99, done * 100 / Math.Max(1, total)) + "%"
+                            : "Hashing the source for tamper evidence";
+                    if (phase == "validating frames")
+                        return "Validating the source timeline — frame " + count;
+                    if (phase == "preparing renderer")
+                        return "Preparing the renderer — model load plus one-time GPU warmup can take minutes on a contended GPU";
+                    if (phase == "rendering first frames")
+                        return "Rendering the first frames — live progress starts at the first checkpoint" +
+                            (count != "" ? " — frame " + count : "");
+                    if (phase == "diffusing first chunk")
+                        return "Diffusing the first restyle chunk — step " + count;
+                    return "Analyzing — " + phase + (count != "" ? " " + count : "");
+                }
+                return "Analyzing the source and verifying the checkpoint";
+            }
+            if (RenderValue(job, "state") == "running")
+            {
+                string line = RenderValue(job, "committed") + " saved frames";
+                Tuple<string, long, long, long, long> analyze;
+                if (renderAnalyze.TryGetValue(RenderValue(job, "id"), out analyze) && analyze != null &&
+                    (analyze.Item1 == "diffusing chunk" || analyze.Item1 == "decoding chunk" || analyze.Item1 == "finalizing chunk") &&
+                    (analyze.Item3 > 0 || analyze.Item1 != "diffusing chunk"))
+                {
+                    string chunkRef = analyze.Item5 > 0
+                        ? "chunk " + analyze.Item4.ToString(CultureInfo.InvariantCulture) + " of " +
+                          analyze.Item5.ToString(CultureInfo.InvariantCulture) + " · "
+                        : "chunk ";
+                    if (analyze.Item1 == "decoding chunk")
+                        return line + " · " + chunkRef + "decoding video — silent minutes are normal here";
+                    if (analyze.Item1 == "finalizing chunk")
+                        return line + " · " + chunkRef + "finalizing — writing and restoring frames";
+                    string steps = "diffusion — step " +
+                        analyze.Item2.ToString(CultureInfo.InvariantCulture) + " of " +
+                        analyze.Item3.ToString(CultureInfo.InvariantCulture);
+                    return line + " · " + chunkRef + steps;
+                }
+                return line;
+            }
+            return RenderValue(job, "committed") + " saved frames";
+        }
+
+        private Dictionary<string, object> RenderQueueRow(string id)
+        {
+            if (id == null || renderQueue == null) return null;
+            foreach (Dictionary<string, object> row in renderQueue.Items)
+                if (RenderValue(row, "id") == id) return row;
+            return null;
+        }
+
+        private void RenderHeroRefresh()
+        {
+            if (renderHero == null) return;
+            if (renderClock == null)
+            {
+                renderClock = new System.Windows.Forms.Timer { Interval = 1000 };
+                renderClock.Tick += delegate { RenderHeroRefresh(); RenderSelectionChanged(); };
+            }
+            string id = renderActiveId;
+            Dictionary<string, object> row = RenderQueueRow(id);
+            if (row == null)
+            {
+                // No host-driven run — adopt any live row (a worker may still be
+                // finishing after a restart-less orphan, or finalizing).
+                foreach (Dictionary<string, object> candidate in renderQueue.Items)
+                {
+                    string candidateState = RenderValue(candidate, "state");
+                    if (candidateState == "analyzing" || candidateState == "running" || candidateState == "finalizing")
+                    {
+                        row = candidate;
+                        id = RenderValue(candidate, "id");
+                        break;
+                    }
+                }
+            }
+            bool visible = row != null;
+            if (visible != renderHero.Visible)
+            {
+                renderHero.Visible = visible;
+                if (visible) renderClock.Start(); else renderClock.Stop();
+                if (!visible) renderHeroBar.Running(false);
+                if (renderDensityApply != null) renderDensityApply();
+            }
+            if (!visible) { renderHeroId = null; return; }
+            renderHeroId = id;
+            string state = RenderValue(row, "state");
+            long committed = RenderNumber(row, "committed");
+            long total = RenderNumber(row, "total_frames");
+            Tuple<long, long> live;
+            if (renderLive.TryGetValue(id, out live))
+            {
+                if (live.Item1 > committed) committed = live.Item1;
+                if (live.Item2 > 0) total = live.Item2;
+            }
+            renderHeroTitle.Text = Path.GetFileName(RenderValue(row, "destination")) + " · " + RenderValue(row, "workflow");
+            var fresh = new Dictionary<string, object>(row);
+            fresh["committed"] = committed.ToString(CultureInfo.InvariantCulture);
+            renderHeroDetail.Text = RenderProgressDetail(fresh);
+            Tuple<string, long, long, long, long> analyze;
+            bool hasDetail = renderAnalyze.TryGetValue(id, out analyze) && analyze != null;
+            bool indeterminate = false;
+            double fraction = 0, trail = 0;
+            if (state == "analyzing")
+            {
+                if (hasDetail && analyze.Item3 > 0) fraction = (double)analyze.Item2 / analyze.Item3;
+                else indeterminate = true;
+            }
+            else if (state == "finalizing") indeterminate = true;
+            else if (total > 0)
+            {
+                fraction = Math.Min(1, (double)committed / total);
+                // Between checkpoint bursts the committed fraction freezes for
+                // minutes — the diffusion step within the current chunk keeps
+                // moving, so extend it as a lighter in-flight trail.
+                if (hasDetail && analyze.Item1.StartsWith("diffusing") && analyze.Item5 > 0 && analyze.Item3 > 0)
+                    trail = Math.Min(1, fraction + (double)analyze.Item2 / analyze.Item3 / analyze.Item5);
+            }
+            else if (committed > 0) indeterminate = true;
+            renderHeroBar.Indeterminate = indeterminate;
+            renderHeroBar.Fraction = fraction;
+            renderHeroBar.Trail = trail;
+            renderHeroBar.Running(indeterminate || fraction < 1);
+            renderHeroBar.Invalidate();
+            bool liveState = state == "analyzing" || state == "running";
+            renderHeroPause.Enabled = renderReady && liveState;
+            renderHeroCancel.Enabled = renderReady && liveState;
+        }
+
+        private async Task RenderHeroSignal(string op)
+        {
+            string id = renderHeroId;
+            if (id == null) return;
+            try { await RenderCommand(new[] { op, Path.Combine(RenderQueueRoot, id) }); }
+            catch (Exception error) { if (!closing) renderStatus.Text = error.Message; }
+        }
+
         private static string RenderRecovery(string error)
         {
             string t = error.ToLowerInvariant();
@@ -1057,7 +1768,7 @@ namespace Fluxform
                 renderStatus.Cursor = error != "" ? Cursors.Hand : Cursors.Default;
                 hints.SetToolTip(renderStatus, error != "" ? "Show failure details" : RenderValue(job, "destination"));
                 renderStatus.ForeColor = error != "" ? Ui.Warning : Ui.Muted;
-                renderStatus.Text = error != "" ? RenderRecovery(error) + "  Details..." : status + " · " + RenderValue(job, "committed") + " saved frames";
+                renderStatus.Text = error != "" ? RenderRecovery(error) + "  Details..." : status + " · " + RenderProgressDetail(job);
                 if (error == "" && RenderValue(job, "preset") == "max-quality/1") renderStatus.Text += " · Max quality";
                 if (proof != null && proof.ContainsKey("unmodified_frames"))
                     renderStatus.Text += " · " + RenderValue(proof, "unmodified_frames") + " frames without a verified face replacement. Review the export.";
@@ -1139,6 +1850,8 @@ namespace Fluxform
         {
             return RenderAction(async () => {
                 renderSource = null;
+                renderVideoFrameCounts.Clear();
+                renderVideoFramesExact.Clear();
                 renderVideo.Items.Clear();
                 renderAudio.Items.Clear();
                 renderVideo.SelectedItem = null;
@@ -1161,15 +1874,35 @@ namespace Fluxform
                 var streams = (System.Collections.IEnumerable)row["streams"];
                 int audioCount = 0, defaultAudio = -1;
                 string unsupportedVideo = null;
+                renderStreamNotes.Clear();
                 foreach (Dictionary<string, object> stream in streams)
                 {
                     string index = RenderValue(stream, "index"), codec = RenderValue(stream, "codec");
                     if (RenderValue(stream, "kind") == "video" && !(bool)stream["attached"])
                     {
                         string unsupported = RenderValue(stream, "unsupported");
-                        if (unsupported == "") renderVideo.Items.Add(new RenderChoice { Value = index, Text = index + " · " + codec + " · " +
-                            RenderValue(stream, "width") + "×" + RenderValue(stream, "height") });
+                        if (unsupported == "")
+                        {
+                            string width = RenderValue(stream, "width"), height = RenderValue(stream, "height");
+                            int degrees;
+                            if (int.TryParse(RenderValue(stream, "rotation"), NumberStyles.Integer, CultureInfo.InvariantCulture, out degrees) &&
+                                (degrees == 90 || degrees == 270))
+                            {
+                                string swap = width; width = height; height = swap;
+                            }
+                            string tag = RenderConversionTag(stream);
+                            renderVideo.Items.Add(new RenderChoice { Value = index, Text = index + " · " + codec + " · " +
+                                width + "×" + height + (tag == "" ? "" : " · " + tag) });
+                            string note = RenderConversionNote(stream);
+                            if (note != "") renderStreamNotes[index] = note;
+                        }
                         else if (unsupportedVideo == null) unsupportedVideo = unsupported;
+                        int streamFrames;
+                        if (int.TryParse(RenderValue(stream, "frames"), NumberStyles.Integer, CultureInfo.InvariantCulture, out streamFrames) && streamFrames > 0)
+                        {
+                            renderVideoFrameCounts[index] = streamFrames;
+                            renderVideoFramesExact[index] = RenderValue(stream, "frames_exact") == "True";
+                        }
                     }
                     else if (RenderValue(stream, "kind") == "audio")
                     {
@@ -1197,11 +1930,52 @@ namespace Fluxform
                 renderAudio.Items.Add(new RenderChoice { Value = "silent", Text = "Export without audio" });
                 renderVideo.SelectedIndex = 0;
                 if (audioCount == 0 || copyCount != 0) renderAudio.SelectedIndex = Math.Max(0, defaultAudio);
+                string ingestNote = "";
+                if (renderVideo.Items.Count != 0)
+                {
+                    string selectedIndex = ((RenderChoice)renderVideo.Items[0]).Value;
+                    if (!renderStreamNotes.TryGetValue(selectedIndex, out ingestNote)) ingestNote = "";
+                }
                 renderStatus.Text = renderAudio.SelectedIndex < 0 ?
                     "This audio cannot be copied to MP4. Choose another source or select Export without audio." :
                     audioCount > 1 ? "A compatible audio track is selected. Change it in Audio stream if needed." :
                     "Choose a workflow and quality, then queue your export.";
+                if (ingestNote != "") renderStatus.Text = ingestNote + " " + renderStatus.Text;
             });
+        }
+
+        private static string RenderConversionKind(Dictionary<string, object> stream)
+        {
+            string conversion = RenderValue(stream, "conversion");
+            if (conversion == "srgb") return "srgb";
+            if (conversion == "hlg") return "hlg";
+            if (conversion == "pq") return "pq";
+            if (conversion == "bt601") return "bt601";
+            return "";
+        }
+
+        private static string RenderConversionTag(Dictionary<string, object> stream)
+        {
+            string kind = RenderConversionKind(stream);
+            string tag = kind == "srgb" ? "sRGB" : kind == "hlg" ? "HLG · tone-mapped" :
+                kind == "pq" ? "PQ HDR · tone-mapped" : kind == "bt601" ? "BT.601" : "";
+            int degrees;
+            if (int.TryParse(RenderValue(stream, "rotation"), NumberStyles.Integer, CultureInfo.InvariantCulture, out degrees) && degrees != 0)
+                tag += (tag == "" ? "" : " · ") + "rotated " + degrees + "°";
+            return tag;
+        }
+
+        private static string RenderConversionNote(Dictionary<string, object> stream)
+        {
+            string kind = RenderConversionKind(stream);
+            string note = kind == "srgb" ? "sRGB source — converted to BT.709 during rendering." :
+                kind == "hlg" ? "HLG HDR source — tone-mapped to BT.709 SDR during rendering." :
+                kind == "pq" ? "PQ HDR source — tone-mapped to BT.709 SDR during rendering." :
+                kind == "bt601" ? "BT.601 source — matrix-corrected to BT.709 during rendering." : "";
+            int degrees;
+            if (int.TryParse(RenderValue(stream, "rotation"), NumberStyles.Integer, CultureInfo.InvariantCulture, out degrees) && degrees != 0)
+                note += (note == "" ? "" : " ") + "Display rotation of " + degrees + "° is baked into the output.";
+            return note;
         }
 
         private void RenderShowUnsupportedSource(string input, string problem)
@@ -1259,7 +2033,9 @@ namespace Fluxform
                     bool useRestyle = workflow == "restyle" || workflow == "restyle-transform";
                     if (useTransform)
                     {
-                        string directory = Path.Combine(IdentityStore.StateRoot(root), "chronotrix");
+                        // Snapshots stage beneath chronotrix\jobs: machine installs grant user
+                        // write only on the jobs wedge, never on the shipped worker directory.
+                        string directory = Path.Combine(IdentityStore.StateRoot(root), "chronotrix", "jobs", ".snapshots");
                         Directory.CreateDirectory(directory);
                         snapshot = Path.Combine(directory, "identity-" + Guid.NewGuid().ToString("N") + ".json");
                         string identity = RenderSelected(renderIdentity);
@@ -1270,6 +2046,7 @@ namespace Fluxform
                                 anchor.X.ToString(CultureInfo.InvariantCulture), anchor.Y.ToString(CultureInfo.InvariantCulture) });
                         if (renderAnchors.Count != 0)
                             args.AddRange(new[] { "--subject-source-stamp", renderAnchorBytes, renderAnchorModified });
+                        if (renderFastPass.Checked) args.Add("--fast-single-face");
                     }
                     if (useRestyle)
                     {
@@ -1334,8 +2111,10 @@ namespace Fluxform
         {
             string input = renderSource, video = RenderSelected(renderVideo);
             if (input == null || video == null) return;
-            using (var dialog = new FluxWindow { Text = "Select subject", Size = new Size(Ui.S(744), Ui.S(536)),
-                MinimumSize = new Size(Ui.S(690), Ui.S(430)), StartPosition = FormStartPosition.CenterParent,
+            int frameCount = RenderCurrentFrameCount();
+            decimal frameMaximum = frameCount > 0 ? frameCount : 60000;
+            using (var dialog = new FluxWindow { Text = "Select subject", Size = new Size(Ui.S(744), Ui.S(568)),
+                MinimumSize = new Size(Ui.S(690), Ui.S(462)), StartPosition = FormStartPosition.CenterParent,
                 BackColor = Ui.Obsidian, ForeColor = Ui.Spectral, ShowInTaskbar = false })
             using (var preview = new RenderPreview { BackColor = Ui.Ink, Dock = DockStyle.Fill })
             {
@@ -1344,17 +2123,22 @@ namespace Fluxform
                 string bytes = renderAnchorBytes, modified = renderAnchorModified;
                 var list = new FluxList { Dock = DockStyle.Right, Width = Ui.S(140), BackColor = Ui.Carbon,
                     ForeColor = Ui.Spectral, Font = Ui.Body, AccessibleName = "Draft subject selections" };
-                var status = new Label { Text = "Select a face, then confirm the draft or check it first.", Dock = DockStyle.Bottom,
+                var status = new Label { Text = "Scrub to a frame, click a face, then confirm.", Dock = DockStyle.Bottom,
                     Height = Ui.S(38), ForeColor = Ui.Muted, Font = Ui.Body, TextAlign = ContentAlignment.MiddleLeft };
                 var tools = new FlowLayoutPanel { Dock = DockStyle.Top, Height = Ui.S(40), WrapContents = false, Padding = new Padding(Ui.S(5)) };
-                var frame = new FluxNumberBox { Minimum = 1, Maximum = 60000, Width = Ui.S(82), AccessibleName = "Source frame number",
+                var frame = new FluxNumberBox { Minimum = 1, Maximum = frameMaximum, Width = Ui.S(82), AccessibleName = "Source frame number",
                     BackColor = Ui.Carbon, ForeColor = Ui.Spectral, Font = Ui.Body };
+                var scrubber = new FluxSlider { Dock = DockStyle.Top, Height = Ui.S(30), Minimum = 1, Maximum = (double)frameMaximum,
+                    Value = 1, WholeFrames = true, Step = 1, Accent = Ui.Cyan, AccessibleName = "Scrub through the video",
+                    MouseWheelAdjust = true, BackColor = Ui.Obsidian };
                 var actions = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = Ui.S(76), AutoScroll = true, Padding = new Padding(Ui.S(5)) };
                 var x = RenderSubjectAxis("Horizontal position, percent");
                 var y = RenderSubjectAxis("Vertical position, percent");
                 CancellationTokenSource pending = null;
+                var frames = new Dictionary<int, Bitmap>();
                 int displayed = 0;
-                bool updatingPoint = false;
+                bool updatingPoint = false, syncingScrub = false;
+                var debounce = new System.Windows.Forms.Timer { Interval = 280 };
                 Action refreshList = () => {
                     list.ClearItems();
                     foreach (var anchor in edits.Values) list.Items.Add(anchor);
@@ -1362,6 +2146,29 @@ namespace Fluxform
                 CancellationTokenSource checking = null;
                 bool marked = false;
                 Action invalidateCheck = () => { if (checking != null) checking.Cancel(); };
+                Action freeFrames = () => { foreach (var bitmap in frames.Values) bitmap.Dispose(); frames.Clear(); };
+                Action discardFarFrames = () => {
+                    if (frames.Count <= 24) return;
+                    foreach (var key in frames.Keys.OrderBy(key => Math.Abs(key - displayed)).Skip(16).ToList())
+                    {
+                        frames[key].Dispose();
+                        frames.Remove(key);
+                    }
+                };
+                Action<int> showBitmap = ordinal => {
+                    var previous = preview.Image;
+                    preview.Image = new Bitmap(frames[ordinal]);
+                    if (previous != null) previous.Dispose();
+                    RenderAnchor saved;
+                    bool previouslySelected = edits.TryGetValue(ordinal, out saved);
+                    updatingPoint = true;
+                    x.Value = previouslySelected ? saved.X * 100 : 50;
+                    y.Value = previouslySelected ? saved.Y * 100 : 50;
+                    updatingPoint = false;
+                    displayed = ordinal;
+                    marked = previouslySelected;
+                    preview.Invalidate();
+                };
                 Action draft = () => {
                     if (updatingPoint || displayed == 0 || displayed != (int)frame.Value) return;
                     invalidateCheck();
@@ -1372,53 +2179,133 @@ namespace Fluxform
                     status.Text = "Frame " + displayed + " - unverified. Check faces or confirm. Add another frame after a cut.";
                     preview.Invalidate();
                 };
-                frame.ValueChanged += delegate {
+                Action load = null;
+                Action<int> navigate = null;
+                navigate = ordinal => {
+                    ordinal = Math.Max(1, Math.Min((int)frameMaximum, ordinal));
+                    syncingScrub = true;
+                    if ((int)frame.Value != ordinal) frame.Value = ordinal;
+                    if ((int)scrubber.Value != ordinal) scrubber.Value = ordinal;
+                    syncingScrub = false;
+                    if (frames.ContainsKey(ordinal))
+                    {
+                        if (pending != null) pending.Cancel();
+                        debounce.Stop();
+                        invalidateCheck();
+                        showBitmap(ordinal);
+                        status.Text = "Frame " + ordinal + " · Click a face to mark it.";
+                        return;
+                    }
                     invalidateCheck();
-                    if (pending != null) pending.Cancel();
-                    if (displayed != (int)frame.Value) { displayed = 0; marked = false; preview.Invalidate(); status.Text = "Load the selected frame to place a marker."; }
+                    debounce.Stop();
+                    debounce.Start();
                 };
-                Action load = async () => {
+                load = async () => {
                     if (pending != null) pending.Cancel();
-                    var request = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+                    var request = new CancellationTokenSource(TimeSpan.FromSeconds(240));
                     pending = request;
                     displayed = 0;
                     invalidateCheck(); marked = false;
-                    var previous = preview.Image;
-                    preview.Image = null;
-                    if (previous != null) previous.Dispose();
-                    status.Text = "Opening source frame…";
+                    status.Text = "Opening source frames…";
                     int number = (int)frame.Value;
+                    var batch = new Dictionary<int, Bitmap>();
+                    string timeText = null, nextBytes = null, nextModified = null;
                     try
                     {
-                        var row = (await RenderCommand(new[] { "source-frame", input, video, number.ToString(CultureInfo.InvariantCulture) },
-                            null, request.Token)).Last();
+                        await RenderCommand(new[] { "source-frames", input, video, number.ToString(CultureInfo.InvariantCulture), "--count", "8" },
+                            row => {
+                                if (RenderValue(row, "event") == "source-frames-batch")
+                                {
+                                    nextBytes = RenderValue(row, "source_bytes");
+                                    nextModified = RenderValue(row, "source_modified_ns");
+                                    return;
+                                }
+                                if (RenderValue(row, "event") != "source-frame") return;
+                                int ordinal;
+                                if (!int.TryParse(RenderValue(row, "frame"), NumberStyles.Integer, CultureInfo.InvariantCulture, out ordinal)) return;
+                                // Rows stream in order on the command thread; the await below
+                                // establishes completion before the batch is consumed.
+                Bitmap decoded;
+                                try
+                                {
+                                    using (var stream = new MemoryStream(Convert.FromBase64String(RenderValue(row, "image"))))
+                                    using (var image = Image.FromStream(stream)) decoded = new Bitmap(image);
+                                }
+                                catch (Exception) { return; }
+                                batch[ordinal] = decoded;
+                                if (ordinal != number) return;
+                                if (timeText == null)
+                                    timeText = Convert.ToDouble(row["time_seconds"], CultureInfo.InvariantCulture).ToString("0.000", CultureInfo.InvariantCulture);
+                                // The batch starts at the requested frame, so its first row is
+                                // exactly what the operator is waiting for — show it now instead
+                                // of after the trailing frames finish encoding.
+                                if (!request.IsCancellationRequested && !dialog.IsDisposed)
+                                    dialog.BeginInvoke((Action)(() => {
+                                        if (request.IsCancellationRequested || dialog.IsDisposed || pending != request) return;
+                                        var previous = preview.Image;
+                                        preview.Image = new Bitmap(decoded);
+                                        if (previous != null) previous.Dispose();
+                                        RenderAnchor saved;
+                                        bool previouslySelected = edits.TryGetValue(ordinal, out saved);
+                                        updatingPoint = true;
+                                        x.Value = previouslySelected ? saved.X * 100 : 50;
+                                        y.Value = previouslySelected ? saved.Y * 100 : 50;
+                                        updatingPoint = false;
+                                        displayed = ordinal;
+                                        marked = previouslySelected;
+                                        status.Text = "Frame " + ordinal + (timeText != null ? " · " + timeText + " s" : "") + " · Click a face to mark it.";
+                                    }));
+                            }, request.Token);
                         if (request.IsCancellationRequested || dialog.IsDisposed) return;
-                        string nextBytes = RenderValue(row, "source_bytes"), nextModified = RenderValue(row, "source_modified_ns");
-                        bool changed = bytes != null && (nextBytes != bytes || nextModified != modified);
+                        foreach (var entry in batch)
+                        {
+                            if (frames.ContainsKey(entry.Key)) frames[entry.Key].Dispose();
+                            frames[entry.Key] = entry.Value;
+                        }
+                        batch.Clear();
+                        if (!frames.ContainsKey(number)) { status.Text = "The selected stream does not contain that frame."; return; }
+                        bool changed = bytes != null && nextBytes != null && (nextBytes != bytes || nextModified != modified);
                         if (changed) { edits.Clear(); refreshList(); }
-                        bytes = nextBytes;
-                        modified = nextModified;
-                        using (var stream = new MemoryStream(Convert.FromBase64String(RenderValue(row, "image"))))
-                        using (var image = Image.FromStream(stream)) preview.Image = new Bitmap(image);
-                        RenderAnchor saved;
-                        bool previouslySelected = edits.TryGetValue(number, out saved);
-                        updatingPoint = true;
-                        x.Value = previouslySelected ? saved.X * 100 : 50;
-                        y.Value = previouslySelected ? saved.Y * 100 : 50;
-                        updatingPoint = false;
-                        displayed = number;
-                        marked = previouslySelected;
-                        string clock = Convert.ToDouble(row["time_seconds"], CultureInfo.InvariantCulture).ToString("0.000", CultureInfo.InvariantCulture);
-                        status.Text = changed ? "Source changed. Select the subject again." : "Frame " + number + " · " + clock + " s · Click a face to mark it.";
-                        preview.Invalidate();
+                        if (nextBytes != null) { bytes = nextBytes; modified = nextModified; }
+                        discardFarFrames();
+                        showBitmap(number);
+                        status.Text = changed ? "Source changed. Select the subject again." :
+                            "Frame " + number + (timeText != null ? " · " + timeText + " s" : "") + " · Click a face to mark it.";
                     }
                     catch (OperationCanceledException) { if (pending == request && !dialog.IsDisposed) status.Text = "Source frame request timed out or was canceled."; }
                     catch (Exception error) { if (!dialog.IsDisposed && !request.IsCancellationRequested) status.Text = error.Message; }
-                    finally { if (pending == request) pending = null; request.Dispose(); }
+                    finally
+                    {
+                        foreach (var leftover in batch.Values) leftover.Dispose();
+                        if (pending == request) pending = null;
+                        request.Dispose();
+                    }
+                };
+                debounce.Tick += (s, e) => { debounce.Stop(); load(); };
+                frame.ValueChanged += delegate {
+                    if (syncingScrub) return;
+                    int ordinal = (int)frame.Value;
+                    syncingScrub = true;
+                    if ((int)scrubber.Value != ordinal) scrubber.Value = ordinal;
+                    syncingScrub = false;
+                    if (displayed != ordinal) { displayed = 0; marked = false; }
+                    navigate(ordinal);
+                };
+                scrubber.ValueChanged += delegate {
+                    if (syncingScrub) return;
+                    int ordinal = (int)scrubber.Value;
+                    syncingScrub = true;
+                    if ((int)frame.Value != ordinal) frame.Value = ordinal;
+                    syncingScrub = false;
+                    if (displayed != ordinal) { displayed = 0; marked = false; }
+                    navigate(ordinal);
                 };
                 tools.Controls.Add(new Label { Text = "Frame", AutoSize = true, Font = Ui.Body, Margin = new Padding(0, Ui.S(6), Ui.S(6), 0) });
                 tools.Controls.Add(frame);
-                tools.Controls.Add(RenderButton("Load frame", load, 98));
+                tools.Controls.Add(new Label { Text = RenderFrameCountText(), AutoSize = true, Font = Ui.Small, ForeColor = Ui.Muted,
+                    Margin = new Padding(Ui.S(4), Ui.S(8), Ui.S(8), 0) });
+                tools.Controls.Add(RenderButton("Prev", () => navigate(Math.Max(1, (int)frame.Value - 1)), 62));
+                tools.Controls.Add(RenderButton("Next", () => navigate(Math.Min((int)frameMaximum, (int)frame.Value + 1)), 62));
                 actions.Controls.AddRange(new Control[] {
                     new Label { Text = "X %", AutoSize = true }, x, new Label { Text = "Y %", AutoSize = true }, y,
                     RenderButton("Remove", () => { var selected = list.SelectedItem as RenderAnchor;
@@ -1474,7 +2361,18 @@ namespace Fluxform
                     using (var pen = new Pen(Ui.Cyan, Ui.S(2))) e.Graphics.DrawEllipse(pen, px - Ui.S(7), py - Ui.S(7), Ui.S(14), Ui.S(14));
                 };
                 list.DoubleClick += (s, e) => { var selected = list.SelectedItem as RenderAnchor;
-                    if (selected != null) { frame.Value = selected.Frame; load(); } };
+                    if (selected != null) navigate(selected.Frame); };
+                dialog.KeyPreview = true;
+                dialog.KeyDown += (s, e) => {
+                    if (e.KeyCode != Keys.Left && e.KeyCode != Keys.Right) return;
+                    Control focused = dialog;
+                    while (focused is ContainerControl && ((ContainerControl)focused).ActiveControl != null)
+                        focused = ((ContainerControl)focused).ActiveControl;
+                    if (focused is FluxTextBox) return;
+                    int step = e.Shift ? 10 : 1;
+                    navigate((int)frame.Value + (e.KeyCode == Keys.Right ? step : -step));
+                    e.SuppressKeyPress = true;
+                };
                 var confirm = actions.Controls.OfType<FluxButton>().Single(b => b.Text == "Confirm");
                 confirm.Kind = FluxButtonKind.Primary;
                 dialog.CancelButton = actions.Controls.OfType<FluxButton>().Single(b => b.Text == "Cancel");
@@ -1482,9 +2380,11 @@ namespace Fluxform
                 dialog.Controls.Add(list);
                 dialog.Controls.Add(status);
                 dialog.Controls.Add(actions);
+                dialog.Controls.Add(scrubber);
                 dialog.Controls.Add(tools);
                 dialog.Shown += (s, e) => { refreshList(); load(); };
-                dialog.FormClosed += (s, e) => { invalidateCheck(); if (pending != null) pending.Cancel(); };
+                dialog.FormClosed += (s, e) => { invalidateCheck(); debounce.Stop(); debounce.Dispose();
+                    if (pending != null) pending.Cancel(); freeFrames(); };
                 if (dialog.ShowDialog(this) == DialogResult.OK)
                 {
                     renderAnchors = edits.Values.ToList();
@@ -1565,6 +2465,8 @@ namespace Fluxform
             Guid parsed;
             if (!Guid.TryParseExact(id, "N", out parsed)) return;
             int index = RenderIndex(id);
+            if (RenderValue(row, "elapsed") != "")
+                renderElapsed[id] = Tuple.Create(RenderNumber(row, "elapsed"), Environment.TickCount);
             if (RenderValue(row, "workflow").EndsWith("transform", StringComparison.Ordinal))
                 row["display_identity"] = index < 0 ? RenderIdentityCaption(id) :
                     RenderValue((Dictionary<string, object>)renderQueue.Items[index], "display_identity");
@@ -1578,6 +2480,7 @@ namespace Fluxform
             if (renderQueue.SelectedIndex == index) RenderSelectionChanged();
             renderQueue.Invalidate();
             RenderUpdateQueueEmpty();
+            RenderHeroRefresh();
         }
 
         private async Task RenderRunSelected()
@@ -1591,19 +2494,58 @@ namespace Fluxform
                 return;
             }
             renderActiveId = id;
+            renderPeekCommitted = -1;
+            renderCloseApproved = false;
             RenderButtons();
+            RenderHeroRefresh();
             try
             {
                 var rows = await RenderCommand(new[] { "run", Path.Combine(RenderQueueRoot, id) }, progress => {
-                    if (RenderValue(progress, "event") != "job" || closing || !IsHandleCreated) return;
-                    try { BeginInvoke(new Action(() => { if (!closing) RenderUpdateQueue(progress, null); })); }
+                    string kind = RenderValue(progress, "event");
+                    if (kind == "heartbeat" && !closing && IsHandleCreated)
+                    {
+                        string beatId = RenderValue(progress, "id");
+                        if (beatId == "") return;
+                        var detail = RenderValue(progress, "analyze_phase") != ""
+                            ? Tuple.Create(RenderValue(progress, "analyze_phase"),
+                                           RenderNumber(progress, "analyze_done"),
+                                           RenderNumber(progress, "analyze_total"),
+                                           RenderNumber(progress, "chunk"),
+                                           RenderNumber(progress, "chunk_total"))
+                            : null;
+                        try { BeginInvoke(new Action(() => {
+                            if (closing) return;
+                            string beatState = RenderValue(progress, "state");
+                            if (detail != null && (beatState == "analyzing" || beatState == "running")) renderAnalyze[beatId] = detail;
+                            else renderAnalyze.Remove(beatId);
+                            renderLive[beatId] = Tuple.Create(RenderNumber(progress, "committed"), RenderNumber(progress, "frames"));
+                            if (RenderValue(progress, "elapsed") != "")
+                                renderElapsed[beatId] = Tuple.Create(RenderNumber(progress, "elapsed"), Environment.TickCount);
+                            if (RenderValue(progress, "eta_seconds") != "")
+                                renderEta[beatId] = Tuple.Create(RenderNumber(progress, "eta_seconds"), Environment.TickCount);
+                            renderQueue.Invalidate();
+                            RenderHeroRefresh();
+                            var selectedNow = RenderSelectedJob;
+                            if (selectedNow != null && RenderValue(selectedNow, "id") == beatId) RenderSelectionChanged();
+                        })); }
+                        catch (InvalidOperationException) { }
+                        return;
+                    }
+                    if (kind != "job" || closing || !IsHandleCreated) return;
+                    try { BeginInvoke(new Action(() => {
+                        if (closing) return;
+                        string jobState = RenderValue(progress, "state");
+                        if (jobState != "analyzing" && jobState != "running") renderAnalyze.Remove(RenderValue(progress, "id"));
+                        RenderUpdateQueue(progress, null);
+                        if (jobState == "running" || jobState == "completed") RenderPeekOutput(progress);
+                    })); }
                     catch (InvalidOperationException) { }
                 });
                 var latest = rows.LastOrDefault(update => RenderValue(update, "event") == "job");
                 if (!closing && latest != null) RenderUpdateQueue(latest, null);
             }
             catch (Exception error) { if (!closing) renderStatus.Text = error.Message; }
-            finally { renderActiveId = null; if (!closing) RenderButtons(); }
+            finally { renderActiveId = null; if (!closing) { RenderButtons(); RenderHeroRefresh(); } }
         }
 
         private bool RenderYieldForLive(Action startLive)
@@ -1644,6 +2586,216 @@ namespace Fluxform
                 if (!closing) RenderUpdateQueue(row, id);
             }
             catch (Exception error) { if (!closing) renderStatus.Text = error.Message; }
+        }
+
+        private bool RenderConfirmClose(FormClosingEventArgs e)
+        {
+            // The render worker is a separate process the host never kills on
+            // exit — closing orphans it and the job keeps rendering to
+            // completion in the background. Committed units are atomic
+            // checkpoints so nothing corrupts either way, but the GPU cost of
+            // an invisible job should be a deliberate choice.
+            int choice = FluxDialog.Show(this, "Render in progress",
+                "A render is still working. Closing FLUXFORM leaves it running in the background.",
+                "It may still finish normally and every committed frame survives either way — nothing corrupts. Pause it to free the GPU on the way out, or close and let it finish.",
+                FluxIcon.Warning,
+                new FluxDialog.ActionSpec { Text = "Pause job and close", Kind = FluxButtonKind.Danger },
+                new FluxDialog.ActionSpec { Text = "Close anyway", Kind = FluxButtonKind.Ghost },
+                new FluxDialog.ActionSpec { Text = "Stay open", Kind = FluxButtonKind.Ghost, Cancel = true });
+            if (choice == 1)
+            {
+                renderCloseApproved = true;
+                return true;
+            }
+            if (choice == 0)
+            {
+                e.Cancel = true;
+                string path = Path.Combine(RenderQueueRoot, renderActiveId);
+                Task.Run(async () => {
+                    try { await RenderCommand(new[] { "pause", path }); }
+                    catch (Exception) { }
+                    try { BeginInvoke(new Action(() => { if (!closing) { renderCloseApproved = true; Close(); } })); }
+                    catch (InvalidOperationException) { }
+                });
+            }
+            e.Cancel = true;
+            return false;
+        }
+
+        private void RenderPeekOutput(Dictionary<string, object> job)
+        {
+            if (renderPeekBusy || closing || renderPicture == null) return;
+            long committed = RenderNumber(job, "committed");
+            if (committed <= renderPeekCommitted) return;
+            renderPeekCommitted = committed;
+            renderPeekBusy = true;
+            string path = Path.Combine(RenderQueueRoot, RenderValue(job, "id"));
+            Task.Run(async () => {
+                try
+                {
+                    var peek = (await RenderCommand(new[] { "latest-frame", path })).Last();
+                    if (closing || RenderValue(peek, "event") != "latest-frame") return;
+                    try { BeginInvoke(new Action(() => {
+                        if (closing || renderPicture.IsDisposed) return;
+                        using (var bytes = new MemoryStream(Convert.FromBase64String(RenderValue(peek, "image"))))
+                        using (var decoded = Image.FromStream(bytes))
+                        {
+                            var old = renderPicture.Image;
+                            renderPicture.Image = new Bitmap(decoded);
+                            if (old != null) old.Dispose();
+                        }
+                        renderLiveOutput = true;
+                        renderStamp.Text = "Live output · frame " + RenderValue(peek, "frame");
+                    })); }
+                    catch (InvalidOperationException) { }
+                }
+                catch (Exception) { }
+                finally { renderPeekBusy = false; }
+            });
+        }
+
+        private async Task RenderSampleFrame()
+        {
+            var job = RenderSelectedJob;
+            if (job == null || renderBusy) return;
+            string id = RenderValue(job, "id");
+            renderBusy = true;
+            renderSampleCancel = new CancellationTokenSource();
+            RenderButtons();
+            try
+            {
+                renderStatus.Text = "Rendering a sample frame — the real pipeline on nine frames at final quality. This takes minutes, not seconds.";
+                var rows = await RenderCommand(new[] { "sample", Path.Combine(RenderQueueRoot, id) }, progress => {
+                    if (closing || !IsHandleCreated || RenderValue(progress, "event") != "sample-progress") return;
+                    try { BeginInvoke(new Action(() => {
+                        if (closing) return;
+                        string stage = RenderValue(progress, "stage");
+                        long stepN = RenderNumber(progress, "step"), stepsN = RenderNumber(progress, "steps");
+                        renderStatus.Text = stage == "diffusion" && stepsN > 0
+                            ? "Sampling — diffusion step " + stepN.ToString(CultureInfo.InvariantCulture) + " of " + stepsN.ToString(CultureInfo.InvariantCulture)
+                            : "Sampling — " + stage.Replace('_', ' ') + "…";
+                    })); }
+                    catch (InvalidOperationException) { }
+                }, renderSampleCancel.Token);
+                var row = rows.LastOrDefault(item => RenderValue(item, "event") == "sample");
+                if (row == null) throw new IOException("The sample render did not produce a frame.");
+                using (var bytes = new MemoryStream(Convert.FromBase64String(RenderValue(row, "image"))))
+                using (var decoded = Image.FromStream(bytes))
+                {
+                    var oldImage = renderPicture.Image;
+                    renderPicture.Image = new Bitmap(decoded);
+                    if (oldImage != null) oldImage.Dispose();
+                }
+                renderLiveOutput = true;
+                renderStamp.Text = "Sample · restyle look only — face transform not applied in preview";
+                string artifact = "";
+                try
+                {
+                    string pngName = RenderValue(row, "png");
+                    if (pngName != "")
+                    {
+                        string pngSource = Path.Combine(RenderQueueRoot, id, pngName);
+                        string pngTarget = Path.Combine(Path.GetDirectoryName(RenderValue(job, "destination")),
+                            Path.GetFileNameWithoutExtension(RenderValue(job, "destination")) + ".restyle-sample.png");
+                        if (File.Exists(pngSource))
+                        {
+                            File.Copy(pngSource, pngTarget, true);
+                            artifact = " Full-quality PNG saved as " + Path.GetFileName(pngTarget) + " beside the destination.";
+                        }
+                    }
+                }
+                catch (Exception) { }
+                renderStatus.Text = "Sample rendered at frame " + RenderValue(row, "frame_index") +
+                    " — the finalized restyle look at full quality." + artifact;
+            }
+            catch (OperationCanceledException)
+            {
+                // The worker process is killed mid-diffusion; the only artifact
+                // write is atomic (tmp + replace), so a canceled sample leaves
+                // nothing half-written behind.
+                if (!closing) renderStatus.Text = "Sample render canceled — nothing was written.";
+            }
+            catch (Exception error) { if (!closing) renderStatus.Text = error.Message; }
+            finally
+            {
+                renderBusy = false;
+                if (renderSampleCancel != null) { renderSampleCancel.Dispose(); renderSampleCancel = null; }
+                if (!closing) RenderButtons();
+            }
+        }
+
+        private async Task RenderRemoveSelected()
+        {
+            var job = RenderSelectedJob;
+            if (job == null || renderBusy) return;
+            string id = RenderValue(job, "id");
+            if (id == renderActiveId) return;
+            string phase = RenderValue(job, "state");
+            if (phase == "analyzing" || phase == "running" || phase == "finalizing") return;
+            bool resumable = phase == "queued" || phase == "paused" || phase == "interrupted" || phase == "failed";
+            int choice = FluxDialog.Show(this, "Remove queue entry",
+                "Remove " + Path.GetFileName(RenderValue(job, "destination")) + " from the render queue?",
+                resumable ? "Its resumable cache is deleted permanently — the job cannot be continued." :
+                    phase == "completed" ? "Its render cache is deleted. The exported video stays where it was saved." :
+                        "Its cache and checkpoint are deleted.",
+                FluxIcon.Warning,
+                new FluxDialog.ActionSpec { Text = "Remove entry", Kind = FluxButtonKind.Danger, Default = true },
+                new FluxDialog.ActionSpec { Text = "Cancel", Kind = FluxButtonKind.Ghost, Cancel = true });
+            if (choice != 0 || closing) return;
+            try
+            {
+                await RenderCommand(new[] { "discard", Path.Combine(RenderQueueRoot, id) });
+                renderQueue.Items.Remove(job);
+                renderAnalyze.Remove(id);
+                renderLive.Remove(id);
+                renderElapsed.Remove(id);
+                renderEta.Remove(id);
+                RenderUpdateQueueEmpty();
+                renderStatus.Text = "Entry removed from the queue.";
+            }
+            catch (Exception error) { if (!closing) renderStatus.Text = error.Message; }
+        }
+
+        private async Task RenderClearFinished()
+        {
+            var finished = new List<Dictionary<string, object>>();
+            foreach (Dictionary<string, object> row in renderQueue.Items)
+            {
+                string phase = RenderValue(row, "state");
+                if (phase == "completed" || phase == "canceled" || phase == "failed") finished.Add(row);
+            }
+            if (finished.Count == 0 || renderBusy || renderActiveId != null) return;
+            int choice = FluxDialog.Show(this, "Clear finished entries",
+                "Remove " + finished.Count + " finished " + (finished.Count == 1 ? "entry" : "entries") + " from the render queue?",
+                "Render caches and checkpoints are deleted. Exported videos stay where they were saved.",
+                FluxIcon.Warning,
+                new FluxDialog.ActionSpec { Text = "Clear finished", Kind = FluxButtonKind.Danger, Default = true },
+                new FluxDialog.ActionSpec { Text = "Cancel", Kind = FluxButtonKind.Ghost, Cancel = true });
+            if (choice != 0 || closing) return;
+            renderBusy = true;
+            RenderButtons();
+            try
+            {
+                int removed = 0;
+                foreach (var row in finished)
+                {
+                    try
+                    {
+                        await RenderCommand(new[] { "discard", Path.Combine(RenderQueueRoot, RenderValue(row, "id")) });
+                        renderQueue.Items.Remove(row);
+                        renderAnalyze.Remove(RenderValue(row, "id"));
+                        renderLive.Remove(RenderValue(row, "id"));
+                        renderElapsed.Remove(RenderValue(row, "id"));
+                        renderEta.Remove(RenderValue(row, "id"));
+                        removed++;
+                    }
+                    catch (Exception) { }
+                }
+                RenderUpdateQueueEmpty();
+                renderStatus.Text = removed == 1 ? "1 finished entry removed." :
+                    removed.ToString(CultureInfo.InvariantCulture) + " finished entries removed.";
+            }
+            finally { renderBusy = false; if (!closing) RenderButtons(); }
         }
 
         private void RenderRevealOutput()
@@ -1742,7 +2894,7 @@ namespace Fluxform
                     result["second_job"] = RenderSelectedJob;
                     renderQueue.SelectedIndex = RenderIndex(id);
                 }
-                if (!renderCompare.Enabled || !File.Exists(export)) throw new IOException(renderStatus.Text);
+                if (RenderValue(RenderSelectedJob, "state") != "completed" || !File.Exists(export)) throw new IOException(renderStatus.Text);
                 GoDestination(DestStudio);
                 GoDestination(DestRender);
                 for (int i = 0; i < 120 && renderBusy; i++) await Task.Delay(100);
@@ -1906,7 +3058,7 @@ namespace Fluxform
                     dialog.Close();
                 };
                 clock.Start();
-                renderCompare.PerformClick();
+                RenderCompareOutput();
             }
             if (failure != null) throw failure;
             if (!captured) throw new IOException("Comparison surface was unavailable.");

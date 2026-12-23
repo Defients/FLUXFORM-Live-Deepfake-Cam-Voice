@@ -1,4 +1,4 @@
-FLUXFORM PORTAL 2.0.1 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 2.0.2 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
@@ -30,7 +30,7 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v2.0.1)
+PUBLIC-CORE STATUS (v2.0.2)
 This portable tree is the checkpoint-free public core. Visual inference
 checkpoints and the restoration provider are user-acquired and never bundled.
 On first use FLUXFORM downloads the official SimSwap release artifacts plus

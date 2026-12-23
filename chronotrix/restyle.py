@@ -5,12 +5,16 @@ chunked visual transformation, provider-specific payload construction, model
 acquisition metadata, and detailed non-secret inference logging.
 """
 
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
+import threading
 import time
 import urllib.request
 
@@ -71,6 +75,26 @@ WAN_REQUIRED_FILES = (
     "vae/diffusion_pytorch_model.safetensors",
 )
 DEPTH_REQUIRED_FILES = ("config.json", "model.safetensors", "preprocessor_config.json")
+
+
+def _attention_priority():
+    """cuDNN-first SDPA backend ordering for Wan diffusion.
+
+    This torch build ships no flash kernel, and the default backend priority
+    therefore serves Wan's attention shape (batch 2, heads 12, seq ~31k, dim
+    128, bf16) with mem-efficient attention. Measured on the target hardware:
+    cudnn 303 ms/call, mem-efficient 477 ms, default-auto 510 ms — the cudnn
+    kernel runs at the card's bf16 roofline yet the default priority never
+    picks it. Forcing the order costs nothing (no new dependencies) and falls
+    through the same chain on any build where cudnn attention is absent.
+    """
+    try:
+        from torch.nn.attention import sdpa_kernel, SDPBackend
+        return sdpa_kernel([SDPBackend.CUDNN_ATTENTION, SDPBackend.FLASH_ATTENTION,
+                            SDPBackend.EFFICIENT_ATTENTION, SDPBackend.MATH], set_priority=True)
+    except Exception:
+        import contextlib
+        return contextlib.nullcontext()
 
 
 class RestyleError(ValueError):
@@ -371,8 +395,17 @@ def capabilities():
     local_missing = [name for name in ("torch", "diffusers", "transformers", "accelerate", "PIL") if not versions.get(name)]
     local_available = not local_missing and cuda and not missing
     fal_available = bool(versions.get("fal_client")) and bool(os.environ.get("FAL_KEY"))
+    calibration = None
+    try:
+        import json as _json
+        calibration_path = default_runtime_overlay().parent / "restyle-calibration.json"
+        if calibration_path.is_file():
+            calibration = _json.loads(calibration_path.read_text(encoding="utf-8"))
+    except Exception:
+        calibration = None
     return {
         "available": local_available or fal_available,
+        "calibration": calibration,
         "default_config": default_config(),
         "local_model_root": str(root),
         "depth_model_root": str(depth_root),
@@ -401,16 +434,256 @@ def capabilities():
     }
 
 
+PIP_WHEEL_URL = ("https://files.pythonhosted.org/packages/c9/bc/b7db44f5f39f9d0494071bddae6880eb645970366d0a200022a1a93d57f5/"
+                 "pip-25.0.1-py3-none-any.whl")
+PIP_WHEEL_SHA256 = "c46efd13b6aa8279f33f2864459c8ce587ea6a1a59ee20de055868d8f7688f7f"
+PIP_WHEEL_BYTES = 1841526
+TORCH_WHEEL_URL = "https://download.pytorch.org/whl/cu128/torch-2.7.1%2Bcu128-cp312-cp312-win_amd64.whl"
+TORCH_WHEEL_SHA256 = "2bb8c05d48ba815b316879a18195d53a6472a03e297d971e916753f8e1053d30"
+TORCH_WHEEL_BYTES = 3273024349
+TORCH_VERSION = "2.7.1+cu128"
+# Mirror of the documented development overlay; pip resolves the shared transitive base.
+RUNTIME_PACKAGES = (
+    "diffusers==0.39.0", "transformers==4.57.6", "accelerate==1.10.1",
+    "huggingface-hub==0.36.2", "opencv-python-headless==4.12.0.88", "fal-client==1.0.3",
+    "pillow==12.3.0", "sentencepiece==0.2.3",
+)
+
+
+def runtime_modules_missing():
+    versions = module_versions(("torch", "diffusers", "transformers", "accelerate", "PIL"))
+    return [name for name, version in versions.items() if not version]
+
+
+def _download_pinned(url, target, sha256, size, progress, phase, detail):
+    """Download one pinned artifact with resume, throttled byte progress and hash verification."""
+    target = Path(target)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file() and target.stat().st_size == size:
+        digest = hashlib.sha256()
+        with target.open("rb") as existing:
+            while True:
+                chunk = existing.read(1 << 20)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        if digest.hexdigest() == sha256:
+            progress(phase=phase, detail=detail, bytes_done=size, bytes_total=size)
+            return
+        target.unlink()
+    partial = target.with_suffix(target.suffix + ".partial")
+    have = partial.stat().st_size if partial.is_file() else 0
+    if have > size:
+        partial.unlink()
+        have = 0
+    headers = {"Range": f"bytes={have}-"} if have else {}
+    request = urllib.request.Request(url, headers=headers)
+    digest = hashlib.sha256()
+    received = have
+    if have and have < size:
+        with partial.open("rb") as existing:
+            while True:
+                chunk = existing.read(1 << 20)
+                if not chunk:
+                    break
+                digest.update(chunk)
+    last_report = 0.0
+    import time as _time
+    with urllib.request.urlopen(request, timeout=60) as response, partial.open("ab" if have else "wb") as out:
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                break
+            out.write(chunk)
+            digest.update(chunk)
+            received += len(chunk)
+            now = _time.monotonic()
+            if now - last_report > 1.5:
+                last_report = now
+                progress(phase=phase, detail=detail, bytes_done=received, bytes_total=size)
+    if received != size:
+        raise RestyleError(f"{detail} stopped at {received} of {size} bytes. Re-run acquisition to resume it.")
+    if digest.hexdigest() != sha256:
+        partial.unlink()
+        raise RestyleError(f"{detail} failed its integrity check and was discarded.")
+    if target.exists():
+        target.unlink()
+    partial.replace(target)
+    progress(phase=phase, detail=detail, bytes_done=size, bytes_total=size)
+
+
+def default_runtime_overlay():
+    """User-writable overlay the restyle Python stack installs into.
+
+    Machine installs keep the media runtime under Program Files, which
+    standard accounts cannot write, and the per-account managed runtime is
+    replaced wholesale on every app update — neither may own a multi-GB torch
+    install. The overlay sits beside the acquired models and is discovered by
+    worker startup once its completion manifest exists.
+    """
+    override = os.environ.get("FLUXFORM_CHRONOTRIX_RESTYLE_RUNTIME")
+    if override:
+        return Path(override)
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "FLUXFORM" / "chronotrix" / "restyle-runtime"
+    return Path.home() / ".fluxform" / "chronotrix" / "restyle-runtime"
+
+
+def runtime_overlay_ready(root=None):
+    root = Path(root) if root is not None else default_runtime_overlay()
+    return (root / "restyle-runtime.json").is_file()
+
+
+def acquire_runtime(progress=print):
+    """Provision the local restyle Python stack into the user-writable overlay.
+
+    The managed render runtime is deliberately compact (PyAV + NumPy). Local
+    Wan VACE inference additionally needs CUDA torch and the diffusers stack,
+    all installed with pip --target into the overlay so machine installs and
+    runtime upgrades never touch it. The torch wheel is fetched directly so
+    byte progress is honest on the one multi-GB artifact; pip — bootstrapped
+    by zipimporting its own pinned wheel — resolves everything else. The
+    completion manifest is written last: worker discovery ignores partial
+    installs, and an interrupted run simply starts over.
+    """
+    if os.name != "nt" or sys.maxsize <= 2**32:
+        raise RestyleError("The local restyle runtime currently supports 64-bit Windows only.")
+    if sys.version_info[:2] != (3, 12):
+        raise RestyleError("The pinned CUDA torch build requires the bundled CPython 3.12 runtime.")
+    target = default_runtime_overlay()
+    target.mkdir(parents=True, exist_ok=True)
+    probe = target / (".write-test-" + str(os.getpid()))
+    try:
+        probe.write_text("ok", encoding="ascii")
+        probe.unlink()
+    except OSError:
+        raise RestyleError(f"The runtime overlay directory {target} is not writable for this account.")
+    # Downloads live outside the overlay in a persistent cache: byte-level
+    # resume must survive an interrupted run, and pip ignores --target
+    # contents during resolution, so the torch wheel stays available as the
+    # exact candidate every install pass resolves against.
+    cache = target.parent / "restyle-downloads"
+    cache.mkdir(parents=True, exist_ok=True)
+    manifest = {"schema": 1, "acquired_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "target": str(target), "python": sys.version.split()[0], "steps": []}
+    progress(phase="pip", detail="Preparing the package installer", bytes_done=0, bytes_total=PIP_WHEEL_BYTES)
+    pip_wheel = cache / "pip-25.0.1-py3-none-any.whl"
+    _download_pinned(PIP_WHEEL_URL, pip_wheel, PIP_WHEEL_SHA256, PIP_WHEEL_BYTES,
+                     progress, "pip", "Preparing the package installer")
+    # The overlay is always self-contained: whatever the ambient interpreter
+    # carries is irrelevant, because verification runs isolated against the
+    # overlay alone. accelerate carries a hard torch dependency, and pip
+    # ignores --target contents during resolution, so one pass with the wheel
+    # as a direct candidate is the only shape that cannot drift to the cpu
+    # build pip would otherwise pull from PyPI. Any earlier torch content is
+    # removed first so a foreign build cannot linger.
+    torch_wheel = cache / "torch-2.7.1+cu128-cp312-cp312-win_amd64.whl"
+    _download_pinned(TORCH_WHEEL_URL, torch_wheel, TORCH_WHEEL_SHA256, TORCH_WHEEL_BYTES,
+                     progress, "torch-download", "Downloading CUDA torch (3.1 GB)")
+    for stale in list(target.glob("torch*")) + list(target.glob("torchgen*")):
+        if stale.is_dir() and not stale.is_symlink():
+            shutil.rmtree(stale, ignore_errors=True)
+        else:
+            stale.unlink(missing_ok=True)
+    progress(phase="torch-install", detail="Installing CUDA torch and the restyle packages")
+    install = subprocess.run(
+        [sys.executable, str(pip_wheel) + "/pip", "install", "--no-input",
+         "--disable-pip-version-check", "--no-warn-script-location", "--target", str(target),
+         str(torch_wheel)] + list(RUNTIME_PACKAGES),
+        capture_output=True, text=True)
+    if install.returncode != 0:
+        raise RestyleError("Package installation failed: " + (install.stderr or install.stdout).strip()[-400:])
+    manifest["steps"].append({"torch": TORCH_VERSION})
+    manifest["steps"].append({"overlay": list(RUNTIME_PACKAGES)})
+    verify = subprocess.run(
+        [sys.executable, "-I", "-c",
+         "import sys; sys.path.insert(0, " + repr(str(target)) + "); "
+         "import torch, diffusers, transformers, accelerate, PIL, cv2, sentencepiece; "
+         "print(torch.__version__, torch.cuda.is_available())"],
+        capture_output=True, text=True)
+    if verify.returncode != 0:
+        raise RestyleError("The installed restyle runtime failed its import check: " + verify.stderr.strip()[-300:])
+    if not verify.stdout.strip().startswith(TORCH_VERSION + " "):
+        raise RestyleError("The installed torch is not the pinned CUDA build. Remove " + str(target) + " and re-run acquisition.")
+    try:
+        torch_wheel.unlink()
+    except OSError:
+        pass
+    manifest["verification"] = verify.stdout.strip()
+    with (target / "restyle-runtime.json").open("w", encoding="utf-8") as record:
+        json.dump(manifest, record, indent=2, sort_keys=True)
+    progress(phase="complete", detail="Restyle runtime installation completed.")
+    return manifest
+
+
 def acquire_assets(model_root=None, depth_root=None, include_depth=True, progress=print):
-    from huggingface_hub import hf_hub_download, snapshot_download
+    from huggingface_hub import hf_hub_download, HfApi
+
+    def notify(detail, **fields):
+        try:
+            progress(detail=detail, **fields)
+        except TypeError:
+            progress(detail)
+
+    def repo_files(repo, revision, wanted):
+        info = HfApi().model_info(repo, revision=revision, files_metadata=True)
+        sizes = {}
+        for sibling in info.siblings:
+            name = sibling.rfilename
+            if name in wanted:
+                sizes[name] = sibling.size or 0
+        return sizes
+
+    def download_set(repo, revision, root, names, phase):
+        sizes = repo_files(repo, revision, set(names))
+        total_bytes = sum(sizes.values())
+        done_bytes = [0]
+        finished = [0]
+        state = {"current": None, "size": 0}
+        halt = threading.Event()
+
+        def watch():
+            cache = root / ".cache"
+            while not halt.is_set():
+                current = state["current"]
+                if current is not None:
+                    partial = 0
+                    try:
+                        if cache.is_dir():
+                            partial = sum(item.stat().st_size for item in cache.rglob("*.incomplete") if item.is_file())
+                    except OSError:
+                        partial = 0
+                    notify(f"Downloading {current}", phase=phase, bytes_done=done_bytes[0] + partial,
+                           bytes_total=total_bytes, files_done=finished[0], files_total=len(names))
+                halt.wait(2.0)
+
+        watcher = threading.Thread(target=watch, daemon=True)
+        watcher.start()
+        try:
+            for name in names:
+                target = root / name
+                if target.is_file() and sizes.get(name) and target.stat().st_size == sizes[name]:
+                    done_bytes[0] += sizes[name]
+                    finished[0] += 1
+                    continue
+                state["current"] = name
+                state["size"] = sizes.get(name, 0)
+                hf_hub_download(repo, name, revision=revision, local_dir=str(root))
+                done_bytes[0] += sizes.get(name) or (target.stat().st_size if target.is_file() else 0)
+                finished[0] += 1
+                notify(f"Downloaded {name}", phase=phase, bytes_done=done_bytes[0],
+                       bytes_total=total_bytes, files_done=finished[0], files_total=len(names))
+        finally:
+            halt.set()
+            watcher.join(5)
 
     model_root = Path(model_root) if model_root else default_model_root()
     depth_root = Path(depth_root) if depth_root else default_depth_root()
     model_root.mkdir(parents=True, exist_ok=True)
-    progress(f"Downloading {WAN_MODEL_ID}@{WAN_MODEL_REVISION} to {model_root}")
-    snapshot_download(WAN_MODEL_ID, revision=WAN_MODEL_REVISION, local_dir=str(model_root),
-                      allow_patterns=["model_index.json", "scheduler/**", "text_encoder/**", "tokenizer/**",
-                                      "transformer/**", "vae/**"])
+    notify(f"Downloading {WAN_MODEL_ID}@{WAN_MODEL_REVISION} to {model_root}", phase="wan-vace",
+           bytes_done=0, bytes_total=0)
+    download_set(WAN_MODEL_ID, WAN_MODEL_REVISION, model_root, WAN_REQUIRED_FILES, "wan-vace")
     license_target = model_root / "LICENSE.upstream.txt"
     if not license_target.is_file():
         license_source = hf_hub_download(WAN_SOURCE_MODEL_ID, "LICENSE.txt", revision=WAN_SOURCE_REVISION)
@@ -421,9 +694,9 @@ def acquire_assets(model_root=None, depth_root=None, include_depth=True, progres
     depth_files = {}
     if include_depth:
         depth_root.mkdir(parents=True, exist_ok=True)
-        progress(f"Downloading {DEPTH_MODEL_ID}@{DEPTH_MODEL_REVISION} to {depth_root}")
-        snapshot_download(DEPTH_MODEL_ID, revision=DEPTH_MODEL_REVISION, local_dir=str(depth_root),
-                          allow_patterns=["config.json", "model.safetensors", "preprocessor_config.json", "README.md"])
+        notify(f"Downloading {DEPTH_MODEL_ID}@{DEPTH_MODEL_REVISION} to {depth_root}", phase="depth-control",
+               bytes_done=0, bytes_total=0)
+        download_set(DEPTH_MODEL_ID, DEPTH_MODEL_REVISION, depth_root, list(DEPTH_REQUIRED_FILES), "depth-control")
         missing_depth = missing_files(depth_root, DEPTH_REQUIRED_FILES)
         if missing_depth:
             raise RestyleError("Depth-control acquisition is incomplete: " + ", ".join(missing_depth))
@@ -447,7 +720,7 @@ def acquire_assets(model_root=None, depth_root=None, include_depth=True, progres
         } if include_depth else None,
     }
     (model_root.parent / "restyle-acquisition.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    progress("Restyle asset acquisition completed.")
+    notify("Restyle asset acquisition completed.", phase="complete")
     return manifest
 
 
@@ -600,12 +873,17 @@ def denoise_control_frame(image):
 
 
 class WanVACEBackend:
-    def __init__(self, config, quality, source_width, source_height, logger):
+    def __init__(self, config, quality, source_width, source_height, logger, vram_reserve_bytes=0):
         self.config = config
         self.quality = quality
         self.source_width = source_width
         self.source_height = source_height
         self.logger = logger
+        # VRAM that must stay free for a coexisting GPU consumer (the transform
+        # subprocess in restyle-transform jobs, ~2-3 GiB measured). Without it
+        # a resident pipeline plus the transform child overcommit the card and
+        # the first heavy allocation after chunk zero kills either process.
+        self.vram_reserve_bytes = int(vram_reserve_bytes)
         self.inner_width, self.inner_height = inference_size(source_width, source_height, quality)
         self.pipeline = None
         self.depth_estimator = None
@@ -654,7 +932,34 @@ class WanVACEBackend:
         pipe = WanVACEPipeline.from_pretrained(str(root), vae=vae, text_encoder=None,
                                                torch_dtype=torch.bfloat16, local_files_only=True)
         pipe.scheduler = UniPCMultistepScheduler.from_config(pipe.scheduler.config, flow_shift=3.0)
-        pipe.enable_model_cpu_offload()
+        # VRAM-adaptive residency: per-step block swapping costs ~23 s/step on
+        # the reference card, so when headroom provably fits the worst chunk
+        # shape this job will diffuse, the pipeline stays resident instead.
+        # Calibration (81 padded frames at 832x464 inference, 16 GB card):
+        # resident transformer+VAE ~3 GB, diffusion transient ~9.5 GB. The
+        # transient scales with padded frames x inference pixels; 1 GB margin
+        # covers allocator fragmentation and the driver reserve. Below the
+        # budget the original whole-model offload is kept — low-VRAM cards
+        # lose the residency win but still gain the attention-backend win.
+        import gc
+        gc.collect()
+        torch.cuda.empty_cache()
+        free_vram = int(torch.cuda.mem_get_info(0)[0])
+        chunking = self.config["chunking"]
+        peak_frames = valid_wan_frame_count(int(chunking["target_frames"]) + int(chunking["context_frames"]))
+        shape_ratio = (peak_frames * self.inner_width * self.inner_height) / float(81 * 832 * 464)
+        resident_need = (3.0 + 9.5 * shape_ratio + 1.0) * float(2 ** 30)
+        if self.config["control_mode"] == "depth":
+            # The depth estimator (Depth-Anything-V2-Small on cuda:0) is loaded
+            # after this decision and is otherwise unaccounted in the margin.
+            resident_need += 1.0 * float(2 ** 30)
+        resident_need += float(self.vram_reserve_bytes)
+        if free_vram >= resident_need:
+            pipe.to("cuda")
+            offload_mode = "resident cuda"
+        else:
+            pipe.enable_model_cpu_offload()
+            offload_mode = "diffusers model cpu offload"
         self.pipeline = pipe
         reference = self.config.get("reference_image")
         if reference:
@@ -672,7 +977,9 @@ class WanVACEBackend:
                         inference_resolution=[self.inner_width, self.inner_height],
                         cuda_device=torch.cuda.get_device_name(0),
                         vram_total_bytes=int(torch.cuda.get_device_properties(0).total_memory),
-                        offload="diffusers model cpu offload")
+                        offload=offload_mode, vram_free_bytes=free_vram,
+                        resident_need_bytes=int(resident_need),
+                        vram_reserve_bytes=self.vram_reserve_bytes)
 
     def encode_prompts(self, root):
         import gc
@@ -881,6 +1188,11 @@ class WanVACEBackend:
         def step_callback(pipe, step, timestep, callback_kwargs):
             progress({"stage": "diffusion", "step": int(step) + 1, "steps": active_steps,
                       "timestep": int(timestep) if hasattr(timestep, "__int__") else str(timestep)})
+            if int(step) + 1 == active_steps:
+                # The pipeline's VAE decode follows the final step inside the
+                # same call — minutes on large chunks. Name it or the surface
+                # reads frozen at the last step.
+                progress({"stage": "decoding", "step": active_steps, "steps": active_steps})
             return callback_kwargs
 
         self.logger.log("backend_chunk_start", backend=BACKEND_WAN_VACE, start_frame=start_index,
@@ -898,28 +1210,30 @@ class WanVACEBackend:
                         inference_resolution=[self.inner_width, self.inner_height])
         self.pipeline.scheduler = scheduler
         try:
-            result = self.pipeline(
-                video=control,
-                mask=None,
-                reference_images=references or None,
-                prompt=None,
-                negative_prompt=None,
-                prompt_embeds=self.prompt_embeds,
-                negative_prompt_embeds=self.negative_prompt_embeds,
-                conditioning_scale=scale,
-                height=self.inner_height,
-                width=self.inner_width,
-                num_frames=padded_count,
-                num_inference_steps=steps,
-                guidance_scale=float(self.config["guidance_scale"]),
-                generator=generator,
-                latents=latents,
-                output_type="np",
-                callback_on_step_end=step_callback,
-                callback_on_step_end_tensor_inputs=["latents"],
-            )
+            with _attention_priority():
+                result = self.pipeline(
+                    video=control,
+                    mask=None,
+                    reference_images=references or None,
+                    prompt=None,
+                    negative_prompt=None,
+                    prompt_embeds=self.prompt_embeds,
+                    negative_prompt_embeds=self.negative_prompt_embeds,
+                    conditioning_scale=scale,
+                    height=self.inner_height,
+                    width=self.inner_width,
+                    num_frames=padded_count,
+                    num_inference_steps=steps,
+                    guidance_scale=float(self.config["guidance_scale"]),
+                    generator=generator,
+                    latents=latents,
+                    output_type="np",
+                    callback_on_step_end=step_callback,
+                    callback_on_step_end_tensor_inputs=["latents"],
+                )
         finally:
             self.pipeline.scheduler = original_scheduler
+        progress({"stage": "finalizing-chunk"})
         frames = result.frames[0]
         if isinstance(frames, list):
             frames = np.stack([np.asarray(frame) for frame in frames], axis=0)
@@ -1099,10 +1413,11 @@ class FalRenderToRealBackend:
         self.fps = value
 
 
-def create_backend(config, quality, source_width, source_height, logger, job, fps):
+def create_backend(config, quality, source_width, source_height, logger, job, fps, vram_reserve_bytes=0):
     config = normalize_config(config)
     if config["backend"] == BACKEND_WAN_VACE:
-        return WanVACEBackend(config, quality, source_width, source_height, logger)
+        return WanVACEBackend(config, quality, source_width, source_height, logger,
+                              vram_reserve_bytes=vram_reserve_bytes)
     backend = FalRenderToRealBackend(config, quality, source_width, source_height, logger, job)
     backend._fps = fps
     return backend

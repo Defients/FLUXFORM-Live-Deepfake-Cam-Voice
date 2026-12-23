@@ -995,6 +995,9 @@ namespace Fluxform
                 e.Cancel = true;
                 return;
             }
+            if (!testRun && !exitFadeComplete && !updateCloseApproved && !renderCloseApproved &&
+                renderActiveId != null && !RenderConfirmClose(e))
+                return;
             if (!testRun && !exitFadeComplete && !updateCloseApproved && !ConfirmDraft("Close FLUXFORM with unsaved appearance changes?",
                 "Save & exit", "Exit without saving"))
             {
@@ -1011,6 +1014,9 @@ namespace Fluxform
                 return;
             }
             closing = true;
+            // An in-flight sample render is a GUI-launched GPU-holding process
+            // with no value orphaned — unlike a real job it cannot be resumed.
+            if (renderSampleCancel != null) renderSampleCancel.Cancel();
             SharingClose();
             VoiceShutdown();
             clock.Stop();

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -162,13 +163,33 @@ def render(settings, wire, work):
     anchors = settings.get("subject_anchors", [])
     tracker = (AnchoredSubject(cv, np, width, height, anchors, embed=make_embedder(option, torch, np),
                                appearance=lambda crop: appearance_signature(cv, np, crop)) if anchors else None)
-    guard = None if tracker else SubjectGuard(cv, np)
+    fast = bool(settings.get("fast_single_face")) and not anchors
+    guard = None if tracker or fast else SubjectGuard(cv, np)
+    # Swap-opacity ramp for fast mode: transitions crossfade over three frames
+    # instead of popping. Both streams derive from the same frame, so the blend
+    # is a perfectly aligned cross-dissolve of the swapped region, never a
+    # misregistration. Steady states (0 and 1) cost nothing.
+    swap_opacity = 0.0
     wire.write(b"R")
     wire.flush()
     source = sys.stdin.buffer
+    stages = {"detect": 0.0, "swap": 0.0, "finish": 0.0, "verify": 0.0, "write": 0.0, "frames": 0}
+
+    def dump_profile():
+        try:
+            import json as profile_json
+            target = settings.get("profile_out")
+            if target and stages["frames"]:
+                rows = {name: round(value / stages["frames"] * 1000, 2) for name, value in stages.items() if name != "frames"}
+                rows["frames"] = stages["frames"]
+                profile_json.dump(rows, open(target, "w"))
+        except Exception:
+            pass
+
     while True:
         header = source.read(FRAME_REQUEST.size)
         if not header:
+            dump_profile()
             return
         sequence, captured = FRAME_REQUEST.unpack(header)
         payload = source.read(size)
@@ -176,7 +197,9 @@ def render(settings, wire, work):
             return
         frame = np.frombuffer(payload, dtype=np.uint8).reshape(height, width, 3)
         model = option.detect_model
+        stage_mark = time.monotonic()
         detected = model.get(frame, option.crop_size) if not tracker or tracker.wants_detection(sequence) else None
+        stages["detect"] += time.monotonic() - stage_mark
         points = model.get_last_full_landmarks()
         selected, box, track = None, None, 0
         decision = Decision.SOURCE
@@ -191,6 +214,14 @@ def render(settings, wire, work):
                 if sequence == track or tracker.reacquired:
                     reset_subject_effects(bridge, option)
             tracker.reacquired = False
+        elif fast:
+            # Per-frame consent invariant: exactly one face or the frame passes
+            # through untouched. Detection runs every frame in this pipeline
+            # (the finishing chain requires it), so the count check never has
+            # an exposure window — unlike the latching guard, a violating frame
+            # does not end the swap for the rest of the clip.
+            if detected is not None and len(detected[1]) == 1:
+                selected = 0
         elif guard.accepts(frame, len(detected[1]) if detected is not None else 0):
             selected = 0
 
@@ -199,8 +230,11 @@ def render(settings, wire, work):
             packet = SimpleNamespace(frame=frame, results=detected, landmarks=points, detection_ms=0)
             scope.begin(sequence, captured)
             token = ("render", track or 1, sequence, captured)
+            stage_mark = time.monotonic()
             swapped = option.process_image(frame, _fluxcore_detection=packet, _neotrix_token=token,
                                            frame_time=captured, crop_size=option.crop_size)
+            stages["swap"] += time.monotonic() - stage_mark
+            stage_mark = time.monotonic()
             if not neotrix.covered:
                 swapped = option.post_process_image(swapped)
                 swapped = neotrix.finish(swapped, scope)
@@ -208,20 +242,36 @@ def render(settings, wire, work):
                     styled = bridge.cosmetrix.apply(swapped, neotrix.points, neotrix.appearance_ok)
                     styled = bridge.apply_hybratrix_lighting(styled, False)
                     result = tracker.limit_to_subject(frame, styled, box) if tracker else styled
+            stages["finish"] += time.monotonic() - stage_mark
+            stage_mark = time.monotonic()
             if heartlink_equal(bridge, frame, result):
                 decision = Decision.UNVERIFIED if tracker else Decision.SOURCE
                 if tracker:
                     tracker.lose()
-                elif guard.seen:
+                elif guard is not None and guard.seen:
                     guard.blocked = True
             else:
                 decision = Decision.TRANSFORMED
                 if guard:
                     guard.seen = True
             scope.finish()
+            stages["verify"] += time.monotonic() - stage_mark
+        if fast:
+            swapped = decision == Decision.TRANSFORMED
+            swap_opacity = min(1.0, swap_opacity + 1 / 3) if swapped else max(0.0, swap_opacity - 1 / 3)
+            if swap_opacity == 0.0:
+                result = frame
+            elif swap_opacity < 1.0 and result is not frame:
+                delta = result.astype(np.int16) - frame.astype(np.int16)
+                result = np.clip(frame.astype(np.int16) + np.rint(delta * swap_opacity), 0, 255).astype(np.uint8)
+        stage_mark = time.monotonic()
         wire.write(FRAME_REPLY.pack(track, decision))
         wire.write(memoryview(np.ascontiguousarray(result)))
         wire.flush()
+        stages["write"] += time.monotonic() - stage_mark
+        stages["frames"] += 1
+        if stages["frames"] % 32 == 0:
+            dump_profile()
 
 
 def reset_subject_effects(bridge, option):

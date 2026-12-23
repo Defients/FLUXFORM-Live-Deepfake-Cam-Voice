@@ -107,8 +107,8 @@ namespace Fluxform.Acquisition
             string app=Path.Combine(home,"app");
             if (!IsAdministrator() || ComponentLayout.Managed(app)==null ||
                 !String.Equals(Assembly.GetExecutingAssembly().Location, Path.Combine(app,"updater","FLUXFORM.Updater.exe"),StringComparison.OrdinalIgnoreCase) ||
-                FileVersionInfo.GetVersionInfo(Path.Combine(app,"FLUXFORM.exe")).FileVersion!="2.0.1.0")
-                throw new InvalidOperationException("Use matching installed 2.0.1 setup.");
+                FileVersionInfo.GetVersionInfo(Path.Combine(app,"FLUXFORM.exe")).FileVersion!="2.0.2.0")
+                throw new InvalidOperationException("Use matching installed 2.0.2 setup.");
             using (MaintenanceLock(home))
             {
                 progress.Report("Close FLUXFORM normally to continue. Save your work first.");
@@ -338,7 +338,7 @@ namespace Fluxform.Acquisition
             CheckDiskSpace(home, missing + Math.Min(addon.UncompressedBytes, extractionBytes) + 67108864);
             long offset = 0;
             var sources = new List<Mirror> {
-                new Mirror { Id = "release", BaseUrl = "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.1/" },
+                new Mirror { Id = "release", BaseUrl = "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.2/" },
                 new Mirror { Id = "release-v2.0.0", BaseUrl = "https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.0/" }
             };
             foreach (var part in addon.Parts) {

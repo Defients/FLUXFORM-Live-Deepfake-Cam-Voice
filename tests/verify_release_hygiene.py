@@ -56,6 +56,11 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     (dest / "engine/heartlink.py").write_text("# engine\n", encoding="utf-8")
     (dest / "engine/__pycache__/heartlink.cpython-38.pyc").write_bytes(b"pyc")
     (dest / "assets/ff-icon.png").write_bytes(b"asset")
+    (dest / "FLUXFORM.exe.before-picker-20990101000000.bak").write_bytes(b"backup")
+    (dest / "vcam" / "native").mkdir(parents=True, exist_ok=True)
+    (dest / "vcam/native/FluxformVcamSource.dll").write_bytes(b"vcam")
+    (dest / "torrent-state").mkdir(parents=True, exist_ok=True)
+    (dest / "torrent-state/stop.request").write_bytes(b"stop")
 
     build_portable.clean_inherited_app_payload(dest)
 
@@ -70,6 +75,10 @@ with tempfile.TemporaryDirectory(prefix="fluxform-release-hygiene-") as tmp:
     check(not (dest / "engine/__pycache__").exists(), "Python cache stripped")
     check((dest / "engine/heartlink.py").is_file(), "engine source retained")
     check((dest / "assets/ff-icon.png").is_file(), "application asset retained")
+    check(not (dest / "FLUXFORM.exe.before-picker-20990101000000.bak").exists(),
+          "editor backup artifact stripped")
+    check(not (dest / "vcam").exists(), "inherited vcam payload stripped")
+    check(not (dest / "torrent-state").exists(), "torrent runtime state stripped")
 
     worker = Path(tmp) / "voice-worker"
     (worker / "rvc_core" / "assets" / "hubert_base").mkdir(parents=True)

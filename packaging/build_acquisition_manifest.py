@@ -404,7 +404,7 @@ def build(args):
     }
     # Publish peer metadata for the serviced release. Transport and seeding
     # consent remain independent settings, both disabled on new installations.
-    if args.enable_bittorrent or (args.version == "2.0.1" and not getattr(args,"http_only",False)):
+    if args.enable_bittorrent or (args.version == "2.0.2" and not getattr(args,"http_only",False)):
         torrent_name, webseeds = common_torrent_webseed_layout(mirrors)
         torrent_components = {}
         for row in components:

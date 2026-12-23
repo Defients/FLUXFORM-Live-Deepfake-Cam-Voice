@@ -93,11 +93,18 @@ def clean_inherited_app_payload(dest):
     as its separate add-on.  CHRONOTRIX remains a development/optional-runtime
     surface until its dependency inventory has a distribution decision.
     """
-    for rel in ('vendor', 'voxtrix', 'runtime', 'repair', 'chronotrix'):
+    for rel in ('vendor', 'voxtrix', 'runtime', 'repair', 'chronotrix', 'vcam', 'torrent-state'):
         shutil.rmtree(str(dest / rel), ignore_errors=True)
     for path in dest.glob('FLUXFORM*.exe'):
         if path.name != 'FLUXFORM.exe' and path.is_file():
             path.unlink()
+    # Editor backup artifacts (FLUXFORM.exe.before-*.bak and kin) are workspace
+    # residue; the FLUXFORM*.exe sweep above cannot catch them because their
+    # names end in .bak.  A release archive must never carry them regardless
+    # of where in the tree an editing tool dropped them.
+    for backup in dest.rglob('*.bak'):
+        if backup.is_file():
+            backup.unlink()
     for cache in sorted(dest.rglob('__pycache__'), key=lambda p: len(p.parts), reverse=True):
         shutil.rmtree(str(cache), ignore_errors=True)
     for dirpath, _dirnames, filenames in os.walk(str(dest)):
@@ -321,7 +328,22 @@ def input_provenance(inputs,config_path,pins,pins_sha256,model_records):
         if p.is_file(): rc3_entries.append((name,p))
     provenance['inputs']['rc3']={'path':'<machine-local RC3 input omitted>','copied_subset':content_manifest(rc3_entries)}
     app=inputs['app']
-    provenance['inputs']['app']={'path':'<machine-local app staging input omitted>','content':content_manifest(walk_payload_files(app,skip_cache=False))}
+    # The staging tree is also a live development-run directory.  Mutable user
+    # state never ships (the tree copy purges these directories and rebuilds
+    # them empty), so it cannot be build input: hashing it would both record
+    # content the artifact does not depend on and race the live workspace
+    # (voice-audit rotation once failed a build mid-hash).  The single
+    # exception is profiles/Neutral.json, which the build resurrects into the
+    # artifact explicitly and which therefore remains hashed here.
+    never_shipped=('identities/','faces/','recordings/','settings/','diagnostics/','torrent-state/')
+    app_entries=[]
+    for rel,p in walk_payload_files(app,skip_cache=False):
+        if rel.startswith(never_shipped):
+            continue
+        if rel.startswith('profiles/') and rel!='profiles/Neutral.json':
+            continue
+        app_entries.append((rel,p))
+    provenance['inputs']['app']={'path':'<machine-local app staging input omitted>','content':content_manifest(app_entries)}
     provenance['inputs']['models']={'path':'<machine-local model input omitted>',
         'pins_source':'engine/portable_runtime.py','pins_source_sha256':pins_sha256,
         'pinned_files':model_records,
