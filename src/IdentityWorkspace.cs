@@ -704,6 +704,7 @@ namespace Fluxform
                     activeIdentityAvatar = null;
                     Remember();
                 }
+                if (favoriteIdentities.Remove(record.Id)) Remember();
                 deleted = true;
                 SetStatus("Identity deleted — " + record.Name, false);
                 Navigate(page);

@@ -20,7 +20,9 @@ namespace Fluxform
         private PrismPanel wardrobeMain, wardrobeBar;
         private FluxLabel wardrobeTitle;
         private StatusChip wardrobeCount;
-        private FluxButton wardrobeNew, wardrobeMenu;
+        private FluxButton wardrobeNew, wardrobeMenu, wardrobeFavorites;
+        private readonly HashSet<string> favoriteIdentities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private bool wardrobeFavoritesOnly;
         private FluxTextBox wardrobeSearch;
         private FluxInputWell wardrobeField;
         private FluxScrollView wardrobeScroll;
@@ -176,14 +178,23 @@ namespace Fluxform
             wardrobeSearch = new FluxTextBox { BackColor = Ui.Carbon, ForeColor = Prism.Text, BorderStyle = BorderStyle.None,
                 Font = Ui.Body, AccessibleName = "Search identities", CueBanner = "Search identities" };
             wardrobeField = new FluxInputWell(wardrobeSearch);
-            wardrobeSearchClock = new Timer { Interval = 260 };
+            wardrobeFavorites = new FluxButton { Text = "Favorites", Icon = FluxIcon.Star, Kind = FluxButtonKind.Secondary,
+                BackColor = Prism.Panel, TextAlignCenteredWithIcon = true, AccessibleName = "Show favorite identities" };
+            wardrobeFavorites.Click += (s, e) => {
+                wardrobeFavoritesOnly = !wardrobeFavoritesOnly;
+                identitySearch = wardrobeSearch.Text;
+                wardrobeSearchClock.Stop();
+                RefreshWardrobe();
+            };
+            hints.SetToolTip(wardrobeFavorites, "Filter by favorites. Click a portrait’s star or focus it and press F to save a favorite.");
+            wardrobeSearchClock = new Timer { Interval = 120 };
             wardrobeSearchClock.Tick += (s, e) => { wardrobeSearchClock.Stop(); identitySearch = wardrobeSearch.Text; RefreshWardrobe(); };
             wardrobeSearch.TextChanged += (s, e) => { wardrobeSearchClock.Stop(); wardrobeSearchClock.Start(); };
             wardrobeSearch.KeyDown += (s, e) => {
                 if (e.KeyCode == Keys.Escape && wardrobeSearch.Text.Length != 0) { wardrobeSearch.Text = ""; e.SuppressKeyPress = true; }
                 else if (e.KeyCode == Keys.Down && wardrobeCards.Count != 0) { wardrobeCards[0].Focus(); e.SuppressKeyPress = true; }
             };
-            hints.SetToolTip(wardrobeSearch, "Filter identities by name.");
+            hints.SetToolTip(wardrobeSearch, "Filter identities by name (Ctrl+F). Press Esc to clear or ↓ to browse.");
             wardrobeMenu = new FluxButton { Icon = FluxIcon.More, IconOnly = true, Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
                 AccessibleName = "Identity management: import, export, sort and profile conversion" };
             wardrobeMenu.Click += (s, e) => ShowWardrobeMenu();
@@ -194,7 +205,7 @@ namespace Fluxform
             wardrobeGrid = new FlowLayoutPanel { BackColor = Prism.Panel, WrapContents = true, FlowDirection = FlowDirection.LeftToRight,
                 Margin = new Padding(0), Padding = new Padding(0), AccessibleRole = AccessibleRole.List, AccessibleName = "Identities" };
             wardrobeScroll.Content.Controls.Add(wardrobeGrid);
-            foreach (Control c in new Control[] { wardrobeTitle, wardrobeCount, wardrobeNew, wardrobeField, wardrobeMenu, wardrobeScroll })
+            foreach (Control c in new Control[] { wardrobeTitle, wardrobeCount, wardrobeNew, wardrobeFavorites, wardrobeField, wardrobeMenu, wardrobeScroll })
                 wardrobeMain.Controls.Add(c);
             var searchIcon = new FluxPanel { BackColor = Prism.Panel, Name = "wardrobeSearchIcon" };
             searchIcon.Paint += (s, e) => {
@@ -238,14 +249,18 @@ namespace Fluxform
             if (wardrobeMain == null) return;
             int pad = Ui.S(22), w = wardrobeMain.Width, top = Ui.S(16), rowH = Ui.S(44);
             wardrobeMenu.SetBounds(w - pad - Ui.S(42), top + (rowH - Ui.S(40)) / 2, Ui.S(42), Ui.S(40));
-            int newW = compactLayout ? Ui.S(150) : Ui.S(176);
-            int searchLeft = Math.Max(pad + Ui.S(240), wardrobeMenu.Left - Ui.S(8) - (compactLayout ? Ui.S(180) : Ui.S(280)));
+            bool dense = w < Ui.S(960);
+            int newW = dense ? Ui.S(146) : Ui.S(176);
+            int searchLeft = Math.Max(pad + Ui.S(240), wardrobeMenu.Left - Ui.S(8) - (dense ? Ui.S(156) : Ui.S(256)));
             int searchW = Math.Max(Ui.S(120), wardrobeMenu.Left - Ui.S(8) - searchLeft);
             wardrobeField.SetBounds(searchLeft, top + (rowH - Ui.S(36)) / 2, searchW, Ui.S(36));
             var icon = wardrobeMain.Controls["wardrobeSearchIcon"];
             if (icon != null) icon.SetBounds(wardrobeField.Left - Ui.S(30),
                 wardrobeField.Top + (wardrobeField.Height - Ui.S(24)) / 2, Ui.S(24), Ui.S(24));
-            wardrobeNew.SetBounds(wardrobeField.Left - Ui.S(40) - newW, top + (rowH - Ui.S(40)) / 2, newW, Ui.S(40));
+            int favoriteW = dense ? Ui.S(42) : Ui.S(130);
+            wardrobeFavorites.IconOnly = dense;
+            wardrobeFavorites.SetBounds(wardrobeField.Left - Ui.S(38) - favoriteW, top + (rowH - Ui.S(40)) / 2, favoriteW, Ui.S(40));
+            wardrobeNew.SetBounds(wardrobeFavorites.Left - Ui.S(8) - newW, wardrobeFavorites.Top, newW, Ui.S(40));
             int titleW = Math.Max(Ui.S(120), Math.Min(Math.Min(Ui.S(280), wardrobeNew.Left - pad - Ui.S(80)),
                 TextRenderer.MeasureText(wardrobeTitle.Text, wardrobeTitle.Font).Width + Ui.S(6)));
             wardrobeTitle.SetBounds(pad, top, titleW, rowH);
@@ -340,6 +355,59 @@ namespace Fluxform
 
         // ---------------- content ----------------
 
+        private bool IsFavoriteIdentity(IdentityRecord record)
+        {
+            return record != null && favoriteIdentities.Contains(record.Id);
+        }
+
+        private void ToggleIdentityFavorite(IdentityLibraryEntry entry)
+        {
+            if (entry == null || !entry.Valid) return;
+            string id = entry.Record.Id;
+            bool added = favoriteIdentities.Add(id);
+            if (!added) favoriteIdentities.Remove(id);
+            if (!SaveVoicePreferences())
+            {
+                if (added) favoriteIdentities.Remove(id);
+                else favoriteIdentities.Add(id);
+                SetStatus("Could not save favorites. Check the settings folder.", true);
+                return;
+            }
+            if (wardrobeFavoritesOnly && !added)
+            {
+                // Let the click or key handler unwind before retiring its card.
+                BeginInvoke(new Action(() => {
+                    if (IsDisposed || destination != DestIdentities) return;
+                    RefreshWardrobe();
+                    if (wardrobeCards.Count == 0) wardrobeFavorites.Focus();
+                    else wardrobeCards[0].Focus();
+                }));
+            }
+            else RefreshWardrobeSelection();
+        }
+
+        // Search always browses. Only the explicit apply routes can go live.
+        private void BrowseWardrobe(string path, bool favoritesOnly)
+        {
+            wardrobeSearchClock.Stop();
+            identitySearch = "";
+            wardrobeFavoritesOnly = favoritesOnly;
+            wardrobeSelectedPath = path;
+            Navigate(DestIdentities);
+            int i = wardrobeEntries.FindIndex(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+            if (i >= 0)
+            {
+                SelectWardrobeEntry(path);
+                wardrobeCards[i].Focus();
+                wardrobeScroll.ScrollTo(Math.Max(0, wardrobeCards[i].Top - Ui.S(10)));
+            }
+            else
+            {
+                wardrobeSearch.Focus();
+                if (!string.IsNullOrEmpty(path)) SetStatus("This identity is no longer in the wardrobe.", true);
+            }
+        }
+
         private void RefreshWardrobe()
         {
             if (wardrobeGrid == null) return;
@@ -356,10 +424,16 @@ namespace Fluxform
             wardrobeEntries.Clear();
             if (wardrobeEmpty != null) { wardrobeEmpty.Dispose(); wardrobeEmpty = null; }
             List<IdentityLibraryEntry> entries;
-            try { entries = IdentityStore.List(root); }
+            // Reuse the cue library's filename, size and timestamp invalidation.
+            // Filtering no longer reparses every unchanged identity document.
+            try { entries = DirectorEntries(); }
             catch (Exception error) { entries = new List<IdentityLibraryEntry>(); SetStatus("Identities could not be read. " + error.Message, true); }
             string needle = (identitySearch ?? "").Trim();
             IEnumerable<IdentityLibraryEntry> filtered = entries;
+            wardrobeFavorites.Kind = wardrobeFavoritesOnly ? FluxButtonKind.Primary : FluxButtonKind.Secondary;
+            wardrobeFavorites.Selected = wardrobeFavoritesOnly;
+            wardrobeFavorites.AccessibleName = wardrobeFavoritesOnly ? "Favorites only. Show all identities" : "Show favorite identities";
+            if (wardrobeFavoritesOnly) filtered = filtered.Where(x => x.Valid && IsFavoriteIdentity(x.Record));
             if (needle.Length != 0)
                 filtered = filtered.Where(entry => (entry.Valid ? entry.Record.Name : Path.GetFileName(entry.Path))
                     .IndexOf(needle, StringComparison.CurrentCultureIgnoreCase) >= 0);
@@ -370,7 +444,7 @@ namespace Fluxform
             var ordered = sorted.OrderBy(entry => entry.Valid ? GenesisCatalog.Rank(entry.Record.Id) : int.MaxValue);
             wardrobeEntries.AddRange(ordered);
             int valid = entries.Count(x => x.Valid);
-            string countText = entries.Count == 0 ? "" : needle.Length != 0 ? wardrobeEntries.Count + " of " + entries.Count :
+            string countText = entries.Count == 0 ? "" : needle.Length != 0 || wardrobeFavoritesOnly ? wardrobeEntries.Count + " of " + entries.Count :
                 valid + (valid == 1 ? " identity" : " identities") + (valid != entries.Count ? " · " + (entries.Count - valid) + " unreadable" : "");
             wardrobeCount.Set(countText, valid != entries.Count ? PrismTone.Warning : PrismTone.Idle);
             wardrobeCount.Visible = countText.Length != 0;
@@ -389,6 +463,7 @@ namespace Fluxform
                 card.Invalid = !entry.Valid;
                 card.Initials = Initials(card.Title);
                 card.ImageProvider = size => local.Valid ? IdentityThumb(local.Record, size) : null;
+                card.FavoriteRequested += (s, e) => ToggleIdentityFavorite(local);
                 card.Chosen2 += (s, e) => SelectWardrobeEntry(local.Path);
                 card.Invoked += (s, e) => SelectWardrobeEntry(local.Path);
                 card.MenuRequested += (s, e) => { SelectWardrobeEntry(local.Path); ShowIdentityCardMenu(card, local); };
@@ -400,9 +475,10 @@ namespace Fluxform
             if (wardrobeEntries.Count == 0)
             {
                 var empty = new EmptyState {
-                    Emblem = needle.Length != 0 ? FluxIcon.Search : FluxIcon.Profiles,
-                    Title = needle.Length != 0 ? "No identity matches “" + needle + "”" : "No saved identities yet",
-                    Detail = needle.Length != 0 ? "Clear the search to see every identity." :
+                    Emblem = needle.Length != 0 ? FluxIcon.Search : wardrobeFavoritesOnly ? FluxIcon.Star : FluxIcon.Profiles,
+                    Title = needle.Length != 0 ? "No identity matches “" + needle + "”" : wardrobeFavoritesOnly ? "No favorites yet" : "No saved identities yet",
+                    Detail = needle.Length != 0 ? (wardrobeFavoritesOnly ? "Clear the search or turn off Favorites." : "Clear the search to see every identity.") :
+                        wardrobeFavoritesOnly ? "Turn off Favorites, then click a portrait’s star or focus a card and press F." :
                         "Choose New identity to save your face source, refinements, makeup and optional voice. Import from the ⋯ menu.",
                     Accent = Ui.Gold, BackColor = Prism.Panel };
                 wardrobeMain.Controls.Add(empty);
@@ -422,6 +498,7 @@ namespace Fluxform
         {
             if (string.IsNullOrWhiteSpace(name)) return "?";
             var parts = name.Trim().Split(new[] { ' ', '-', '_' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return "?";
             string text = parts.Length >= 2 ? char.ConvertFromUtf32(char.ConvertToUtf32(parts[0], 0)) + char.ConvertFromUtf32(char.ConvertToUtf32(parts[1], 0))
                 : char.ConvertFromUtf32(char.ConvertToUtf32(parts[0], 0));
             return text.ToUpper(CultureInfo.CurrentCulture);
@@ -487,7 +564,10 @@ namespace Fluxform
                     missing != 0 ? "Files missing" : GenesisCatalog.IsBundled(entry.Record.Id) ? GenesisCatalog.CollectionLabel : "";
                 card.BadgeTone = !entry.Valid ? PrismTone.Fault : active && pending ? PrismTone.Busy : active ? PrismTone.Live :
                     missing != 0 ? PrismTone.Warning : PrismTone.Idle;
-                card.AccessibleName = card.Title + (card.Badge.Length == 0 ? "" : ", " + card.Badge) + (card.Chosen ? ", selected" : "");
+                card.Favorite = entry.Valid && IsFavoriteIdentity(entry.Record);
+                card.AccessibleName = card.Title + (card.Favorite ? ", favorite" : "") +
+                    (card.Badge.Length == 0 ? "" : ", " + card.Badge) + (card.Chosen ? ", selected" : "");
+                card.AccessibleDescription = entry.Valid ? "Press F to " + (card.Favorite ? "remove from" : "add to") + " favorites." : "";
                 card.Invalidate();
             }
             var selected = SelectedWardrobeEntry();
@@ -498,10 +578,11 @@ namespace Fluxform
             if (selected == null)
             {
                 wardrobeSecondary.Visible = false;
-                wardrobePrimary.Text = "Save current look";
-                wardrobePrimary.Icon = FluxIcon.Save;
+                bool filtered = wardrobeFavoritesOnly || !string.IsNullOrWhiteSpace(identitySearch);
+                wardrobePrimary.Text = filtered ? "Show all identities" : "Save current look";
+                wardrobePrimary.Icon = filtered ? FluxIcon.Reset : FluxIcon.Save;
                 wardrobePrimary.Enabled = true;
-                hints.SetToolTip(wardrobePrimary, "Save the current look as your first identity.");
+                hints.SetToolTip(wardrobePrimary, filtered ? "Clear the search and favorites filter." : "Save the current look as your first identity.");
             }
             else if (!selected.Valid)
             {
@@ -565,7 +646,12 @@ namespace Fluxform
         private void WardrobePrimaryAction()
         {
             var selected = SelectedWardrobeEntry();
-            if (selected == null) { SaveIdentityAs(); return; }
+            if (selected == null)
+            {
+                if (wardrobeFavoritesOnly || !string.IsNullOrWhiteSpace(identitySearch)) BrowseWardrobe(null, false);
+                else SaveIdentityAs();
+                return;
+            }
             if (!selected.Valid) return;
             if (IsActiveEntry(selected)) UpdateActiveIdentity();
             else ApplyIdentityRecord(selected.Record, selected.Path, false);
@@ -600,6 +686,9 @@ namespace Fluxform
                     IdentityStore.MissingAssets(root, record).Count == 0 && IdentityStore.MissingVoiceAssets(root, record).Count == 0 };
                 use.Click += (s, e) => ApplyIdentityRecord(record, entry.Path, false);
                 menu.Items.Add(use);
+                var star = new ToolStripMenuItem(IsFavoriteIdentity(record) ? "Remove from favorites" : "Add to favorites") { ShortcutKeyDisplayString = "F" };
+                star.Click += (s, e) => ToggleIdentityFavorite(entry);
+                menu.Items.Add(star);
                 var assign = new ToolStripMenuItem("Assign to director cue");
                 for (int cueIndex = 0; cueIndex < DirectorCueCount; cueIndex++)
                 {

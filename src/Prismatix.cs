@@ -1900,7 +1900,8 @@ namespace Fluxform
         public string Detail = "";
         public string Badge = "";
         public PrismTone BadgeTone = PrismTone.Idle;
-        public bool Active, Chosen, Invalid;
+        public bool Active, Chosen, Invalid, Favorite;
+        public event EventHandler FavoriteRequested;
         public Func<Size, Image> ImageProvider;
         public string Initials = "";
         private readonly MotionChannels visual;
@@ -1919,6 +1920,11 @@ namespace Fluxform
             BackColor = Ui.Void;
             Cursor = Cursors.Hand;
             AccessibleRole = AccessibleRole.ListItem;
+        }
+
+        private Rectangle FavoriteBounds()
+        {
+            return new Rectangle(Width - Ui.S(47), Ui.S(13), Ui.S(34), Ui.S(34));
         }
 
         private Rectangle MenuBounds()
@@ -1955,7 +1961,12 @@ namespace Fluxform
         protected override void OnMouseUp(MouseEventArgs e)
         {
             visual.Press.To(0, Motion.PressMs);
-            if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Left && MenuBounds().Contains(e.Location))
+            if (!Invalid && e.Button == MouseButtons.Left && FavoriteBounds().Contains(e.Location))
+            {
+                Focus();
+                Raise(FavoriteRequested);
+            }
+            else if (e.Button == MouseButtons.Right || e.Button == MouseButtons.Left && MenuBounds().Contains(e.Location))
             {
                 Focus();
                 Raise(MenuRequested);
@@ -1972,12 +1983,14 @@ namespace Fluxform
         protected override bool IsInputKey(Keys keyData)
         {
             var key = keyData & Keys.KeyCode;
-            return key == Keys.Apps || base.IsInputKey(keyData);
+            return key == Keys.Apps || key == Keys.Up || key == Keys.Down || key == Keys.Left ||
+                key == Keys.Right || key == Keys.Home || key == Keys.End || base.IsInputKey(keyData);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
-            if (e.KeyCode == Keys.Apps || e.KeyCode == Keys.F10 && e.Shift) { Raise(MenuRequested); e.Handled = true; }
+            if (e.KeyData == Keys.F && !Invalid) { Raise(FavoriteRequested); e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Apps || e.KeyCode == Keys.F10 && e.Shift) { Raise(MenuRequested); e.Handled = true; }
             else if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { Raise(Invoked); e.Handled = true; e.SuppressKeyPress = true; }
             base.OnKeyDown(e);
         }
@@ -2088,6 +2101,20 @@ namespace Fluxform
                 }
                 TextRenderer.DrawText(g, Badge, Ui.SmallStrong, new Rectangle(textLeft + dot + Ui.S(6), by, Math.Max(1, textRight - textLeft - dot), Ui.S(17)),
                     tone, TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+            }
+            if (!Invalid)
+            {
+                var star = FavoriteBounds();
+                using (var path = Ui.Rounded(star, star.Width / 2))
+                {
+                    Ui.FillPath(g, path, Favorite ? Ui.GoldDim : Color.FromArgb(186, Ui.Ink));
+                    Ui.StrokePath(g, path, Favorite ? Ui.Spectral : Ui.WithAlpha(Ui.Spectral, 85), 1f);
+                }
+                FluxIcons.Draw(g, FluxIcon.Star, Rectangle.Inflate(star, -Ui.S(7), -Ui.S(7)),
+                    Favorite ? Ui.Void : Ui.Spectral, Ui.S(Favorite ? 2.1f : 1.4f));
+                if (Favorite)
+                    using (var brush = new SolidBrush(Ui.Void))
+                        g.FillEllipse(brush, star.Left + star.Width / 2 - 3, star.Top + star.Height / 2 - 3, 6, 6);
             }
             var menu = MenuBounds();
             if (menuHover.Value > 0)

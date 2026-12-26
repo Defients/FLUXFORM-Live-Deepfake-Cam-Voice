@@ -161,6 +161,7 @@ namespace Fluxform
             {
                 ApplyGuiScheduler(schedulerPriority, schedulerAffinity);
                 OnSessionStarted();
+                sessionDegraded = degraded;
                 engine = OpenEngine(generated ? "synthetic" : "replace");
                 // A voice-only cut can already be active when video starts.
                 RefreshCleanOutputSuppression();
@@ -232,6 +233,7 @@ namespace Fluxform
                 DisarmSplitCompareForSessionChange();
                 heldSince = 0;
                 holdReason = null;
+                sessionDegraded = VisualDependenciesDegraded();
                 engine = OpenEngine(synthetic ? "synthetic" : "replace");
                 RefreshCleanOutputSuppression();
                 engine.FrameReady += QueueFrameUpdate;

@@ -61,6 +61,9 @@ namespace Fluxform
             PresentAgeMean, PresentAgeP95, PresentAgeP99;
     }
 
+    [Flags]
+    internal enum StudioChecks { None = 0, Models = 1, Camera = 2, Face = 4 }
+
     internal sealed class VideoSurface : Control
     {
         public Bitmap Frame;
@@ -89,6 +92,8 @@ namespace Fluxform
         // PRISMATIX IV presenter-owned standby copy.  When StandbyTitle is set
         // the empty state shows exactly what the session presenter derived.
         public string StandbyTitle, StandbyDetail, StandbyContext;
+        public StudioChecks? SetupChecks;
+        public int StandbyActionHeight;
         public Color StandbyAccent = Ui.Gold;
         public FluxIcon StandbyIcon = FluxIcon.Studio;
 
@@ -736,43 +741,108 @@ namespace Fluxform
                 return;
             }
 
-            if (Studio && Height > 120)
+            if (Studio && Width > Ui.S(80) && Height > Ui.S(46))
                 DrawStudioEmptyState(e.Graphics);
             base.OnPaint(e);
         }
 
-        private void DrawPresenterStandby(Graphics graphics)
+        // Preview-only composition. The controls and the painted copy share
+        // vertical geometry so neither covers the other on a short viewport.
+        internal int StandbyActionTop
         {
-            int cx = Width / 2, cy = Height / 2 - Ui.S(44);
-            int size = Ui.S(64);
-            var emblem = new Rectangle(cx - size / 2, cy - size / 2, size, size);
-            using (var plate = Ui.Rounded(emblem, Ui.S(13)))
+            get { return Math.Max(0, Math.Min(Height - StandbyActionHeight - Ui.S(10), Height / 2 + Ui.S(86))); }
+        }
+
+        private void DrawSetupChecks(Graphics g, int y)
+        {
+            string[] labels = { "Models", "Camera", "Face source" };
+            int diameter = Ui.S(23), gap = Ui.S(8), join = Ui.S(48);
+            int[] widths = labels.Select(label => TextRenderer.MeasureText(label, Ui.SmallStrong).Width + diameter + gap).ToArray();
+            int total = widths.Sum() + join * 2;
+            if (Width < total + Ui.S(22)) return;
+            int x = (Width - total) / 2;
+            bool next = true;
+            for (int i = 0; i < labels.Length; i++)
             {
-                Ui.FillPath(graphics, plate, Ui.Blend(Ui.Carbon, StandbyAccent, .055));
-                Ui.StrokePath(graphics, plate, Ui.Blend(Ui.Structure, StandbyAccent, .32), 1f);
+                bool done = ((int)SetupChecks.Value & (1 << i)) != 0;
+                Color tone = done ? Ui.Success : next ? Ui.GoldDim : Ui.Muted;
+                var circle = new Rectangle(x, y, diameter, diameter);
+                using (var fill = new SolidBrush(Ui.Blend(Ui.Ink, tone, done || next ? .17 : .06))) g.FillEllipse(fill, circle);
+                using (var pen = new Pen(Ui.Blend(Ui.Ink, tone, done || next ? .85 : .48))) g.DrawEllipse(pen, circle);
+                if (done) FluxIcons.Draw(g, FluxIcon.Check, Rectangle.Inflate(circle, -Ui.S(3), -Ui.S(3)), tone, Ui.S(1.7f));
+                else TextRenderer.DrawText(g, (i + 1).ToString(CultureInfo.InvariantCulture), Ui.SmallStrong, circle, tone,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, labels[i], Ui.SmallStrong, new Rectangle(circle.Right + gap, y, widths[i] - diameter - gap, diameter),
+                    done ? Ui.Spectral : tone, TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                if (!done) next = false;
+                x += widths[i];
+                if (i < 2)
+                    using (var pen = new Pen(done ? Ui.CyanDim : Ui.Structure))
+                        g.DrawLine(pen, x + gap, y + diameter / 2, x + join - gap, y + diameter / 2);
+                x += join;
             }
-            if (StandbyIcon == FluxIcon.Studio)
-                BrandAssets.DrawLogo(graphics, Rectangle.Inflate(emblem, -Ui.S(9), -Ui.S(9)));
-            else
+        }
+
+        private void DrawPresenterStandby(Graphics g)
+        {
+            int cx = Width / 2;
+            int bottom = StandbyActionHeight > 0 ? StandbyActionTop - Ui.S(12) : Height - Ui.S(8);
+            bool roomy = bottom >= Ui.S(234);
+            bool checks = SetupChecks.HasValue && bottom >= Ui.S(175);
+            int icon = roomy ? Ui.S(74) : bottom >= Ui.S(149) && !checks ? Ui.S(44) : 0;
+            int contextH = !string.IsNullOrEmpty(StandbyContext) && bottom > Ui.S(106) ? Ui.S(24) : 0;
+            int titleH = Ui.S(33);
+            int textW = Math.Max(1, Math.Min(Ui.S(540), Width - Ui.S(42)));
+            int detailH = string.IsNullOrEmpty(StandbyDetail) ? 0 :
+                Math.Min(Ui.S(66), TextRenderer.MeasureText(StandbyDetail, Ui.Body, new Size(textW, 1000),
+                    TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak).Height + Ui.S(3));
+            int stepH = checks ? Ui.S(46) : 0;
+            int iconH = icon > 0 ? icon + Ui.S(15) : 0;
+            int textH = stepH + titleH + contextH + detailH;
+            if (textH + iconH > bottom - Ui.S(4)) iconH = icon = 0;
+            int blockH = textH + iconH;
+            int top = Math.Max(Ui.S(4), Math.Min(bottom - blockH, (Height - blockH - StandbyActionHeight - Ui.S(18)) / 2));
+
+            if (!Prism.HighContrast && roomy)
             {
-                int icon = Ui.S(28);
-                FluxIcons.Draw(graphics, StandbyIcon, new Rectangle(cx - icon / 2, cy - icon / 2, icon, icon), StandbyAccent, Math.Max(1.7f, Ui.S(1.7f)));
+                int span = Math.Min(Width - Ui.S(24), Ui.S(700));
+                Materials.PaintGlow(g, new Rectangle(cx - span / 2, top + stepH - Ui.S(90), span, Ui.S(246)),
+                    Ui.FluxBloom, 42, .5, .5, .50, .50);
+                // Camera registration marks stay entirely inside the idle viewport.
+                int inset = Ui.S(24), arm = Ui.S(16);
+                using (var mark = new Pen(Ui.Blend(Ui.Structure, Ui.GoldDim, .28), Ui.S(1.3f)))
+                    foreach (int dx in new[] { -1, 1 })
+                        foreach (int dy in new[] { -1, 1 })
+                        {
+                            int x = dx == 1 ? inset : Width - inset;
+                            int y = dy == 1 ? inset : Height - inset;
+                            g.DrawLines(mark, new[] { new Point(x + dx * arm, y), new Point(x, y), new Point(x, y + dy * arm) });
+                        }
             }
-            TextRenderer.DrawText(graphics, StandbyTitle, Ui.Heading,
-                new Rectangle(Ui.S(24), emblem.Bottom + Ui.S(18), Width - Ui.S(48), Ui.S(32)), Prism.Text,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            int detailTop = emblem.Bottom + Ui.S(54);
-            if (!string.IsNullOrEmpty(StandbyContext))
+            if (checks) DrawSetupChecks(g, top);
+            top += stepH;
+            if (icon > 0)
             {
-                TextRenderer.DrawText(graphics, StandbyContext, Ui.Mono,
-                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(18)), Ui.Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                detailTop += Ui.S(22);
+                var emblem = new Rectangle(cx - icon / 2, top, icon, icon);
+                Color accent = SetupChecks.HasValue && StandbyIcon != FluxIcon.Warning ? Ui.GoldDim : StandbyAccent;
+                using (var fill = new SolidBrush(Ui.Blend(Ui.Carbon, accent, .08))) g.FillEllipse(fill, emblem);
+                using (var rim = new Pen(Ui.Blend(Ui.Structure, accent, .48), Ui.S(1.3f))) g.DrawEllipse(rim, emblem);
+                if (StandbyIcon == FluxIcon.Studio)
+                    BrandAssets.DrawLogo(g, Rectangle.Inflate(emblem, -icon / 6, -icon / 6));
+                else FluxIcons.Draw(g, StandbyIcon, Rectangle.Inflate(emblem, -icon / 4, -icon / 4), accent, Ui.S(2f));
             }
-            if (!string.IsNullOrEmpty(StandbyDetail))
-                TextRenderer.DrawText(graphics, StandbyDetail, Ui.Body,
-                    new Rectangle(Ui.S(40), detailTop, Width - Ui.S(80), Ui.S(46)), Ui.Muted,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+            top += iconH;
+            const TextFormatFlags center = TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, StandbyTitle, Ui.Heading, new Rectangle(Ui.S(16), top, Width - Ui.S(32), titleH),
+                Prism.Text, center | TextFormatFlags.SingleLine);
+            top += titleH;
+            if (contextH > 0)
+                TextRenderer.DrawText(g, StandbyContext, Ui.BodyStrong, new Rectangle(Ui.S(16), top, Width - Ui.S(32), contextH),
+                    Ui.GoldDim, center | TextFormatFlags.SingleLine);
+            top += contextH;
+            if (detailH > 0 && bottom - top >= Ui.Body.Height)
+                TextRenderer.DrawText(g, StandbyDetail, Ui.Body, new Rectangle(cx - textW / 2, top, textW, bottom - top),
+                    Ui.Muted, center | TextFormatFlags.WordBreak);
         }
 
         private void DrawStudioEmptyState(Graphics graphics)
@@ -847,7 +917,7 @@ namespace Fluxform
 
     internal sealed partial class Portal : Form
     {
-        private const string Version = "2.1.0";
+        private const string Version = "2.1.5";
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
         // Shell regions (PRISMATIX IV).  right remains a FlowLayoutPanel because

@@ -3680,6 +3680,12 @@ namespace Fluxform
                 if (muted == null || muted.Status != "Muted — output silent" || !muted.Muted ||
                     !muted.InputAvailable || muted.OutputAvailable)
                     throw new InvalidOperationException("VOXTRIX mute derivation does not preserve input metering while honestly suppressing output.");
+                convertingTelemetry.OutputMute = true;
+                var hostMute = VoiceStripPresentationProbe(convertingTelemetry);
+                convertingTelemetry.OutputMute = false;
+                if (hostMute == null || !hostMute.Muted || hostMute.OutputAvailable || hostMute.Status != "Muted — output silent")
+                    throw new InvalidOperationException("VOXTRIX ignored a mute reported by the host.");
+                cases.Add("Voice strip honors host mute while the local toggle is off");
                 var privacy = VoiceStripPresentationProbe(convertingTelemetry, privacy: true);
                 if (privacy == null || privacy.Status != "Privacy cut — voice silent" || !privacy.PrivacyCut ||
                     !privacy.InputAvailable || privacy.OutputAvailable)
@@ -3993,7 +3999,8 @@ namespace Fluxform
                     throw new InvalidOperationException("Standby transport reads \"" + sessionButton.Text + "\" while no camera is selected.");
                 if (standbyActions == null || standbyActions.Controls.Count == 0)
                     throw new InvalidOperationException("Standby viewport has no action. Title: " + (preview.StandbyTitle ?? ""));
-                standbyActions.Visible = preview.Visible;
+                if (!preview.Visible || !standbyActions.Visible)
+                    throw new InvalidOperationException("Standby actions did not appear when the Studio viewport became visible.");
                 if (standbyActions.Controls[0].TabIndex >= sessionButton.TabIndex)
                     throw new InvalidOperationException("Standby action is not ahead of the transport button in tab order.");
                 cases.Add("session primary: missing camera is named on the transport and in the viewport");
@@ -4725,6 +4732,8 @@ namespace Fluxform
                 ValidateVirtualCameraComposition(cases);
                 ValidateHoldReasons(cases);
                 ValidateRigAndSyncAuthoring(cases);
+                ValidateRenderProgress(cases);
+                await ValidateWardrobeSearch(cases);
                 // Registry invariants that anchor the authoring surface.
                 if (Registry.Params.Length != 166)
                     throw new InvalidOperationException("Registry holds " + Registry.Params.Length + " parameters, expected 166.");
@@ -4747,6 +4756,120 @@ namespace Fluxform
             }
             finally { Close(); }
             await Task.CompletedTask;
+        }
+
+        private void ValidateRenderProgress(List<string> cases)
+        {
+            const string id = "authoring-render";
+            var job = new Dictionary<string, object> { { "id", id }, { "state", "running" },
+                { "committed", 274 }, { "total_frames", 720 } };
+            MotionMode prior = Motion.Mode;
+            try
+            {
+                renderLive[id] = Tuple.Create(360L, 720L);
+                if (RenderFrameSummary(job) != "50% · 360 of 720 frames saved")
+                    throw new InvalidOperationException("An active export did not show its latest frame count.");
+                job["state"] = "paused";
+                if (RenderFrameSummary(job) != "38% · 274 of 720 frames saved")
+                    throw new InvalidOperationException("A paused export used a stale heartbeat.");
+                job["total_frames"] = 0;
+                if (RenderFrameSummary(job) != "274 saved frames")
+                    throw new InvalidOperationException("An unknown frame total invented a percentage.");
+                cases.Add("Render progress follows live counts, persisted paused counts and unknown totals");
+                Motion.ApplyMode(MotionMode.Living);
+                using (var bar = new RenderProgressBar())
+                {
+                    bar.Running(true);
+                    if (bar.Pulsing) throw new InvalidOperationException("Determinate render progress animates.");
+                    bar.Indeterminate = true;
+                    if (!bar.Pulsing) throw new InvalidOperationException("Indeterminate progress lost its animation.");
+                    bar.Visible = false;
+                    if (bar.Pulsing) throw new InvalidOperationException("Hidden progress is still animating.");
+                    bar.Visible = true;
+                    if (!bar.Pulsing) throw new InvalidOperationException("Revealed progress did not resume.");
+                    bar.Indeterminate = false;
+                    if (bar.Pulsing) throw new InvalidOperationException("Known progress kept its animation timer.");
+                    Motion.ApplyMode(MotionMode.Static);
+                    bar.Indeterminate = true;
+                    if (bar.Pulsing) throw new InvalidOperationException("Static mode started a progress timer.");
+                }
+                cases.Add("Render progress animates only for visible indeterminate work with motion enabled");
+            }
+            finally { renderLive.Remove(id); Motion.ApplyMode(prior); }
+        }
+
+        private async Task ValidateWardrobeSearch(List<string> cases)
+        {
+            string prior = testPrefsFile;
+            string probe = Path.Combine(Path.GetTempPath(), "portal-favorites-" + Guid.NewGuid().ToString("N") + ".xml");
+            testPrefsFile = probe;
+            try
+            {
+                BrowseWardrobe(null, false);
+                var lyra = wardrobeEntries.Single(x => x.Valid && x.Record.Name == "LYRA");
+                identitySort = "name";
+                favoriteIdentities.Clear();
+                ToggleIdentityFavorite(lyra);
+                favoriteIdentities.Clear();
+                identitySort = "modified";
+                RestorePreferences();
+                if (!IsFavoriteIdentity(lyra.Record) || identitySort != "name")
+                    throw new InvalidOperationException("Favorites and sorting failed to survive a preferences reload.");
+                wardrobeFavorites.PerformClick();
+                if (wardrobeEntries.Count != 1 || !wardrobeCards[0].Favorite || wardrobeEntries[0].Path != lyra.Path)
+                    throw new InvalidOperationException("Favorite filter did not isolate the starred card.");
+                cases.Add("Favorites and sorting survive preference reload and filter the identity library");
+                wardrobeSearch.Text = "missing-identity-xyz";
+                await Until(() => identitySearch == "missing-identity-xyz", 5000, "wardrobe search debounce");
+                if (wardrobeEntries.Count != 0 || wardrobePrimary.Text != "Show all identities")
+                    throw new InvalidOperationException("Filtered empty state did not offer to restore the wardrobe.");
+                var priorIdentity = activeIdentity;
+                string priorAvatar = avatar;
+                using (var palette = (PaletteSurface)BuildCommandPaletteForm())
+                {
+                    palette.Show(this);
+                    palette.Entrance.Complete();
+                    palette.SearchBox.Text = "width jaw";
+                    string match = palette.SelectedTitle;
+                    if (match == null || match.IndexOf("jaw", StringComparison.OrdinalIgnoreCase) < 0)
+                        throw new InvalidOperationException("Multi-word palette search did not find Jaw width.");
+                    palette.SearchBox.Text = "jaw_width";
+                    if (palette.SelectedTitle != match)
+                        throw new InvalidOperationException("Technical ID did not select the same Jaw width control.");
+                    palette.SearchBox.Text = "missing-identity-xyz";
+                    if (palette.MatchCount != 0 || palette.SelectedTitle != null)
+                        throw new InvalidOperationException("Empty command search retained an active result.");
+                    palette.SearchBox.Text = "lyra";
+                    if (palette.SelectedTitle != "LYRA")
+                        throw new InvalidOperationException("Exact identity name lost ranking to another command.");
+                    palette.TestInput(1);
+                }
+                await Until(() => wardrobeSelectedPath == lyra.Path, 5000, "palette wardrobe selection");
+                if (destination != DestIdentities || wardrobeSelectedPath != lyra.Path ||
+                    wardrobeFavoritesOnly || wardrobeSearch.Text != "" || wardrobeEntries.Count < 4 ||
+                    activeIdentity != priorIdentity || avatar != priorAvatar)
+                    throw new InvalidOperationException("Palette browse changed the live identity or left stale filters.");
+                cases.Add("Command search matches words and parameter IDs and opens a wardrobe card without changing the active look");
+                wardrobeFavorites.PerformClick();
+                ToggleIdentityFavorite(lyra);
+                await Until(() => wardrobeEntries.Count == 0, 5000, "favorite removal");
+                if (wardrobeEntries.Count != 0 || wardrobeEmpty == null || wardrobePrimary.Text != "Show all identities")
+                    throw new InvalidOperationException("Removing the last favorite did not offer a way back.");
+                wardrobePrimary.PerformClick();
+                if (wardrobeFavoritesOnly || wardrobeEntries.Count < 4)
+                    throw new InvalidOperationException("Show all identities did not restore the wardrobe.");
+                Navigate(DestStudio);
+                RefreshSessionPresentation();
+                if (standbyActions.Controls.Count > 0 && preview.Visible && !standbyActions.Visible)
+                    throw new InvalidOperationException("Returning from the wardrobe hid the standby actions.");
+                cases.Add("Removing the last favorite offers a working reset and returning to Studio restores its actions");
+            }
+            finally
+            {
+                testPrefsFile = prior;
+                File.Delete(probe);
+                File.Delete(probe + ".bak");
+            }
         }
 
         // In-process proofs for the camera-rig snapshot shape and the sync

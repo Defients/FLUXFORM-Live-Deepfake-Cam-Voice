@@ -1611,12 +1611,12 @@ namespace Fluxform
             else if (Kind == FluxButtonKind.Nav)
             {
                 back = Selected ? Ui.CarbonRaised : BackColor;
-                fore = Selected ? Ui.Gold : Ui.Muted;
+                fore = Selected ? Ui.GoldDim : Ui.Muted;
                 border = back;
             }
             else if (Kind == FluxButtonKind.Outline)
             {
-                back = Ui.On(Ui.Carbon, Ui.Gold, .07); fore = Ui.Gold; border = Ui.Blend(Ui.GoldDim, Ui.Gold, .45);
+                back = Ui.On(Ui.Carbon, Ui.Gold, .07); fore = Ui.GoldDim; border = Ui.Blend(Ui.GoldDim, Ui.Gold, .45);
             }
             if (!Enabled)
             {

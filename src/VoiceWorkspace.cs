@@ -624,16 +624,16 @@ namespace Fluxform
             // remains honest for 2.0.2; a genuine protocol change must retire this pin.
             bool declared = addon.TryGetValue("compatible_portal_version", out compatible);
             bool prior = false;
-            // 2.1 changes presentation only. Admit the exact developer-staged
+            // 2.1.5 retains the 2.1.0 voice protocol. Admit the exact developer-staged
             // 2.0.2 descriptor in addition to the shipped 2.0.0 payload.
-            if (Version == "2.1.0" && declared && Convert.ToString(compatible) == "2.0.2")
+            if (Version == "2.1.5" && declared && Convert.ToString(compatible) == "2.0.2")
             {
                 try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
                     "BA18AC02D0206B3E42BC8185452537253E322A1EF9F651A39E6559CA53BBB2D5"); }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
             }
-            if ((Version == "2.0.1" || Version == "2.0.2" || Version == "2.1.0") && declared && Convert.ToString(compatible) == "2.0.0")
+            if ((Version == "2.0.1" || Version == "2.0.2" || Version == "2.1.5") && declared && Convert.ToString(compatible) == "2.0.0")
             {
                 try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
                     "0D01FB91C8E2EA12B500F57F4C0C259EAAF642179506DFF604F2B2DA415598A5"); }
@@ -874,9 +874,10 @@ namespace Fluxform
                 string loadDetail = t.NeuralLoadDetail ?? "";
                 int detailPipe = loadDetail.IndexOf('|');
                 if (detailPipe >= 0 && detailPipe + 1 < loadDetail.Length) loadDetail = loadDetail.Substring(detailPipe + 1).Trim();
-                string ambientNote = t.AmbientOpen
+                string ambientNote = VoiceProgramMutedEffective || t.OutputMute ? "  •  program output muted" :
+                    t.Running && t.AmbientEnabled && t.AmbientOpen && !voiceSynthetic
                     ? "  •  AMBIENT PASSTHROUGH LIVE — real room sound on the wire"
-                    : t.AmbientEnabled ? "  •  ambient passthrough armed (voice-bearing)" : "";
+                    : t.AmbientEnabled ? "  •  ambient passthrough armed" : "";
                 voiceNeuralValue.Text = !t.NeuralActive ? "Conversion inactive." :
                     t.NeuralState == "ready" ? "Converting  •  neural worker ready" + ambientNote :
                     t.NeuralState == "starting" ? (t.NeuralLoadStep > 0 ?
@@ -910,7 +911,7 @@ namespace Fluxform
                 voiceHealthValue.Text = health;
             }
             UpdateVoiceInteractivity(t.Running);
-            VoiceStudioTelemetry(t);
+            VoiceStudioTelemetry(t, true);
         }
 
         private void UpdateVoiceInteractivity(bool running)
@@ -957,7 +958,10 @@ namespace Fluxform
                         if (hostGone || voiceStripRefreshTicks >= 5)
                         {
                             voiceStripRefreshTicks = 0;
-                            RefreshVoiceStrip();
+                            if (destination == DestVoice && (hostGone || voiceTelemetry != null &&
+                                (DateTime.UtcNow - voiceTelemetry.ReceivedUtc).TotalSeconds > 2))
+                                VoiceStudioTelemetry(voiceTelemetry);
+                            else RefreshVoiceStrip();
                         }
                     }
                     else voiceStripRefreshTicks = 0;
@@ -2982,6 +2986,10 @@ namespace Fluxform
                     double cutRms = voiceTelemetry.OutputRmsDb;
                     if (cutRms > -60)
                         throw new InvalidOperationException("Privacy cut left audible synthetic voice output at " + cutRms + " dB.");
+                    if (!voiceOutputChip.Text.StartsWith("Privacy cut", StringComparison.Ordinal) ||
+                        !voiceChip.Text.Contains("Ctrl+M") || voiceRouteLive)
+                        throw new InvalidOperationException("Voice Studio reported delivery during a privacy cut.");
+                    result["privacy_cut_ui"] = voiceOutputChip.Text;
                     ResetPrivacyCutForVisualSessionStop();
                     await Task.Delay(500);
                     voxtrix.RequestTelemetry();
@@ -3015,6 +3023,9 @@ namespace Fluxform
                     await Task.Delay(300);
                     if (voiceTelemetry == null || !voiceTelemetry.OutputMute || voiceTelemetry.OutputRmsDb > -60)
                         throw new InvalidOperationException("Pre-start output mute was not effective in the synthetic acoustic session.");
+                    if (voiceOutputChip.Text != "Program output muted" || voiceRouteLive)
+                        throw new InvalidOperationException("Muted voice was presented as active output.");
+                    result["prestart_mute_ui"] = voiceOutputChip.Text;
                     result["prestart_mute_output_rms_db"] = voiceTelemetry.OutputRmsDb;
                     voiceOutputMute = false;
                     VoiceApplyLive();

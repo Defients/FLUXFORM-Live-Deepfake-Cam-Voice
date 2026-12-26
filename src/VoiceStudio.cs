@@ -677,7 +677,7 @@ namespace Fluxform
             var labels = new[] { "Microphone", "Voice model", "Output" };
             var icons = new[] { FluxIcon.Microphone, FluxIcon.Person, FluxIcon.Wave };
             var boxes = new Control[] { voiceMicBox, voiceModelBox, voiceOutBox };
-            bool live = VoiceConversionRunning() && voiceTelemetry != null && voiceTelemetry.NeuralActive && voiceTelemetry.NeuralState == "ready";
+            bool live = voiceRouteLive;
             for (int i = 0; i < 3; i++)
             {
                 var box = boxes[i];
@@ -987,18 +987,28 @@ namespace Fluxform
             voiceSetupKey = key;
             while (voiceSetup.Controls.Count != 0) voiceSetup.Controls[0].Dispose();
             bool absent = !Directory.Exists(VoiceRoot);
+            bool managed = !VoiceUsingDeveloperOverride && ComponentLayout.IsServiceRoot(ComponentLayout.Managed(root)) &&
+                File.Exists(Path.Combine(root, "updater", "FLUXFORM.Updater.exe"));
             var folder = new FluxButton { Text = "Open FLUXFORM folder", Icon = FluxIcon.External, Kind = FluxButtonKind.Outline, BackColor = Prism.Panel,
                 Width = Ui.S(210), Height = Ui.S(40), TextAlignCenteredWithIcon = true };
+            if (managed)
+            {
+                folder.Text = "Manage components";
+                folder.Icon = FluxIcon.Settings;
+                folder.Kind = FluxButtonKind.Primary;
+            }
             folder.Click += (s, e) => {
+                if (managed) { Navigate("Components"); return; }
                 try { System.Diagnostics.Process.Start("explorer.exe", "\"" + root.TrimEnd('\\') + "\""); }
                 catch (Exception error) { SetStatus("Could not open the folder. " + error.Message, true); }
             };
-            hints.SetToolTip(folder, "Extract the matching FLUXFORM-VOXTRIX-Addon-Win64.zip here so the voxtrix folder merges, then choose Check again.");
+            hints.SetToolTip(folder, managed ? "Review Voice Conversion in Settings › Components. Opening the page makes no changes." :
+                "Extract the matching add-on so the voxtrix folder sits beside engine, then choose Check again.");
             var recheck = new FluxButton { Text = "Check again", Icon = FluxIcon.Reset, Kind = FluxButtonKind.Secondary, BackColor = Prism.Panel,
                 Width = Ui.S(145), Height = Ui.S(40), TextAlignCenteredWithIcon = true };
             recheck.Click += (s, e) => { voiceSetupKey = null; RefreshVoiceStudio(); };
             var surface = new VoiceSetupSurface(folder, recheck) {
-                Problem = problem, AddOnAbsent = absent, VersionText = Version, BackColor = Prism.Panel };
+                Problem = problem, AddOnAbsent = absent, ManagedInstall = managed, VersionText = Version, BackColor = Prism.Panel };
             voiceSetup.Controls.Add(surface);
             LayoutVoiceSetup();
         }
@@ -1126,21 +1136,25 @@ namespace Fluxform
         // Mirrors measured telemetry onto the voice surfaces.  Runs on the UI
         // thread from the existing marshalled telemetry callback; audio
         // processing never waits on it.
-        private void VoiceStudioTelemetry(VoxtrixHost.Telemetry t)
+        private void VoiceStudioTelemetry(VoxtrixHost.Telemetry t, bool received = false)
         {
             if (voiceStudio == null || voiceStudio.IsDisposed) return;
             if (voiceTruth != null && !voiceTruth.IsDisposed) voiceTruth.SetTelemetry(t);
             VoiceCalibRefresh(t);
             bool acoustic = voiceResonantMode == "acoustic";
             bool addonReady = acoustic ? VoiceNativeProblem() == null : VoiceRuntimeProblem() == null;
-            bool running = VoiceConversionRunning() && t != null && t.Running;
             bool startedByUs = VoiceConversionRunning();
+            bool running = startedByUs && t != null && t.Running;
+            bool stale = running && (DateTime.UtcNow - t.ReceivedUtc).TotalSeconds > 2;
+            bool muted = VoiceProgramMutedEffective || (running && t.OutputMute);
+            bool failed = startedByUs && t != null && (t.EngineState == "Failed" || !string.IsNullOrEmpty(t.EngineError) || t.NeuralState == "failed");
+            bool outputLive = running && !stale && !failed && !muted && (acoustic || (t.NeuralActive && t.NeuralState == "ready"));
             double resonance = VoiceResonanceActivity(addonReady, running, startedByUs, t);
             voiceChip.ResonanceActivity = resonance;
             voiceHistory.ResonanceActivity = resonance;
             string outputName = string.IsNullOrEmpty(voiceOutputDevice) ? "system default output" :
                 (voiceOutputs.FirstOrDefault(d => d.Id == voiceOutputDevice) ?? new VoxtrixHost.DeviceInfo { Name = "selected output" }).Name;
-            if (running)
+            if (running && !stale)
             {
                 // Passthrough intensity = the measured fraction of this
                 // telemetry interval's processed blocks that carried raw room
@@ -1156,18 +1170,21 @@ namespace Fluxform
                     if (dBlocks > 0 && dPassed > 0)
                         passIntensity = Math.Min(1.0, (double)dPassed / dBlocks);
                 }
-                voicePrevBlocks = t.NeuralBlocks;
-                voicePrevPassed = t.AmbientPassedBlocks;
-                voiceHistory.Push(t.InputRmsDb, t.OutputRmsDb, passIntensity);
-                voiceMicMeter.SetLevel(t.InputRmsDb);
-                bool outputLive = acoustic || (t.NeuralActive && t.NeuralState == "ready");
-                if (outputLive) voiceOutMeter.SetLevel(t.OutputRmsDb); else voiceOutMeter.Idle();
-                if (outputLive && t.OutputPeakDb > -0.5)
-                    voiceOutMeter.AccessibleName = "Output level, clipping";
+                if (received)
+                {
+                    voicePrevBlocks = t.NeuralBlocks;
+                    voicePrevPassed = t.AmbientPassedBlocks;
+                    voiceHistory.Push(t.InputRmsDb, outputLive ? t.OutputRmsDb : -90, outputLive ? passIntensity : 0);
+                    voiceMicMeter.SetLevel(t.InputRmsDb);
+                    if (outputLive) voiceOutMeter.SetLevel(t.OutputRmsDb);
+                }
+                if (!outputLive) voiceOutMeter.Idle();
+                voiceOutMeter.AccessibleName = outputLive && t.OutputPeakDb > -0.5 ? "Output level, clipping" : "Converted voice level";
             }
             else
             {
-                voiceHistory.IdleText = !addonReady ? VoiceNotReadyLabel(acoustic) + " — no signal is measured" : "Conversion stopped — no signal is measured";
+                voiceOutMeter.AccessibleName = "Converted voice level";
+                voiceHistory.IdleText = stale ? "Waiting for fresh voice levels" : !addonReady ? VoiceNotReadyLabel(acoustic) + " — no signal is measured" : "Conversion stopped — no signal is measured";
                 voiceHistory.Idle();
                 voicePrevBlocks = voicePrevPassed = -1;
                 voiceMicMeter.Idle();
@@ -1176,12 +1193,14 @@ namespace Fluxform
             string chip; PrismTone tone;
             double loadFraction = -1;
             if (!addonReady) { chip = VoiceNotReadyLabel(acoustic); tone = PrismTone.Warning; }
-            else if (acoustic && running && voiceOutputMute) { chip = "Muted — output is silent"; tone = PrismTone.Idle; }
+            else if (startedByUs && privacyCut) { chip = "Privacy cut · Ctrl+M to resume"; tone = PrismTone.Warning; }
+            else if (failed) { chip = "Conversion failed — output is silent"; tone = PrismTone.Fault; }
+            else if (stale) { chip = "Voice telemetry stale"; tone = PrismTone.Warning; }
+            else if (running && muted) { chip = "Muted — output is silent"; tone = PrismTone.Idle; }
+            else if (outputLive && t.AmbientEnabled && t.AmbientOpen && !voiceSynthetic)
+            { chip = "Ambient passthrough live"; tone = PrismTone.Warning; }
             else if (acoustic && running) { chip = voiceSynthetic ? "Acoustic · synthetic source" : "Acoustic live"; tone = PrismTone.Live; }
-            else if (t != null && (t.EngineState == "Failed" || !string.IsNullOrEmpty(t.EngineError)) && startedByUs)
-            { chip = "Conversion failed — output is silent"; tone = PrismTone.Fault; }
-            else if (running && t.NeuralState == "failed") { chip = "Conversion failed — output is silent"; tone = PrismTone.Fault; }
-            else if (running && t.NeuralState == "ready") { chip = voiceSynthetic ? "Converting · synthetic test source" : "Conversion active"; tone = PrismTone.Live; CompleteTip("voice_model_load"); }
+            else if (outputLive) { chip = voiceSynthetic ? "Converting · synthetic test source" : "Conversion active"; tone = PrismTone.Live; CompleteTip("voice_model_load"); }
             else if (running)
             {
                 int step = t.NeuralLoadStep, steps = Math.Max(1, t.NeuralLoadSteps);
@@ -1212,13 +1231,17 @@ namespace Fluxform
 
             string outText; PrismTone outTone;
             if (!addonReady) { outText = "Voice output unavailable"; outTone = PrismTone.Idle; }
+            else if (startedByUs && privacyCut) { outText = "Privacy cut · output silent"; outTone = PrismTone.Warning; }
+            else if (failed) { outText = "Conversion failed · output silent"; outTone = PrismTone.Fault; }
+            else if (stale) { outText = "Output status unknown"; outTone = PrismTone.Warning; }
+            else if (startedByUs && muted) { outText = "Program output muted"; outTone = PrismTone.Idle; }
             else if (acoustic && running)
             {
                 string clip = t.OutputPeakDb > -0.5 ? " · output peak is clipping" : "";
-                outText = (voiceOutputMute ? "Muted" : voiceSynthetic ? "Synthetic acoustic source" : "Delivering processed microphone to " + outputName) + clip;
-                outTone = voiceOutputMute ? PrismTone.Idle : PrismTone.Live;
+                outText = (voiceSynthetic ? "Synthetic acoustic source" : "Delivering processed microphone to " + outputName) + clip;
+                outTone = voiceSynthetic ? PrismTone.Busy : PrismTone.Live;
             }
-            else if (running && t.NeuralState == "ready")
+            else if (outputLive)
             {
                 outText = voiceSynthetic ? "Synthetic source · nothing is sent to devices" : "Delivering to " + outputName +
                     (voiceMonitorEnabled ? voiceMonitorMuted ? " · monitoring muted" : " · monitoring on" : "") +
@@ -1250,9 +1273,8 @@ namespace Fluxform
                 acoustic ? "Processes the microphone with no voice model." :
                 !canStart ? "Choose a voice model first." :
                 "Starts converting your microphone into the selected model on " + outputName + ".");
-            voiceSessionButton.Invalidate();
             voiceTestButton.Enabled = addonReady;
-            bool routeLive = VoiceConversionRunning() && t != null && t.NeuralActive && t.NeuralState == "ready";
+            bool routeLive = outputLive && !acoustic;
             if (routeLive != voiceRouteLive)
             {
                 voiceRouteLive = routeLive;
@@ -2143,7 +2165,7 @@ namespace Fluxform
     {
         private readonly FluxButton folderButton, recheckButton;
         public string Problem = "";
-        public bool AddOnAbsent = true;
+        public bool AddOnAbsent = true, ManagedInstall;
         public string VersionText = "";
 
         public VoiceSetupSurface(FluxButton folder, FluxButton recheck)
@@ -2218,6 +2240,9 @@ namespace Fluxform
                 folderW = Math.Max(Ui.S(125), available * 59 / 100);
                 recheckW = Math.Max(Ui.S(88), available - folderW - gap);
             }
+            folderButton.Text = ManagedInstall ? (folderW < Ui.S(194) ? "Components" : "Manage components") :
+                (folderW < Ui.S(196) ? "Open folder" : "Open FLUXFORM folder");
+            recheckButton.Text = recheckW < Ui.S(124) ? "Recheck" : "Check again";
             int y = hero.Bottom - pad - buttonH;
             folderButton.SetBounds(hero.X + pad, y, folderW, buttonH);
             recheckButton.SetBounds(folderButton.Right + gap, y, recheckW, buttonH);
@@ -2319,20 +2344,19 @@ namespace Fluxform
             int textW = Math.Max(Ui.S(130), bounds.Width - pad * 2 - emblemSize - Ui.S(14));
             int contentBottom = bounds.Bottom - pad - (compact ? Ui.S(32) : Ui.S(40)) - (compact ? Ui.S(8) : Ui.S(14));
             int y = bounds.Y + pad;
-            DisplayText.Draw(g, "Voice ADD-ON", Ui.Section, new Rectangle(textX, y, bounds.Width - pad * 2, Ui.S(18)), Ui.Gold, Ui.S(2), false);
+            DisplayText.Draw(g, "VOXTRIX", Ui.Section, new Rectangle(textX, y, bounds.Width - pad * 2, Ui.S(18)), Ui.GoldDim, Ui.S(2), false);
             y += compact ? Ui.S(20) : Ui.S(25);
-            string title = AddOnAbsent ? "Voice conversion, when you're ready" : "Voice needs a clean reinstall";
+            string title = AddOnAbsent ? "Add voice conversion" : "Check your voice installation";
             int titleW = bounds.Width - pad * 2;
             Font titleFont = compact ? Ui.Subhead : Ui.Heading;
             int titleH = MeasureHeight(g, title, titleFont, titleW, compact ? Ui.S(20) : Ui.S(24));
             TextRenderer.DrawText(g, title, titleFont, new Rectangle(textX, y, titleW, titleH), Ui.Spectral,
                 TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             y += titleH + (compact ? Ui.S(5) : Ui.S(8));
-            string detail = AddOnAbsent
-                ? compact ? "Install the optional add-on for local real-time conversion; the starter voice is included."
-                    : "Install the optional add-on to convert your voice locally in real time. It includes the deffy starter voice; you can replace it with an authorized model."
-                : compact ? "Runtime incomplete or incompatible. Reinstall the matching archive, then Check again."
-                    : "The voice runtime is present but incomplete or incompatible. Reinstall the matching add-on archive to restore the local conversion chain.";
+            string detail = ManagedInstall
+                ? "Open Components to install or repair Voice Conversion for this PC. Review the changes before approving them."
+                : AddOnAbsent ? "Use the matching VOXTRIX add-on to convert your voice locally. A starter voice is included."
+                : "The voice runtime is incomplete or incompatible. Reinstall the matching add-on, then check again.";
             int detailH = MeasureHeight(g, detail, compact ? Ui.Small : Ui.Body, textW, compact ? Ui.S(16) : Ui.S(34));
             if (compact)
             {
@@ -2365,11 +2389,11 @@ namespace Fluxform
             if (y + Ui.S(54) <= contentBottom)
             {
                 int used = PaintFeature(g, new Rectangle(textX, y, textW, Ui.S(48)), FluxIcon.Route,
-                    "Local voice chain", "Conversion is designed to run inside this portable installation.");
+                    "Local processing", "Choose the starter voice or a model you have permission to use.");
                 y += used + Ui.S(7);
                 if (y + Ui.S(34) <= contentBottom)
                     PaintFeature(g, new Rectangle(textX, y, textW, Ui.S(40)), FluxIcon.Studio,
-                        "Video stays independent", "Video tools keep working without voice.");
+                        "Independent controls", "Start and stop conversion even when the camera is off.");
             }
             // BLACK AMETHYST empty states are operational guidance, not a
             // second instrumental viewport; the former orbital emblem is gone.
@@ -2409,12 +2433,12 @@ namespace Fluxform
             TextRenderer.DrawText(g, "Three steps to enable Voice", Ui.Heading, new Rectangle(x, y, width, Ui.S(25)), Ui.Spectral,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             y += Ui.S(29);
-            string edition = string.IsNullOrEmpty(VersionText) ? "Use the matching add-on archive." : "Use the add-on built for FLUXFORM " + VersionText + ".";
+            string edition = ManagedInstall ? "Installed for this PC · Windows approval required" : string.IsNullOrEmpty(VersionText) ? "Use the matching add-on archive." : "Use the add-on built for FLUXFORM " + VersionText + ".";
             int editionH = MeasureHeight(g, edition, Ui.Small, width, Ui.S(15));
             TextRenderer.DrawText(g, edition, Ui.Small, new Rectangle(x, y, width, editionH), Ui.Muted,
                 TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             y += editionH + Ui.S(10);
-            bool assurance = bounds.Height >= Ui.S(285);
+            bool assurance = bounds.Height >= Ui.S(365);
             int rowGap = Ui.S(8);
             int rowsBottom = bounds.Bottom - pad - (assurance ? Ui.S(62) : 0);
             int rowsHeight = Math.Max(0, rowsBottom - y);
@@ -2428,11 +2452,17 @@ namespace Fluxform
                     "Open the FLUXFORM folder, then merge the add-on so voxtrix lands beside engine and runtime.";
                 string verifyDetail = compactSteps ? "Check again; the route appears after validation." :
                     "Choose Check again. The microphone, model and output route appear when validation passes.";
+                if (ManagedInstall)
+                {
+                    extractDetail = "Open Settings › Components.";
+                    mergeDetail = "Choose Install or Repair for Voice Conversion.";
+                    verifyDetail = "Approve, close FLUXFORM and reopen after setup.";
+                }
                 int total = rowH * 3 + rowGap * 2;
-                y += Math.Max(0, (rowsHeight - total) / 2);
-                PaintStep(g, new Rectangle(x, y, width, rowH), 1, "Extract the matching archive", extractDetail);
-                PaintStep(g, new Rectangle(x, y + rowH + rowGap, width, rowH), 2, "Merge it into FLUXFORM", mergeDetail);
-                PaintStep(g, new Rectangle(x, y + (rowH + rowGap) * 2, width, rowH), 3, "Verify the runtime", verifyDetail);
+                y += Math.Min(Ui.S(18), Math.Max(0, (rowsHeight - total) / 2));
+                PaintStep(g, new Rectangle(x, y, width, rowH), 1, ManagedInstall ? "Review components" : "Extract the matching archive", extractDetail);
+                PaintStep(g, new Rectangle(x, y + rowH + rowGap, width, rowH), 2, ManagedInstall ? "Select Voice Conversion" : "Merge it into FLUXFORM", mergeDetail);
+                PaintStep(g, new Rectangle(x, y + (rowH + rowGap) * 2, width, rowH), 3, ManagedInstall ? "Finish setup" : "Verify the runtime", verifyDetail);
             }
             if (assurance)
             {

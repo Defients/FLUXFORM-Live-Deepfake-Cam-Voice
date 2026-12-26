@@ -64,6 +64,9 @@ namespace Fluxform
             new WorkspaceItem { Name = "Settings", Icon = FluxIcon.Settings, Description = "Settings › last visited section" },
             new WorkspaceItem { Name = "Interface", Icon = FluxIcon.Settings, Description = "Settings > motion, tips and layout" },
             new WorkspaceItem { Name = "About", Icon = FluxIcon.Info, Description = "Settings › About: version, runtime, dependencies and diagnostics" },
+            new WorkspaceItem { Name = "Components", Icon = FluxIcon.Settings, Description = "Settings › Manage optional components" },
+            new WorkspaceItem { Name = "Sharing", Icon = FluxIcon.Settings, Description = "Settings › Peer sharing" },
+            new WorkspaceItem { Name = "HYBRATRIX", Icon = FluxIcon.Sun, Description = "Edit look › Lighting and camera controls" },
             new WorkspaceItem { Name = "Help", Icon = FluxIcon.Info, Description = "Settings › Help, first-run guide, tour and demo" }
         };
 
@@ -146,6 +149,8 @@ namespace Fluxform
             SuspendLayout();
             header = new FluxPanel { Dock = DockStyle.Top, Height = Ui.S(72), BackColor = Ui.Void };
             header.Paint += HeaderPaint;
+            ClientSizeChanged += delegate { header.Height = Ui.S(ShortStudioWindow ? 48 : 72); };
+            header.Height = Ui.S(ShortStudioWindow ? 48 : 72);
             body = new FluxPanel { Dock = DockStyle.Fill, BackColor = Ui.Void };
             body.Paint += (s, e) => PaintShellLight(body, e.Graphics);
             body.Resize += (s, e) => LayoutShell();
@@ -552,10 +557,19 @@ namespace Fluxform
             }
         }
 
+        private bool ShortStudioWindow { get { return ClientSize.Height < Ui.S(540); } }
+
         private void LayoutShellCore()
         {
-            int pad = Ui.S(14), gap = Ui.S(12);
-            var r = new Rectangle(pad, Ui.S(12), Math.Max(10, body.Width - pad * 2), Math.Max(10, body.Height - Ui.S(12) - pad));
+            // Keep the full set of controls at minimum height, including the
+            // preview when both live strips and the two-line footer are open.
+            bool shortWindow = ShortStudioWindow;
+            int pad = Ui.S(shortWindow ? 8 : 14), gap = Ui.S(shortWindow ? 5 : 12);
+            int topMargin = Ui.S(shortWindow ? 6 : 12), bottomMargin = shortWindow ? topMargin : pad;
+            var r = new Rectangle(pad, topMargin, Math.Max(10, body.Width - pad * 2), Math.Max(10, body.Height - topMargin - bottomMargin));
+            previewHeader.Height = Ui.S(shortWindow ? 36 : 44);
+            previewCard.Padding = shortWindow ? new Padding(Ui.S(6), Ui.S(2), Ui.S(6), Ui.S(6)) :
+                new Padding(Ui.S(10), Ui.S(6), Ui.S(10), Ui.S(10));
             // Notices are floating overlays: they never participate in layout,
             // so a transient result cannot compress or reflow the studio beneath it.
             bool wasCompact = compactLayout;
@@ -1140,6 +1154,12 @@ namespace Fluxform
                     ActivateDirectorCue(cueSlot);
                     return true;
                 }
+            }
+            if (keyData == (Keys.Control | Keys.F) && destination == DestIdentities)
+            {
+                wardrobeSearch.Focus();
+                wardrobeSearch.SelectAll();
+                return true;
             }
             if (keyData == (Keys.Control | Keys.K)) { OpenCommandPalette(); return true; }
             if (keyData == (Keys.Control | Keys.D1)) { GoDestination(DestStudio); return true; }

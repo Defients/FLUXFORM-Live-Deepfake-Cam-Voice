@@ -377,7 +377,7 @@ namespace Fluxform
             sourceRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             renderImport = RenderButton("Import video", async () => await RenderPickSource(), 158);
             sourceRow.Controls.Add(renderImport, 0, 0);
-            renderSourceLabel = new Label { Text = "Choose a local video", AutoEllipsis = true, Dock = DockStyle.Fill,
+            renderSourceLabel = new Label { Text = "Drop a video here or choose Import video", AutoEllipsis = true, Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleLeft, ForeColor = Ui.Muted, Font = Ui.Body };
             sourceRow.Controls.Add(renderSourceLabel, 1, 0);
             renderRestyleSettings = RenderButton("Restyle settings", RenderEditRestyleSettings, 124);
@@ -514,7 +514,11 @@ namespace Fluxform
                 if (previewOnly) {
                     compose.ColumnStyles[0].Width = 100;
                     compose.ColumnStyles[1].Width = 0;
-                    layout.RowStyles[2].Height = Math.Max(Ui.S(98), Math.Min(Ui.S(230), renderSurface.Height - Ui.S(220)));
+                    // Reserve room for an active job, the queue header and at
+                    // least one selectable job even in preview-only mode.
+                    int reserved = renderSurface.Height < Ui.S(560) ? (renderHero.Visible ? 260 : 206) :
+                        (renderHero.Visible ? 368 : 292);
+                    layout.RowStyles[2].Height = Math.Max(Ui.S(98), Math.Min(Ui.S(230), renderSurface.Height - Ui.S(reserved)));
                     return;
                 }
                 compose.ColumnStyles[1].Width = 100;
@@ -531,7 +535,7 @@ namespace Fluxform
             renderQueue = new FluxList { Dock = DockStyle.Fill, BackColor = Ui.ScarDeep, ItemHeight = Ui.S(52),
                 AccessibleName = "Saved render queue", Display = item => RenderValue((Dictionary<string, object>)item, "destination") };
             renderQueueHeader = new FluxPanel { Dock = DockStyle.Top, Height = Ui.S(28), BackColor = Ui.ScarDeep,
-                AccessibleName = "Export, workflow, identity, status, committed frames" };
+                AccessibleName = "Export, workflow, identity, status, progress" };
             renderQueueHeader.Paint += (sender, e) => PaintRenderRow(e.Graphics,
                 new Rectangle(0, 0, renderQueue.Visible ? renderQueue.ContentWidth : renderQueueHeader.Width, renderQueueHeader.Height), null);
             renderQueue.Resize += delegate {
@@ -611,8 +615,8 @@ namespace Fluxform
             layout.Controls.Add(renderHero, 0, 3);
 
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-            renderAdd = RenderButton("Add to queue", async () => await RenderEnqueue(), 115);
-            renderRun = RenderButton("Run queue item", async () => await RenderRunSelected(), 105);
+            renderAdd = RenderButton("Add to queue", async () => await RenderEnqueue(), 142);
+            renderRun = RenderButton("Run selected", async () => await RenderRunSelected(), 142);
             var jobMenu = new ContextMenuStrip();
             var jobReveal = jobMenu.Items.Add("Reveal in folder", null, (s, e) => RenderRevealOutput());
             var jobCompare = jobMenu.Items.Add("Compare with source", null, (s, e) => RenderCompareOutput());
@@ -648,8 +652,11 @@ namespace Fluxform
             };
             renderJobMenu = RenderButton("Job actions", delegate {
                 jobMenu.Show(renderJobMenu, new Point(0, renderJobMenu.Height));
-            }, 100);
+            }, 136);
             renderJobMenu.Icon = FluxIcon.More;
+            renderRun.Icon = FluxIcon.Play;
+            renderAdd.Icon = FluxIcon.Plus;
+            renderJobMenu.TextAlignCenteredWithIcon = renderRun.TextAlignCenteredWithIcon = renderAdd.TextAlignCenteredWithIcon = true;
             renderImport.Icon = FluxIcon.Plus;
             renderImport.TextAlignCenteredWithIcon = true;
             renderAdd.Kind = FluxButtonKind.Primary;
@@ -679,11 +686,16 @@ namespace Fluxform
                 layout.RowStyles[0].Height = Ui.S(compactRender ? 26 : 32);
                 layout.RowStyles[1].Height = Ui.S(compactRender ? 39 : 55);
                 arrangeSource();
-                layout.RowStyles[3].Height = renderHero.Visible ? Ui.S(compactRender ? 62 : 76) : 0;
+                int heroInset = Ui.S(compactRender ? 2 : 7);
+                renderHero.Padding = new Padding(Ui.S(10), heroInset, Ui.S(10), heroInset);
+                queuePanel.Margin = new Padding(0, Ui.S(compactRender ? 1 : 3), 0, Ui.S(compactRender ? 2 : 6));
+                heroText.RowStyles[0].Height = Ui.S(compactRender ? 20 : 22);
+                heroText.RowStyles[1].Height = Ui.S(compactRender ? 18 : 20);
+                layout.RowStyles[3].Height = renderHero.Visible ? Ui.S(compactRender ? 54 : 76) : 0;
                 layout.RowStyles[5].Height = Ui.S(compactRender ? 34 : 40);
                 renderQueueHeader.Height = Ui.S(compactRender ? 22 : 28);
                 queuePanel.Padding = new Padding(Ui.S(compactRender ? 3 : 6));
-                layout.RowStyles[6].Height = Ui.S(compactRender ? 27 : 52);
+                layout.RowStyles[6].Height = Ui.S(compactRender ? 23 : 52);
             };
             renderDensityApply = applyRenderDensity;
             renderSurface.Resize += (sender, e) => applyRenderDensity();
@@ -763,7 +775,7 @@ namespace Fluxform
             Tuple<string, long, long, long, long> analyze = null)
         {
             bool header = job == null, narrow = bounds.Width < Ui.S(770);
-            int frames = Ui.S(narrow ? 82 : 116);
+            int frames = Ui.S(narrow ? 94 : 138);
             int chip = Ui.S(105);
             int workflow = Math.Min(Ui.S(212), bounds.Width / 4);
             int identity = narrow ? 0 : Math.Min(Ui.S(220), bounds.Width / 5);
@@ -779,7 +791,7 @@ namespace Fluxform
                 cell(workflow, narrow ? "Workflow / identity" : "Workflow", Ui.SmallStrong, Ui.Muted);
                 if (!narrow) cell(identity, "Identity", Ui.SmallStrong, Ui.Muted);
                 cell(chip, "Status", Ui.SmallStrong, Ui.Muted);
-                cell(frames, narrow ? "Frames" : "Committed", Ui.SmallStrong, Ui.Muted);
+                cell(frames, "Progress", Ui.SmallStrong, Ui.Muted);
                 return;
             }
             cell(name, Path.GetFileName(RenderValue(job, "destination")), Ui.BodyStrong, Ui.Spectral);
@@ -811,11 +823,15 @@ namespace Fluxform
             }
             TextRenderer.DrawText(g, state, Ui.SmallStrong, pill, tone, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             x += chip;
-            string progress = RenderValue(job, "committed");
+            long committedNow, totalFrames;
+            RenderFrameCounts(job, out committedNow, out totalFrames);
+            string progress = committedNow.ToString("N0", CultureInfo.InvariantCulture);
+            if (totalFrames > 0 && state != "analyzing" && state != "queued")
+                progress = narrow ? RenderPercent(committedNow, totalFrames) : progress + " / " + totalFrames.ToString("N0", CultureInfo.InvariantCulture);
+            else if (state == "queued") progress = "—";
             if (state == "analyzing" && analyze != null && analyze.Item3 > 0)
                 progress = Math.Min(99, analyze.Item2 * 100 / Math.Max(1, analyze.Item3)) + "%";
             string workflowKey = RenderValue(job, "workflow");
-            long totalFrames = RenderNumber(job, "total_frames");
             if (state == "queued" && totalFrames > 0 && renderCalibSecondsPerFrame > 0 &&
                 (workflowKey == "restyle" || workflowKey == "restyle-transform"))
             {
@@ -827,15 +843,14 @@ namespace Fluxform
                 progress = "~" + RenderProjectedDuration(seconds);
             }
             cell(frames, progress, Ui.BodyStrong, Ui.Spectral);
-            long committedTotal = RenderNumber(job, "total_frames"), committedNow = RenderNumber(job, "committed");
-            if ((state == "running" || state == "finalizing") && committedTotal > 0)
+            if ((state == "running" || state == "finalizing") && totalFrames > 0)
             {
                 // A thin committed-fraction strip along the row's foot — the
                 // queue itself answers "how far along" at a glance.
                 var track = new Rectangle(bounds.Left + Ui.S(8), bounds.Bottom - Ui.S(4), bounds.Width - Ui.S(16), Ui.S(2));
                 using (var brush = new SolidBrush(Ui.Blend(Ui.ScarDeep, Ui.Structure, .5)))
                     g.FillRectangle(brush, track);
-                int fillWidth = (int)(track.Width * Math.Min(1, (double)committedNow / committedTotal));
+                int fillWidth = (int)(track.Width * Math.Min(1, (double)committedNow / totalFrames));
                 if (fillWidth > 0)
                     using (var brush = new SolidBrush(Ui.GoldDim)) g.FillRectangle(brush, track.Left, track.Top, fillWidth, track.Height);
             }
@@ -968,16 +983,35 @@ namespace Fluxform
         {
             internal double Fraction;
             internal double Trail;
-            internal bool Indeterminate;
+            private bool indeterminate, running;
+            internal bool Indeterminate
+            {
+                get { return indeterminate; }
+                set { indeterminate = value; SyncPulse(); }
+            }
+            internal bool Pulsing { get { return pulse.Enabled; } }
             private readonly System.Windows.Forms.Timer pulse = new System.Windows.Forms.Timer { Interval = 50 };
             private double phase;
             internal RenderProgressBar()
             {
                 DoubleBuffered = true;
                 Height = Ui.S(10);
-                pulse.Tick += (s, e) => { phase += .04; if (phase > 1.4) phase = -.4; Invalidate(); };
+                VisibleChanged += (s, e) => SyncPulse();
+                pulse.Tick += (s, e) => {
+                    if (!Motion.AtmosphereEnabled) { SyncPulse(); Invalidate(); return; }
+                    phase += .04;
+                    if (phase > 1.4) phase = -.4;
+                    Invalidate();
+                };
             }
-            internal void Running(bool on) { if (on) pulse.Start(); else pulse.Stop(); }
+            internal void Running(bool on) { running = on; SyncPulse(); }
+            private void SyncPulse()
+            {
+                // The determinate paint path never uses phase. Repaint only on
+                // real progress, and stop all animation when this view is hidden.
+                if (Disposing || IsDisposed) return;
+                pulse.Enabled = running && indeterminate && Visible && Motion.AtmosphereEnabled;
+            }
             protected override void OnPaint(PaintEventArgs e)
             {
                 var g = e.Graphics;
@@ -986,7 +1020,8 @@ namespace Fluxform
                 if (Indeterminate)
                 {
                     int width = Math.Max(Ui.S(24), (int)(bounds.Width * .28));
-                    int x = bounds.Left + (int)((bounds.Width - width) * Math.Max(0, Math.Min(1, phase)));
+                    double position = Motion.AtmosphereEnabled ? Math.Max(0, Math.Min(1, phase)) : .5;
+                    int x = bounds.Left + (int)((bounds.Width - width) * position);
                     using (var brush = new SolidBrush(Ui.Gold)) g.FillRectangle(brush, x, bounds.Top, width, bounds.Height);
                 }
                 else
@@ -1445,7 +1480,10 @@ namespace Fluxform
         {
             var panel = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 0, Ui.S(9), Ui.S(3)) };
             var label = new Label { Text = caption, Dock = DockStyle.Top, Height = Ui.S(18), Font = Ui.SmallStrong, ForeColor = Ui.Muted };
-            var box = new FluxDropdown { AccessibleName = caption, Dock = DockStyle.Top };
+            // Compact rows can be a few pixels shorter after DPI rounding.
+            // Fill only the space below the label and cap taller preview rows.
+            var box = new FluxDropdown { AccessibleName = caption, Dock = DockStyle.Fill,
+                MaximumSize = new Size(0, Ui.S(30)) };
             box.SelectedIndexChanged += (sender, e) => RenderButtons();
             panel.Controls.Add(box);
             panel.Controls.Add(label);
@@ -1476,7 +1514,7 @@ namespace Fluxform
             bool max = RenderSelected(renderQuality) == "max-quality/1";
             renderIdentity.Enabled = renderReady && transform && !renderBusy;
             renderImport.Enabled = renderReady && !renderBusy;
-            renderImport.Text = renderSource == null ? "Import video" : "Import another";
+            renderImport.Text = renderImport.AccessibleName = renderSource == null ? "Import video" : "Import another";
             renderVideo.Enabled = renderReady && !renderBusy && renderVideo.Items.Count != 0;
             renderAudio.Enabled = renderReady && !renderBusy && renderSource != null && renderAudio.Items.Count != 0;
             renderQuality.Enabled = renderReady && !renderBusy;
@@ -1503,7 +1541,6 @@ namespace Fluxform
             renderFastPass.Enabled = renderAnchors.Count == 0;
             renderSubjects.Visible = transform && renderSubjectSupport && !renderFastPass.Checked;
             renderSubjects.Enabled = renderReady && renderSource != null && RenderSelected(renderVideo) != null && !renderBusy;
-            renderImport.Text = renderSource == null ? "Import video" : "Import another";
             renderSubjects.Text = renderAnchors.Count == 0 ? "Select subject" :
                 renderAnchors.Count == 1 ? "Edit selection" : renderAnchors.Count.ToString(CultureInfo.InvariantCulture) + " selections";
             renderSubjects.AccessibleName = renderSubjects.Text;
@@ -1568,7 +1605,7 @@ namespace Fluxform
         {
             // Projected remaining diffusion time, measured by the worker from real
             // step/chunk rates on this hardware. Counts down between heartbeats.
-            if (id == "") return "";
+            if (id == "" || (state != "running" && state != "analyzing")) return "";
             Tuple<long, int> mark;
             if (!renderEta.TryGetValue(id, out mark)) return "";
             long seconds = mark.Item1;
@@ -1581,6 +1618,36 @@ namespace Fluxform
             long hours = minutes / 60, rest = minutes % 60;
             return "~" + hours.ToString(CultureInfo.InvariantCulture) + "h" +
                 rest.ToString("00", CultureInfo.InvariantCulture) + "m left";
+        }
+
+        private static string RenderPercent(long committed, long total)
+        {
+            if (total <= 0) return "—";
+            int percent = (int)Math.Floor(100.0 * Math.Min(total, Math.Max(0, committed)) / total);
+            return percent.ToString(CultureInfo.InvariantCulture) + "%";
+        }
+
+        private void RenderFrameCounts(Dictionary<string, object> job, out long committed, out long total)
+        {
+            committed = RenderNumber(job, "committed");
+            total = RenderNumber(job, "total_frames");
+            string state = RenderValue(job, "state");
+            Tuple<long, long> live;
+            if ((state == "running" || state == "analyzing" || state == "finalizing") &&
+                renderLive.TryGetValue(RenderValue(job, "id"), out live))
+            {
+                committed = Math.Max(committed, live.Item1);
+                if (live.Item2 > 0) total = live.Item2;
+            }
+        }
+
+        private string RenderFrameSummary(Dictionary<string, object> job)
+        {
+            long committed, total;
+            RenderFrameCounts(job, out committed, out total);
+            string count = committed.ToString("N0", CultureInfo.InvariantCulture);
+            if (total <= 0) return count + (committed == 1 ? " saved frame" : " saved frames");
+            return RenderPercent(committed, total) + " · " + count + " of " + total.ToString("N0", CultureInfo.InvariantCulture) + " frames saved";
         }
 
         private string RenderProgressDetail(Dictionary<string, object> job)
@@ -1624,7 +1691,7 @@ namespace Fluxform
             }
             if (RenderValue(job, "state") == "running")
             {
-                string line = RenderValue(job, "committed") + " saved frames";
+                string line = RenderFrameSummary(job);
                 Tuple<string, long, long, long, long> analyze;
                 if (renderAnalyze.TryGetValue(RenderValue(job, "id"), out analyze) && analyze != null &&
                     (analyze.Item1 == "diffusing chunk" || analyze.Item1 == "decoding chunk" || analyze.Item1 == "finalizing chunk") &&
@@ -1645,7 +1712,8 @@ namespace Fluxform
                 }
                 return line;
             }
-            return RenderValue(job, "committed") + " saved frames";
+            if (RenderValue(job, "state") == "finalizing") return "Finalizing export · " + RenderFrameSummary(job);
+            return RenderFrameSummary(job);
         }
 
         private Dictionary<string, object> RenderQueueRow(string id)
@@ -1663,6 +1731,11 @@ namespace Fluxform
             {
                 renderClock = new System.Windows.Forms.Timer { Interval = 1000 };
                 renderClock.Tick += delegate { RenderHeroRefresh(); RenderSelectionChanged(); };
+                renderHero.VisibleChanged += delegate {
+                    renderClock.Enabled = renderHero.Visible;
+                    if (renderDensityApply != null) renderDensityApply();
+                };
+                renderHero.Disposed += delegate { renderClock.Dispose(); };
             }
             string id = renderActiveId;
             Dictionary<string, object> row = RenderQueueRow(id);
@@ -1681,29 +1754,17 @@ namespace Fluxform
                     }
                 }
             }
-            bool visible = row != null;
-            if (visible != renderHero.Visible)
-            {
-                renderHero.Visible = visible;
-                if (visible) renderClock.Start(); else renderClock.Stop();
-                if (!visible) renderHeroBar.Running(false);
-                if (renderDensityApply != null) renderDensityApply();
-            }
-            if (!visible) { renderHeroId = null; return; }
+            // Visible includes ancestor visibility. Set the local intent even
+            // while away from Render Studio so a finished job stays retired.
+            renderHero.Visible = row != null;
+            if (row == null) { renderHeroId = null; renderHeroBar.Running(false); return; }
             renderHeroId = id;
             string state = RenderValue(row, "state");
-            long committed = RenderNumber(row, "committed");
-            long total = RenderNumber(row, "total_frames");
-            Tuple<long, long> live;
-            if (renderLive.TryGetValue(id, out live))
-            {
-                if (live.Item1 > committed) committed = live.Item1;
-                if (live.Item2 > 0) total = live.Item2;
-            }
+            long committed, total;
+            RenderFrameCounts(row, out committed, out total);
             renderHeroTitle.Text = Path.GetFileName(RenderValue(row, "destination")) + " · " + RenderValue(row, "workflow");
-            var fresh = new Dictionary<string, object>(row);
-            fresh["committed"] = committed.ToString(CultureInfo.InvariantCulture);
-            renderHeroDetail.Text = RenderProgressDetail(fresh);
+            renderHeroDetail.Text = RenderProgressDetail(row);
+            renderHero.AccessibleName = renderHeroTitle.Text + ". " + renderHeroDetail.Text;
             Tuple<string, long, long, long, long> analyze;
             bool hasDetail = renderAnalyze.TryGetValue(id, out analyze) && analyze != null;
             bool indeterminate = false;
@@ -1723,11 +1784,11 @@ namespace Fluxform
                 if (hasDetail && analyze.Item1.StartsWith("diffusing") && analyze.Item5 > 0 && analyze.Item3 > 0)
                     trail = Math.Min(1, fraction + (double)analyze.Item2 / analyze.Item3 / analyze.Item5);
             }
-            else if (committed > 0) indeterminate = true;
+            else indeterminate = true;
             renderHeroBar.Indeterminate = indeterminate;
             renderHeroBar.Fraction = fraction;
             renderHeroBar.Trail = trail;
-            renderHeroBar.Running(indeterminate || fraction < 1);
+            renderHeroBar.Running(indeterminate);
             renderHeroBar.Invalidate();
             bool liveState = state == "analyzing" || state == "running";
             renderHeroPause.Enabled = renderReady && liveState;
@@ -2480,7 +2541,6 @@ namespace Fluxform
             if (renderQueue.SelectedIndex == index) RenderSelectionChanged();
             renderQueue.Invalidate();
             RenderUpdateQueueEmpty();
-            RenderHeroRefresh();
         }
 
         private async Task RenderRunSelected()
@@ -2494,6 +2554,9 @@ namespace Fluxform
                 return;
             }
             renderActiveId = id;
+            renderLive.Remove(id);
+            renderAnalyze.Remove(id);
+            renderEta.Remove(id);
             renderPeekCommitted = -1;
             renderCloseApproved = false;
             RenderButtons();
@@ -2523,6 +2586,7 @@ namespace Fluxform
                                 renderElapsed[beatId] = Tuple.Create(RenderNumber(progress, "elapsed"), Environment.TickCount);
                             if (RenderValue(progress, "eta_seconds") != "")
                                 renderEta[beatId] = Tuple.Create(RenderNumber(progress, "eta_seconds"), Environment.TickCount);
+                            else renderEta.Remove(beatId);
                             renderQueue.Invalidate();
                             RenderHeroRefresh();
                             var selectedNow = RenderSelectedJob;
@@ -2804,6 +2868,14 @@ namespace Fluxform
             if (File.Exists(path)) Process.Start("explorer.exe", "/select," + Engine.Join(path));
         }
 
+        private void ValidateRenderChoiceBounds()
+        {
+            foreach (var box in new[] { renderWorkflow, renderVideo, renderQuality, renderIdentity, renderAudio })
+                if (!box.Visible || box.Height < Ui.S(25) || !box.Parent.ClientRectangle.Contains(box.Bounds))
+                    throw new InvalidOperationException("Render setting " + box.AccessibleName +
+                        " does not fit its row: " + box.Bounds + " in " + box.Parent.ClientRectangle);
+        }
+
         private async Task RenderStudioTest(string clip, string export, string report)
         {
             var result = new Dictionary<string, object>();
@@ -2843,6 +2915,8 @@ namespace Fluxform
                     CaptureHandle(Handle, Path.ChangeExtension(report, ".compact.png"));
                     toggle.PerformClick();
                     if (monitor.Visible || !renderVideo.Visible) throw new IOException("Compact settings not restored.");
+                    ValidateRenderChoiceBounds();
+                    result["compact_dropdowns"] = "passed";
                     PlaceOnPrimary(old.Width, old.Height);
                     await Task.Delay(200);
                     result["compact_preview"] = "passed";

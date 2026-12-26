@@ -66,6 +66,9 @@ namespace Fluxform
         private Pen metaPen;
         private Pen EdgePen() { return metaPen ?? (metaPen = new Pen(Prism.Edge)); }
         private string presentationKey;
+        private bool sessionDegraded;
+        private string presentedDestination;
+        private bool presentedVoice, presentedStrip, presentedStop, presentedVoiceMuted;
         private SessionFault lastSessionFault;
         private bool faultDetailsOpen;
         private int sessionSerial;
@@ -88,13 +91,16 @@ namespace Fluxform
         private sealed class SessionView
         {
             public SessionPhase Phase;
+            public StudioChecks? Checks;
             public string Chip = "", Title = "", Detail = "", Context = "";
             public PrismTone Tone;
             public FluxIcon Icon = FluxIcon.Studio;
             public readonly List<KeyValuePair<string, Action>> Actions = new List<KeyValuePair<string, Action>>();
             public string Key()
             {
-                return Phase + "|" + Chip + "|" + Title + "|" + Detail + "|" + Context + "|" + Tone + "|" + string.Join(",", Actions.Select(a => a.Key).ToArray());
+                if (Phase == SessionPhase.Live) return Chip;
+                return Phase + "|" + Chip + "|" + Title + "|" + Detail + "|" + Context + "|" + Tone + "|" + Checks + "|" +
+                    string.Join(",", Actions.Select(a => a.Key).ToArray());
             }
         }
 
@@ -180,14 +186,17 @@ namespace Fluxform
             // Refinement inspection is eligible.
             spectrixSurface = new SpectrixSurface { Dock = DockStyle.Fill, BackColor = Ui.Obsidian,
                 Visible = false, AccessibleName = "Anatomy anatomical inspection viewport" };
-            standbyActions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Black,
+            standbyActions = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Ui.Ink,
                 WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Visible = false, Margin = new Padding(0) };
             previewBody.Controls.Add(standbyActions);
             previewBody.Controls.Add(preview);
             previewBody.Controls.Add(spectrixSurface);
             previewBody.Resize += (s, e) => PlaceStandbyActions();
             standbyActions.SizeChanged += (s, e) => PlaceStandbyActions();
-            preview.VisibleChanged += (s, e) => RefreshSessionPresentation();
+            preview.VisibleChanged += (s, e) => {
+                RefreshSessionPresentation();
+                SyncStandbyActions();
+            };
             preview.SplitPositionChanged += position => {
                 splitComparePosition = position;
                 if (output != null) output.SetSplitPosition(position);
@@ -247,12 +256,23 @@ namespace Fluxform
             }
         }
 
+        private void SyncStandbyActions()
+        {
+            if (standbyActions == null || standbyActions.IsDisposed) return;
+            // Effective visibility is false during construction and while other
+            // destinations own the viewport. Reconcile even for identical copy.
+            bool show = standbyActions.Controls.Count > 0 && preview.Visible;
+            standbyActions.Visible = show;
+            if (show) standbyActions.BringToFront();
+            PlaceStandbyActions();
+        }
+
         private void PlaceStandbyActions()
         {
             if (standbyActions == null || previewBody == null) return;
-            int y = previewBody.Height / 2 + Ui.S(118);
+            preview.StandbyActionHeight = standbyActions.Controls.Count == 0 ? 0 : standbyActions.Height;
             standbyActions.Location = new Point(Math.Max(0, (previewBody.Width - standbyActions.Width) / 2),
-                Math.Min(Math.Max(Ui.S(24), previewBody.Height - standbyActions.Height - Ui.S(16)), y));
+                preview.Top + preview.StandbyActionTop);
         }
 
         private void BuildDirectorPanel()
@@ -346,14 +366,14 @@ namespace Fluxform
             bool failed = !hostRunning || t != null && (t.EngineState == "Failed" || !string.IsNullOrEmpty(t.EngineError) || t.NeuralState == "failed");
             bool acoustic = facts.ResonantMode == "acoustic";
             bool conversionReady = running && !acoustic && t.NeuralActive && t.NeuralState == "ready";
-            bool effectiveMute = facts.OutputMute || facts.PrivacyCut;
+            bool effectiveMute = facts.OutputMute || facts.PrivacyCut || (running && t.OutputMute);
             bool ambientArmed = running && telemetryFresh && t.AmbientEnabled;
             bool ambientOpen = ambientArmed && t.AmbientOpen && !effectiveMute;
 
             var view = new VoiceStudioStrip.Presentation();
             view.Failure = failed;
             view.Stale = !failed && !telemetryFresh && running;
-            view.Muted = facts.OutputMute;
+            view.Muted = facts.OutputMute || (!facts.PrivacyCut && running && t.OutputMute);
             view.PrivacyCut = facts.PrivacyCut;
             view.AmbientOpen = ambientOpen;
             view.AmbientArmed = ambientArmed;
@@ -375,7 +395,7 @@ namespace Fluxform
             if (!hostRunning) view.Status = "Voice host disconnected — silent";
             else if (failed) view.Status = "Voice failed — output silent";
             else if (facts.PrivacyCut) view.Status = ambientArmed ? "Privacy cut — room audio suppressed" : "Privacy cut — voice silent";
-            else if (facts.OutputMute) view.Status = ambientArmed ? "Muted — room audio suppressed" : "Muted — output silent";
+            else if (effectiveMute) view.Status = ambientArmed ? "Muted — room audio suppressed" : "Muted — output silent";
             else if (ambientOpen) view.Status = "Real room audio passing";
             else if (!running)
             {
@@ -975,8 +995,8 @@ namespace Fluxform
         {
             if (engine != null) return SessionPrimaryKind.Stop;
             if (querying) return SessionPrimaryKind.Finding;
-            if (!Dependencies.CoreVisualReady(root)) return SessionPrimaryKind.Runtime;
-            if (!VisualDependenciesReady()) return SessionPrimaryKind.Restoration;
+            if (!VisualDependenciesReady())
+                return Dependencies.CoreVisualReady(root) ? SessionPrimaryKind.Restoration : SessionPrimaryKind.Runtime;
             if (camera == null) return SessionPrimaryKind.Camera;
             if (string.IsNullOrEmpty(avatar) || !File.Exists(avatar)) return SessionPrimaryKind.Face;
             return SessionPrimaryKind.Start;
@@ -1029,7 +1049,7 @@ namespace Fluxform
                     style = FluxButtonKind.Primary;
                     break;
                 default:
-                    bool degraded = VisualDependenciesDegraded();
+                    bool degraded = !Dependencies.RestorationImplementationPresent(root);
                     text = degraded ? "Start degraded" : "Start camera";
                     tip = degraded ?
                         "Starts " + camera.Name + " without neural restoration. Run first-run setup to acquire the upstream restoration provider and restore full quality." :
@@ -1038,12 +1058,15 @@ namespace Fluxform
                     style = FluxButtonKind.Primary;
                     break;
             }
+            tip += " Ctrl+Enter does the same thing.";
+            if (button.Text == text && button.Icon == icon && button.Kind == style &&
+                button.Enabled == enabled && hints.GetToolTip(button) == tip) return;
             button.Text = text;
             button.Icon = icon;
             button.Kind = style;
             button.Enabled = enabled;
             button.AccessibleName = text + " (Ctrl+Enter)";
-            hints.SetToolTip(button, tip + " Ctrl+Enter does the same thing.");
+            hints.SetToolTip(button, tip);
             button.Invalidate();
         }
 
@@ -1149,6 +1172,7 @@ namespace Fluxform
             // Program voice follows through the fail-closed mute path; the
             // operator's own mute preference is never rewritten by the cut.
             VoiceApplyLive();
+            if (destination == DestVoice) VoiceStudioTelemetry(voiceTelemetry);
             VoiceAudit.Log(privacyCut ? "privacy_cut_engaged" : "privacy_cut_released",
                 "voice_running", VoiceConversionRunning());
             SetStatus(privacyCut
@@ -1938,29 +1962,35 @@ namespace Fluxform
                 view.Phase = SessionPhase.Standby;
                 view.Tone = PrismTone.Idle;
                 view.Chip = "Camera off";
-                if (!Dependencies.CoreVisualReady(root))
+                bool core = Dependencies.CoreVisualReady(root);
+                bool degraded = !Dependencies.RestorationImplementationPresent(root);
+                bool ready = core && (degraded || Dependencies.RestorationReady(root));
+                bool faceAvailable = !string.IsNullOrEmpty(avatar) && File.Exists(avatar);
+                view.Checks = (ready ? StudioChecks.Models : StudioChecks.None) |
+                    (camera != null ? StudioChecks.Camera : StudioChecks.None) |
+                    (faceAvailable ? StudioChecks.Face : StudioChecks.None);
+                if (!core)
                 {
                     view.Icon = FluxIcon.Warning;
-                    view.Title = "Model files are not installed";
-                    view.Detail = "Required core visual checkpoints are missing. First-run setup can download and verify the official SimSwap artifacts automatically.";
+                    view.Title = "Set up face transformation";
+                    view.Detail = "Download and verify the required SimSwap models. Your camera stays off during setup.";
                     view.Actions.Add(new KeyValuePair<string, Action>("Set up models", LaunchFirstRunSetup));
                 }
-                else if (!VisualDependenciesReady())
+                else if (!ready)
                 {
                     view.Icon = FluxIcon.Warning;
-                    view.Title = "Restoration artifacts are missing";
-                    view.Detail = "The GPEN restoration implementation is present, but required provider artifacts are not installed. Import them in the dependency center before starting transformation.";
+                    view.Title = "Finish setting up restoration";
+                    view.Detail = "GPEN is installed but its model files are missing. Import the required files before starting the camera.";
                     view.Actions.Add(new KeyValuePair<string, Action>("Open dependency center", () => Navigate("Advanced")));
                 }
                 else if (camera == null)
                 {
-                    bool degraded = VisualDependenciesDegraded();
                     view.Icon = degraded ? FluxIcon.Warning : FluxIcon.Camera;
                     view.Title = (querying ? FindingCamerasLabel("Looking for cameras", true) : "Choose a camera") +
                         (degraded ? " · degraded mode" : "");
                     view.Detail = (querying ? "This takes a few seconds." : cameras.Count == 0 ?
-                        "No capture device is selected yet." : cameras.Count + " camera" + (cameras.Count == 1 ? " is" : "s are") + " available.") +
-                        (degraded ? " Neural restoration is not installed yet; run first-run setup to acquire it." : "");
+                        "Find a camera to preview your look. Clean output stays separate." : cameras.Count + " camera" + (cameras.Count == 1 ? " is" : "s are") + " available.") +
+                        (degraded ? " Neural restoration is unavailable." : "");
                     if (!querying)
                     {
                         if (cameras.Count != 0) view.Actions.Add(new KeyValuePair<string, Action>("Choose camera", ShowCameraMenu));
@@ -1968,26 +1998,27 @@ namespace Fluxform
                     }
                     if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
-                else if (string.IsNullOrEmpty(avatar) || !File.Exists(avatar))
+                else if (!faceAvailable)
                 {
-                    bool degraded = VisualDependenciesDegraded();
                     view.Icon = degraded ? FluxIcon.Warning : FluxIcon.Avatars;
                     view.Title = degraded ? "Choose a face source · degraded mode" : "Choose a face source";
                     view.Detail = (string.IsNullOrEmpty(avatar) ? "Pick a face image you have permission to use." :
                         "The saved face image is missing: " + Path.GetFileName(avatar)) +
-                        (degraded ? " Neural restoration is not installed yet; run first-run setup to acquire it." : "");
+                        (degraded ? " Neural restoration is unavailable." : "");
                     view.Actions.Add(new KeyValuePair<string, Action>("Choose face", () => Navigate("Avatars")));
+                    view.Actions.Add(new KeyValuePair<string, Action>("Browse identities", () => BrowseWardrobe(null, false)));
                     if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
                 else
                 {
-                    bool degraded = VisualDependenciesDegraded();
                     view.Icon = degraded ? FluxIcon.Warning : view.Icon;
-                    view.Title = degraded ? "Ready · degraded" : "Ready";
+                    view.Title = degraded ? "Ready · degraded" : "Ready to preview";
                     view.Context = cameraLabel + "  ·  " + (activeIdentity != null ? activeIdentity.Name : Path.GetFileNameWithoutExtension(avatar));
                     view.Detail = degraded ?
-                        "Start the camera to run SimSwap without neural restoration. Run first-run setup to acquire the upstream restoration provider and restore full quality." :
-                        "Start the camera to see your transformed preview here.";
+                        "SimSwap will run without neural restoration. You can install the restoration models in setup." :
+                        "Use Ctrl+Enter to start or stop the camera.";
+                    if (!querying) view.Actions.Add(new KeyValuePair<string, Action>(degraded ? "Start degraded" : "Start camera",
+                        () => { if (engine == null) InvokeSessionPrimary(); }));
                     if (degraded) view.Actions.Add(new KeyValuePair<string, Action>("Restoration status", () => Navigate("Advanced")));
                 }
                 return view;
@@ -2084,7 +2115,7 @@ namespace Fluxform
                 view.Phase = SessionPhase.Live;
                 view.Tone = PrismTone.Live;
                 view.Chip = synthetic ? "Demo · generated input" : replayWorker != null ? "Transforming · replay input" :
-                    VisualDependenciesDegraded() ? "Transforming · degraded" : "Transforming";
+                    sessionDegraded ? "Transforming · degraded" : "Transforming";
                 return view;
             }
             if (fresh && preview.IsPassthroughFrame)
@@ -2166,15 +2197,24 @@ namespace Fluxform
         {
             if (!shellBuilt || previewChip == null) return;
             var view = EvaluateSession();
+            string key = view.Key();
+            bool voiceRunning = VoiceConversionRunning();
+            bool showStop = engine != null && (destination != DestStudio || compactLayout && editor != null);
+            bool voiceMuted = voiceRunning && VoiceProgramMutedEffective;
+            if (key == presentationKey && destination == presentedDestination && voiceRunning == presentedVoice &&
+                presentedStrip == voiceStripShown && presentedStop == showStop && presentedVoiceMuted == voiceMuted) return;
+            presentationKey = key;
+            presentedDestination = destination;
+            presentedVoice = voiceRunning;
+            presentedVoiceMuted = voiceMuted;
+            presentedStrip = voiceStripShown;
+            presentedStop = showStop;
             ApplySessionPrimary(sessionButton);
             if (brandMark != null)
                 brandMark.SetFluxState(view.Phase == SessionPhase.Live ? FluxBrandState.Live :
                     view.Phase == SessionPhase.Starting || view.Phase == SessionPhase.Switching ||
                     view.Phase == SessionPhase.Applying || view.Phase == SessionPhase.Waiting ?
                     FluxBrandState.Initializing : FluxBrandState.Standby);
-            string key = view.Key();
-            if (key == presentationKey) return;
-            presentationKey = key;
             previewChip.Set(view.Chip, view.Tone);
             LayoutPreviewHeader();
             bool showStandby = view.Title.Length != 0;
@@ -2183,6 +2223,8 @@ namespace Fluxform
             preview.StandbyDetail = view.Detail;
             preview.StandbyAccent = StatusChip.ToneColor(view.Tone == PrismTone.Idle ? PrismTone.Busy : view.Tone);
             preview.StandbyIcon = view.Icon;
+            preview.SetupChecks = view.Checks;
+            preview.AccessibleDescription = view.Chip + ". " + view.Title + " " + view.Context + " " + view.Detail;
             preview.Invalidate();
             standbyActions.SuspendLayout();
             while (standbyActions.Controls.Count != 0) standbyActions.Controls[0].Dispose();
@@ -2191,7 +2233,8 @@ namespace Fluxform
             {
                 var act = action.Value;
                 var button = new FluxButton { Text = action.Key, Kind = first ? FluxButtonKind.Primary : FluxButtonKind.Secondary,
-                    BackColor = Color.Black, Height = Ui.S(38), Margin = new Padding(Ui.S(5), 0, Ui.S(5), 0),
+                    BackColor = Ui.Ink, Height = Ui.S(40), Margin = new Padding(Ui.S(5), 0, Ui.S(5), 0),
+                    Pill = true, AccessibleName = action.Key,
                     TabIndex = first ? 1 : 2,
                     Width = TextRenderer.MeasureText(action.Key, Ui.Button).Width + Ui.S(40) };
                 button.Click += (s, e) => act();
@@ -2199,16 +2242,14 @@ namespace Fluxform
                 first = false;
             }
             standbyActions.ResumeLayout(true);
-            standbyActions.Visible = view.Actions.Count != 0 && preview.Visible;
-            if (standbyActions.Visible) standbyActions.BringToFront();
-            PlaceStandbyActions();
+            SyncStandbyActions();
 
             bool sessionVisible = engine != null || view.Phase == SessionPhase.Fault;
             headerSession.Set(view.Chip, view.Tone);
             headerSession.Visible = sessionVisible && destination != DestStudio;
-            headerStop.Visible = engine != null && (destination != DestStudio || compactLayout && editor != null);
-            bool voiceRunning = VoiceConversionRunning();
-            headerVoice.Set(voiceRunning ? "Voice converting" : "Voice stopped", voiceRunning ? PrismTone.Live : PrismTone.Idle);
+            headerStop.Visible = showStop;
+            headerVoice.Set(voiceMuted ? "Voice muted" : voiceRunning ? "Voice active" : "Voice stopped",
+                voiceMuted ? PrismTone.Warning : voiceRunning ? PrismTone.Live : PrismTone.Idle);
             headerVoice.Visible = voiceRunning && destination != DestVoice && !(destination == DestStudio && voiceStripShown);
             LayoutHeader();
         }
@@ -2250,7 +2291,9 @@ namespace Fluxform
 
         public void SetValue(string text, Color color, int emphasisLevel)
         {
-            valueText = string.IsNullOrEmpty(text) ? "—" : text;
+            text = string.IsNullOrEmpty(text) ? "—" : text;
+            if (valueText == text && valueColor == color && emphasis == emphasisLevel) return;
+            valueText = text;
             valueColor = color;
             emphasis = emphasisLevel;
             AccessibleName = valueText;
@@ -2273,6 +2316,9 @@ namespace Fluxform
             else using (var brush = new SolidBrush(BackColor)) g.FillRectangle(brush, ClientRectangle);
             Color color = SystemInformation.HighContrast ? (Enabled ? SystemColors.ControlText : SystemColors.GrayText) :
                 Enabled ? valueColor : Ui.Faint;
+            // Grayscale antialiasing keeps neutral glyph edges neutral on
+            // ClearType displays as well as in captured telemetry evidence.
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             int split = valueText.IndexOf(' ');
             if (split > 0 && split < valueText.Length - 1)
             {

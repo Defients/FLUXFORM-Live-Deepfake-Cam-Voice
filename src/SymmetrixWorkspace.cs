@@ -594,7 +594,7 @@ namespace Fluxform
             if (p == null) return false;
             if (!Live(p))
             {
-                reason = p.Label + " is temporarily unavailable while the synthetic demo source is active. The pinned value is retained and will apply to a live replacement.";
+                reason = "Paused in demo. Your value is kept for the live camera.";
                 return false;
             }
             bool on = Profiles.GetBool(geometry, "neotrix_enabled") && Profiles.GetBool(geometry, "refinement_enabled");

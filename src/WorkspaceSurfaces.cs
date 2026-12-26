@@ -786,10 +786,17 @@ namespace Fluxform
 
         private sealed class PaletteCommand
         {
-            public string Title, Detail, Technical, Group;
+            public string Title, Detail, Technical, Group, Shortcut;
+            // These labels are immutable for the lifetime of an open palette.
+            public string SearchIndex;
+            public string Subtitle
+            {
+                get { return Detail + (Technical == null ? "" : "  ·  " + Technical) + (Enabled ? "" : "  —  unavailable now"); }
+            }
+            public int MeasuredWidth, MeasuredHeight;
             public FluxIcon Icon = FluxIcon.None;
             public Action Action;
-            public bool Enabled = true;
+            public bool Enabled = true, BrowsesIdentity;
             public override string ToString() { return Title; }
         }
 
@@ -811,6 +818,20 @@ namespace Fluxform
             }
         }
 
+        private static string DestinationShortcut(string name)
+        {
+            switch (name)
+            {
+                case DestStudio: return "Ctrl+1";
+                case DestIdentities: return "Ctrl+2";
+                case DestVoice: return "Ctrl+3";
+                case DestRender: return "Ctrl+4";
+                case "Settings": return "Ctrl+,";
+                case "Help": return "F1";
+                default: return null;
+            }
+        }
+
         private Form BuildCommandPaletteForm()
         {
             var commands = new List<PaletteCommand>();
@@ -819,14 +840,17 @@ namespace Fluxform
                 if (item.Name == DestRender && !RenderStudioAvailable) continue;
                 var spec = item;
                 commands.Add(new PaletteCommand { Title = "Go to " + spec.Name, Detail = spec.Description, Icon = spec.Icon,
-                    Group = "Destinations", Action = () => Navigate(spec.Name) });
+                    Group = "Destinations", Shortcut = DestinationShortcut(spec.Name), Action = () => Navigate(spec.Name) });
             }
-            commands.Add(new PaletteCommand { Title = "Start camera", Detail = engine == null ? "Begin verified replacement" : "Engine already running",
-                Icon = FluxIcon.Play, Group = "Session", Enabled = engine == null && !querying, Action = () => Start(false) });
+            commands.Add(new PaletteCommand { Title = "Start camera", Detail = engine == null ? "Open the next setup step or start your camera" : "Camera already running",
+                Icon = FluxIcon.Play, Group = "Session", Enabled = engine == null && !querying, Shortcut = engine == null ? "Ctrl+Enter" : null,
+                Action = () => { if (engine == null) InvokeSessionPrimary(); } });
+            commands.Add(new PaletteCommand { Title = "Save preview screenshot", Detail = "Save the transformed frame as a PNG without overlays",
+                Group = "Session", Icon = FluxIcon.Camera, Shortcut = "Ctrl+Shift+S", Enabled = PreviewFramesFresh(), Action = SaveLiveScreenshot });
             commands.Add(new PaletteCommand { Title = "Synthetic demo", Detail = "Privacy-safe generated demonstration",
                 Group = "Session", Enabled = engine == null && !querying, Action = () => Start(true) });
             commands.Add(new PaletteCommand { Title = "Stop transformation", Detail = "Stop engine and black output",
-                Icon = FluxIcon.Stop, Group = "Session", Enabled = engine != null, Action = Stop });
+                Icon = FluxIcon.Stop, Group = "Session", Enabled = engine != null, Shortcut = engine != null ? "Ctrl+Enter" : null, Action = UserStopCamera });
             commands.Add(new PaletteCommand { Title = "Open clean output", Detail = "Dedicated receiver-safe window",
                 Icon = FluxIcon.External, Group = "Session", Action = OpenOutput });
             bool lookSheetHidden = compactLayout ? !sheetOpen : lookInspectorCollapsed;
@@ -858,6 +882,17 @@ namespace Fluxform
             }
             commands.Add(new PaletteCommand { Title = "Assign identities to director cues", Detail = "Open the wardrobe card menu assignment workflow",
                 Group = "Director cues", Action = () => Navigate("Identities") });
+            commands.Add(new PaletteCommand { Title = "Browse favorite identities", Icon = FluxIcon.Star,
+                Detail = "Open your starred portraits without changing the live look", Group = "Wardrobe",
+                Action = () => BrowseWardrobe(null, true) });
+            foreach (var entry in cueEntries.Where(x => x.Valid).OrderByDescending(x => IsFavoriteIdentity(x.Record)).ThenBy(x => x.Record.Name))
+            {
+                var local = entry;
+                bool favorite = IsFavoriteIdentity(local.Record);
+                commands.Add(new PaletteCommand { Title = local.Record.Name, Group = "Wardrobe", BrowsesIdentity = true, Icon = favorite ? FluxIcon.Star : FluxIcon.Person,
+                    Detail = (favorite ? "Favorite · " : "") + "Browse this identity without applying it",
+                    Action = () => BrowseWardrobe(local.Path, false) });
+            }
             commands.Add(new PaletteCommand { Title = "Save active identity", Detail = "Persist the complete current appearance in Identity",
                 Group = "Identity", Action = SaveIdentityAs });
             commands.Add(new PaletteCommand { Title = "Update active identity", Detail = "Write unsaved appearance changes to the active identity",
@@ -931,6 +966,14 @@ namespace Fluxform
             private readonly TextBox search;
             private readonly Panel listHost;
             private readonly Label emptyLabel;
+            private readonly Panel footer;
+            private string footerCaption;
+            // One cumulative offset per row plus the end sentinel. The same
+            // measurements drive paint, wheel limits, hit tests and navigation.
+            private readonly List<int> offsets = new List<int>();
+            private int measuredWidth;
+            internal string SelectedTitle { get { return selected < 0 ? null : ((PaletteCommand)rows[selected]).Title; } }
+            internal int MatchCount { get; private set; }
             private int selected = -1, hot = -1, cooling = -1, scroll;
             internal readonly MotionChannel Entrance;
             private readonly MotionChannel wheel, glow, fade, press;
@@ -954,6 +997,8 @@ namespace Fluxform
             public PaletteSurface(List<PaletteCommand> commands, Portal owner)
             {
                 all = commands;
+                foreach (var c in all)
+                    c.SearchIndex = string.Join("\n", c.Title, c.Detail, c.Technical, c.Group, c.Shortcut).ToUpperInvariant();
                 this.owner = owner;
                 FormBorderStyle = FormBorderStyle.None;
                 StartPosition = FormStartPosition.Manual;
@@ -962,8 +1007,8 @@ namespace Fluxform
                 BackColor = Ui.ScarDeep;
                 Font = Ui.Body;
                 BrandAssets.Apply(this);
-                int width = Ui.S(620);
                 var area = Screen.FromControl(owner).WorkingArea;
+                int width = Math.Min(Ui.S(656), area.Width - Ui.S(20));
                 int height = Math.Min(Ui.S(560), (int)(area.Height * .72));
                 Size = new Size(width, height);
                 var center = new Point(owner.Left + owner.Width / 2, owner.Top + owner.Height / 3);
@@ -971,12 +1016,12 @@ namespace Fluxform
                     Math.Max(area.Left + 8, Math.Min(center.X - width / 2, area.Right - width - 8)),
                     Math.Max(area.Top + 8, Math.Min(center.Y - height / 3, area.Bottom - height - 8)));
 
-                var searchHost = new Panel { Dock = DockStyle.Top, Height = Ui.S(52), BackColor = Ui.ScarDeep, Padding = new Padding(Ui.S(16), Ui.S(12), Ui.S(16), 0) };
+                var searchHost = new Panel { Dock = DockStyle.Top, Height = Ui.S(62), BackColor = Ui.ScarDeep, Padding = new Padding(Ui.S(16), Ui.S(12), Ui.S(16), 0) };
                 search = new FluxTextBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = Ui.Carbon,
-                    ForeColor = Ui.Spectral, Font = Ui.InputLarge, AccessibleName = "Command search", CueBanner = "Search commands and settings" };
+                    ForeColor = Ui.Spectral, Font = Ui.InputLarge, AccessibleName = "Command search", CueBanner = "Find an action, identity or setting" };
                 searchHost.Controls.Add(search);
                 searchHost.Paint += (s, e) => {
-                    var r = new Rectangle(Ui.S(14), Ui.S(10), searchHost.Width - Ui.S(28), Ui.S(34));
+                    var r = new Rectangle(Ui.S(12), Ui.S(12), searchHost.Width - Ui.S(24), Ui.S(40));
                     using (var path = Ui.Rounded(r, Ui.S(8)))
                     {
                         Ui.FillPath(e.Graphics, path, Ui.Carbon);
@@ -986,7 +1031,7 @@ namespace Fluxform
                 };
                 search.Dock = DockStyle.None;
                 Action sizeSearch = () => search.SetBounds(Ui.S(46),
-                    Ui.S(10) + (Ui.S(34) - search.PreferredHeight) / 2,
+                    Ui.S(12) + (Ui.S(40) - search.PreferredHeight) / 2,
                     Math.Max(Ui.S(80), searchHost.Width - Ui.S(72)), search.PreferredHeight);
                 searchHost.Resize += (s, e) => sizeSearch();
                 sizeSearch();
@@ -999,12 +1044,18 @@ namespace Fluxform
                 fade = new MotionChannel(listHost);
                 press = new MotionChannel(listHost);
                 listHost.Paint += PaintList;
+                listHost.Resize += (s, e) => {
+                    if (measuredWidth != listHost.Width) MeasureRows();
+                    wheel.Snap(Math.Min(scroll, MaxScroll));
+                    listHost.Invalidate();
+                };
                 listHost.MouseMove += (s, e) => {
                     int index = HitRow(e.Y);
                     Highlight(index);
                 };
                 listHost.MouseLeave += (s, e) => { Highlight(-1); };
                 listHost.MouseDown += (s, e) => {
+                    if (e.Button != MouseButtons.Left) return;
                     int index = HitRow(e.Y);
                     if (index >= 0)
                     {
@@ -1016,15 +1067,19 @@ namespace Fluxform
                 };
                 listHost.MouseWheel += PaletteWheel;
                 search.MouseWheel += PaletteWheel;
-                emptyLabel = new Label { Text = "No matching command. Parameter names, workspace aliases and actions are searchable.",
-                    Dock = DockStyle.Bottom, Height = Ui.S(30), Font = Ui.Small, ForeColor = Ui.Warning,
-                    BackColor = Ui.ScarDeep, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false, Visible = false };
-                var footer = new Label { Text = "Enter runs the selected command  \u2022  Escape closes  \u2022  Ctrl+K",
-                    Dock = DockStyle.Bottom, Height = Ui.S(30), Font = Ui.Small, ForeColor = Ui.Faint,
-                    BackColor = Ui.ScarDeep, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false };
+                emptyLabel = new Label { Text = "No matches. Try fewer words or a parameter ID.",
+                    Dock = DockStyle.Fill, Font = Ui.Body, ForeColor = Ui.Muted, BackColor = Ui.ScarDeep,
+                    TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false, Visible = false };
+                listHost.Controls.Add(emptyLabel);
+                // A native label repaints synchronously when its Text changes.
+                // Coalesce result-count repaints with the rest of the palette.
+                footer = new FluxPanel { Dock = DockStyle.Bottom, Height = Ui.S(36), BackColor = Ui.Obsidian,
+                    AccessibleRole = AccessibleRole.StaticText };
+                footer.Paint += (s, e) => TextRenderer.DrawText(e.Graphics, footerCaption, Ui.Small,
+                    footer.ClientRectangle, Ui.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
 
                 Controls.Add(listHost);
-                Controls.Add(emptyLabel);
                 Controls.Add(footer);
                 Controls.Add(searchHost);
                 search.TextChanged += (s, e) => Refill();
@@ -1055,34 +1110,56 @@ namespace Fluxform
             private void Refill()
             {
                 rows.Clear();
-                string needle = search.Text.Trim();
-                string lastGroup = null;
-                int matched = 0;
-                foreach (var command in all)
+                string needle = search.Text.Trim().ToUpperInvariant();
+                string[] terms = needle.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+                IEnumerable<PaletteCommand> results = all;
+                if (terms.Length != 0)
                 {
-                    if (needle.Length != 0 && !Matches(command, needle)) continue;
-                    if (command.Group != lastGroup)
-                    {
-                        lastGroup = command.Group;
-                        rows.Add(command.Group);
-                    }
-                    rows.Add(command);
-                    matched++;
+                    // Keep related results together. Exact identifiers and names
+                    // precede titles, then matches across labels and breadcrumbs.
+                    results = all.Select(c => new { Command = c, Rank = MatchRank(c, needle, terms) })
+                        .Where(x => x.Rank >= 0).OrderBy(x => x.Rank)
+                        // Favor browsing over a live cue with the same name.
+                        .ThenByDescending(x => x.Command.BrowsesIdentity).Select(x => x.Command);
                 }
-                selected = rows.Count == 0 ? -1 : FirstCommand(0);
+                MatchCount = 0;
+                foreach (var group in results.GroupBy(c => c.Group))
+                {
+                    rows.Add(group.Key);
+                    foreach (var command in group) { rows.Add(command); MatchCount++; }
+                }
+                selected = FirstCommand(0);
+                MeasureRows();
                 wheel.Snap(0);
                 hot = cooling = -1;
-                emptyLabel.Visible = matched == 0;
+                emptyLabel.Visible = MatchCount == 0;
+                footerCaption = MatchCount + (MatchCount == 1 ? " result" : " results") +
+                    "      ↑ ↓  Move      Enter  Select      Esc  Close";
+                listHost.AccessibleName = "Command results";
+                listHost.AccessibleDescription = footer.AccessibleName = footerCaption;
+                footer.Invalidate();
+                UpdateSelectionLabel();
                 listHost.Invalidate();
             }
 
-            private static bool Matches(PaletteCommand command, string needle)
+            private void UpdateSelectionLabel()
             {
-                // Legacy aliases (Avatars/Capture/raw ids) stay searchable while the
-                // rows present modern labels; technical ids match but display apart.
-                return command.Title.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    command.Detail.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                    (command.Technical != null && command.Technical.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0);
+                search.AccessibleDescription = selected < 0 ? "No results" :
+                    SelectedTitle + ". " + ((PaletteCommand)rows[selected]).Subtitle;
+            }
+
+            private static int MatchRank(PaletteCommand c, string needle, string[] terms)
+            {
+                foreach (string term in terms)
+                    if (c.SearchIndex.IndexOf(term, StringComparison.Ordinal) < 0) return -1;
+                const StringComparison cmp = StringComparison.OrdinalIgnoreCase;
+                if (string.Equals(c.Technical, needle, cmp) || string.Equals(c.Title, needle, cmp) ||
+                    string.Equals(c.Shortcut, needle, cmp)) return 0;
+                if (c.Title.StartsWith(needle, cmp)) return 1;
+                if (c.Title.IndexOf(needle, cmp) >= 0) return 2;
+                foreach (string term in terms)
+                    if (c.Title.IndexOf(term, cmp) < 0) return 4;
+                return 3;
             }
 
             private int FirstCommand(int from)
@@ -1092,31 +1169,48 @@ namespace Fluxform
                 return -1;
             }
 
-            private int RowHeight(object row)
+            private int MaxScroll { get { return offsets.Count == 0 ? 0 : Math.Max(0, offsets[offsets.Count - 1] + Ui.S(4) - listHost.Height); } }
+
+            private void MeasureRows()
             {
-                if (row is string) return Ui.S(26);
-                var command = (PaletteCommand)row;
-                int width = Math.Max(Ui.S(120), listHost.Width - Ui.S(60));
-                var size = TextRenderer.MeasureText(command.Detail, Ui.Small, new Size(width, 1000), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-                return Math.Max(Ui.S(46), Ui.S(22) + size.Height + Ui.S(10));
+                measuredWidth = listHost.Width;
+                int width = Math.Max(1, measuredWidth - Ui.S(72));
+                offsets.Clear();
+                int y = Ui.S(4);
+                foreach (object row in rows)
+                {
+                    offsets.Add(y);
+                    var command = row as PaletteCommand;
+                    if (command == null) { y += Ui.S(29); continue; }
+                    if (command.MeasuredWidth != width)
+                    {
+                        var size = TextRenderer.MeasureText(command.Subtitle, Ui.Small, new Size(width, 1000),
+                            TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                        command.MeasuredHeight = Math.Max(Ui.S(50), Ui.S(34) + size.Height);
+                        command.MeasuredWidth = width;
+                    }
+                    y += command.MeasuredHeight;
+                }
+                offsets.Add(y);
+            }
+
+            private int RowAt(int y)
+            {
+                int at = offsets.BinarySearch(y + scroll);
+                return at >= 0 ? at : ~at - 1;
             }
 
             private int HitRow(int y)
             {
-                int position = Ui.S(4) - scroll;
-                for (int i = 0; i < rows.Count; i++)
-                {
-                    int h = RowHeight(rows[i]);
-                    if (y >= position && y < position + h) return rows[i] is string ? -1 : i;
-                    position += h;
-                }
-                return -1;
+                int index = RowAt(y);
+                return index < 0 || index >= rows.Count || rows[index] is string ? -1 : index;
             }
 
             private void SelectRow(int index)
             {
                 if (index < 0 || index >= rows.Count || rows[index] is string) return;
                 selected = index;
+                UpdateSelectionLabel();
                 listHost.Invalidate();
             }
 
@@ -1132,6 +1226,7 @@ namespace Fluxform
                     if (rows[index] is PaletteCommand) break;
                 }
                 selected = index;
+                UpdateSelectionLabel();
                 EnsureVisible();
                 listHost.Invalidate();
             }
@@ -1139,27 +1234,15 @@ namespace Fluxform
             private void EnsureVisible()
             {
                 if (selected < 0) return;
-                int position = Ui.S(4) - scroll;
-                for (int i = 0; i < rows.Count; i++)
-                {
-                    int h = RowHeight(rows[i]);
-                    if (i == selected)
-                    {
-                        if (position < Ui.S(4)) scroll += position - Ui.S(4);
-                        else if (position + h > listHost.Height - Ui.S(4)) scroll += position + h - (listHost.Height - Ui.S(4));
-                        wheel.Snap(Math.Max(0, scroll));
-                        return;
-                    }
-                    position += h;
-                }
+                int y = scroll;
+                if (offsets[selected] < y + Ui.S(4)) y = offsets[selected] - Ui.S(4);
+                if (offsets[selected + 1] > y + listHost.Height - Ui.S(4)) y = offsets[selected + 1] + Ui.S(4) - listHost.Height;
+                wheel.Snap(Math.Max(0, Math.Min(MaxScroll, y)));
             }
 
             private void PaletteWheel(object s, MouseEventArgs e)
             {
-                int total = Ui.S(8);
-                foreach (var row in rows) total += RowHeight(row);
-                int max = Math.Max(0, total - listHost.Height + Ui.S(8));
-                wheel.To(Math.Max(0, Math.Min(max, (int)wheel.Target - e.Delta)), Motion.HoverMs);
+                wheel.To(Math.Max(0, Math.Min(MaxScroll, (int)wheel.Target - e.Delta)), Motion.HoverMs);
                 listHost.Invalidate();
                 var handled = e as HandledMouseEventArgs;
                 if (handled != null) handled.Handled = true;
@@ -1214,17 +1297,17 @@ namespace Fluxform
             {
                 var g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                int position = Ui.S(4) - scroll;
                 int width = listHost.Width - Ui.S(20);
-                for (int i = 0; i < rows.Count; i++)
+                for (int i = Math.Max(0, RowAt(0)); i < rows.Count; i++)
                 {
-                    int h = RowHeight(rows[i]);
+                    int position = offsets[i] - scroll;
+                    int h = offsets[i + 1] - offsets[i];
                     if (position + h > 0 && position < listHost.Height)
                     {
                         var row = rows[i];
                         if (row is string)
                         {
-                            TextRenderer.DrawText(g, ((string)row).ToUpperInvariant(), Ui.BrandSub,
+                            TextRenderer.DrawText(g, ((string)row).ToUpperInvariant(), Ui.SmallStrong,
                                 new Rectangle(Ui.S(14), position + Ui.S(8), width, h - Ui.S(8)), Ui.GoldDim,
                                 TextFormatFlags.Left | TextFormatFlags.NoPrefix);
                         }
@@ -1259,19 +1342,37 @@ namespace Fluxform
                             FluxIcons.Draw(g, icon, new Rectangle(x, r.Y + Ui.S(5), iconSize, iconSize),
                                 command.Enabled ? Ui.Blend(Ui.Muted, primary, isSelected ? .85 : .28) : Ui.Faint, Math.Max(1.4f, Ui.S(1.4f)));
                             x += iconSize + Ui.S(10);
+                            int shortcutWidth = 0;
+                            if (command.Shortcut != null)
+                            {
+                                shortcutWidth = TextRenderer.MeasureText(command.Shortcut, Ui.SmallStrong).Width + Ui.S(18);
+                                var key = new Rectangle(r.Right - shortcutWidth, r.Y + Ui.S(4), shortcutWidth - Ui.S(10), Ui.S(20));
+                                using (var keyPath = Ui.Rounded(key, Ui.S(5)))
+                                {
+                                    Ui.FillPath(g, keyPath, Ui.Obsidian);
+                                    Ui.StrokePath(g, keyPath, Ui.Structure, 1f);
+                                }
+                                TextRenderer.DrawText(g, command.Shortcut, Ui.SmallStrong, key, Ui.GoldDim,
+                                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                            }
                             TextRenderer.DrawText(g, command.Title, Ui.BodyStrong,
-                                new Rectangle(x, r.Y + Ui.S(4), Math.Max(1, r.Right - x - Ui.S(12)), Ui.S(18)), primary,
-                                TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-                            string detail = command.Detail + (command.Technical == null ? "" : "  \u00b7  " + command.Technical) +
-                                (command.Enabled ? "" : "  \u2014  unavailable now");
-                            TextRenderer.DrawText(g, detail, Ui.Small,
-                                new Rectangle(x, r.Y + Ui.S(22), Math.Max(1, r.Right - x - Ui.S(12)), r.Height - Ui.S(24)),
+                                new Rectangle(x, r.Y + Ui.S(4), Math.Max(1, r.Right - x - Ui.S(12) - shortcutWidth), Ui.S(20)), primary,
+                                TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+                            TextRenderer.DrawText(g, command.Subtitle, Ui.Small,
+                                new Rectangle(x, r.Y + Ui.S(25), Math.Max(1, listHost.Width - Ui.S(72)), r.Height - Ui.S(27)),
                                 command.Enabled ? Ui.Muted : Ui.Faint,
                                 TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                         }
                     }
-                    position += h;
-                    if (position > listHost.Height) break;
+                    if (position + h >= listHost.Height) break;
+                }
+                if (MaxScroll > 0)
+                {
+                    int rail = listHost.Height - Ui.S(6);
+                    int thumb = Math.Min(rail, Math.Max(Ui.S(22), (int)((long)rail * rail / (rail + MaxScroll))));
+                    int top = Ui.S(3) + (int)((long)(rail - thumb) * scroll / MaxScroll);
+                    using (var ink = new SolidBrush(Ui.Blend(Ui.Structure, Ui.GoldDim, .55)))
+                        g.FillRectangle(ink, listHost.Width - Ui.S(7), top, Ui.S(3), thumb);
                 }
             }
         }
@@ -1649,6 +1750,15 @@ namespace Fluxform
                 ApplySubsystemPreset("hybratrix", "Neutral");
                 Navigate("Identities");
                 await shot("identities", "Wardrobe");
+                var auditFavorite = wardrobeEntries.FirstOrDefault(x => x.Valid && !IsActiveEntry(x));
+                if (auditFavorite != null)
+                {
+                    ToggleIdentityFavorite(auditFavorite);
+                    wardrobeFavorites.PerformClick();
+                    await shot("identities-favorites", "Starred portrait filter · no identity applied");
+                    wardrobeFavorites.PerformClick();
+                    ToggleIdentityFavorite(auditFavorite);
+                }
                 identitySearch = "zzzz-no-match";
                 RefreshWardrobe();
                 await shot("identities-no-match", "Search with no results");
@@ -1659,6 +1769,7 @@ namespace Fluxform
                     Navigate(DestRender);
                     await Task.Delay(350);
                     for (int i = 0; renderBusy && i < 60; i++) await Task.Delay(50);
+                    ValidateRenderChoiceBounds();
                     await shot("render-studio", "Render Studio job selection and queue surface");
                     if (renderQueue.Items.Count == 0)
                     {
@@ -1670,7 +1781,8 @@ namespace Fluxform
                             int[] frames = { 274, 0, 186, 1440, 48, 32 };
                             for (int i = 0; i < phases.Length; i++)
                                 renderQueue.Items.Add(new Dictionary<string, object> {
-                                    { "destination", names[i] + ".mp4" }, { "state", phases[i] },
+                                    { "id", "audit-" + names[i] }, { "destination", names[i] + ".mp4" }, { "state", phases[i] },
+                                    { "total_frames", i == 3 ? 1440 : 720 },
                                     { "workflow", i % 2 == 0 ? "transform" : "restore" },
                                     { "display_identity", i % 2 == 0 ? "LYRA" : "—" }, { "committed", frames[i] } });
                             RenderUpdateQueueEmpty();

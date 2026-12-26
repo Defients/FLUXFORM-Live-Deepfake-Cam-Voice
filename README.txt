@@ -1,8 +1,16 @@
-FLUXFORM PORTAL 2.1.0 · REAL-TIME IDENTITY STUDIO
+FLUXFORM PORTAL 2.1.5 · REAL-TIME IDENTITY STUDIO
 CORRUPTURE Edition · portable Windows x64 release
 Created and maintained by Deffy Pyah Urz · https://deffy.me
 
 REALITY IS EDITABLE.
+
+STUDIO SHORTCUTS
+Ctrl+Enter follows Studio’s current setup step or starts or stops the camera.
+Ctrl+K searches commands, parameter IDs and identities. A Wardrobe result
+opens the portrait for review. A Director cue applies the look immediately.
+In Identities, click a star or focus a portrait and press F to change its
+favorite status. Choose Favorites to filter and press Ctrl+F to search.
+Ctrl+M cuts clean video and program voice together.
 
 MANAGING OPTIONAL COMPONENTS
 Open Settings > Components to check your installation. The default managed
@@ -30,7 +38,7 @@ output. Identities are local JSON documents; they are never uploaded by the
 application. Voice model files remain external user data and are referenced,
 never embedded or copied.
 
-PUBLIC-CORE STATUS (v2.1.0)
+PUBLIC-CORE STATUS (v2.1.5)
 This portable tree is the checkpoint-free public core. Visual inference
 checkpoints and the restoration provider are user-acquired and never bundled.
 On first use FLUXFORM downloads the official SimSwap release artifacts plus

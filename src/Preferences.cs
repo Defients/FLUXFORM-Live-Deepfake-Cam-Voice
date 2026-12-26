@@ -106,6 +106,8 @@ namespace Fluxform
                 { "voice_extra_ms", voiceExtraMs.ToString(CultureInfo.InvariantCulture) },
                 { "voice_latency_blocks", voiceLatencyBlocks.ToString(CultureInfo.InvariantCulture) },
                 { "identity_cues", SerializeDirectorCues() },
+                { "identity_sort", identitySort },
+                { "identity_favorites", string.Join(",", favoriteIdentities.OrderBy(x => x, StringComparer.OrdinalIgnoreCase)) },
                 { "director_cues_expanded", directorCuesExpanded ? "true" : "false" },
                 { "split_compare_position", splitComparePosition.ToString("0.###", CultureInfo.InvariantCulture) },
                 { "update_check_auto", updateCheckAutomatic ? "true" : "false" },
@@ -401,6 +403,14 @@ namespace Fluxform
                 (uiText == "all" || uiText == "favorites" || uiText == "modified"))
                 refinementFilter = uiText;
             if (values.TryGetValue("identity_cues", out uiText)) ParseDirectorCues(uiText);
+            identitySort = values.TryGetValue("identity_sort", out uiText) && uiText == "name" ? "name" : "modified";
+            favoriteIdentities.Clear();
+            if (values.TryGetValue("identity_favorites", out uiText))
+                foreach (var item in uiText.Split(','))
+                {
+                    Guid favoriteId;
+                    if (Guid.TryParse(item, out favoriteId)) favoriteIdentities.Add(favoriteId.ToString("D"));
+                }
             directorCuesExpanded = values.TryGetValue("director_cues_expanded", out uiText) && uiText == "true";
             virtualCameraEnabled = values.TryGetValue("virtual_camera", out uiText) && uiText == "true";
             VirtualCameraProbe.PreferenceEnabled = virtualCameraEnabled;
