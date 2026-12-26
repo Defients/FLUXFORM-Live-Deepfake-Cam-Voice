@@ -196,6 +196,12 @@ namespace Fluxform
         private async Task TestHeartlink(string[] args)
         {
             string result = args[7];
+            string trigger = Path.Combine(Path.GetTempPath(), "hold-" + Guid.NewGuid().ToString("N"));
+            // The edits and their acknowledgments have variable duration.
+            // Begin the loss fixture only after a verified baseline is visible.
+            Environment.SetEnvironmentVariable("FLUXFORM_REPLAY_PLAN",
+                new JavaScriptSerializer().Serialize(new { trigger, blank_start = 0.5,
+                    blank_end = 1.9, disconnect_end = 2.9, duration = 75 }));
             try
             {
                 python = args[1];
@@ -329,6 +335,9 @@ namespace Fluxform
                     throw new InvalidOperationException("Configuration identity switching did not restore and measure correctly.");
                 ApplyIdentityRecord(baselineIdentity, baselineIdentityPath, true);
                 await Until(() => !identityApplyPending, 10000, "baseline identity restoration");
+                await Until(() => preview.Frame != null && output.HasFrame && !preview.IsHeldFrame &&
+                    !identityVisualTransitionActive, 7000, "verified frame before short loss");
+                File.WriteAllText(trigger, "ready");
                 await Until(() => status.Text.Contains("holding last") && output.HasFrame,
                     14000, "short tracking-loss hold");
                 await Until(() => preview.Caption == "Tracking lost" && !output.HasFrame, 2000, "no-face blackout");
@@ -399,7 +408,12 @@ namespace Fluxform
                     (engine == null ? "" : engine.DiagnosticTail()));
                 Environment.ExitCode = 2;
             }
-            finally { Close(); }
+            finally
+            {
+                Environment.SetEnvironmentVariable("FLUXFORM_REPLAY_PLAN", null);
+                File.Delete(trigger);
+                Close();
+            }
         }
 
         private string MetricText(string key)
@@ -661,6 +675,12 @@ namespace Fluxform
             finally { Close(); }
         }
 
+        // Observe the two actual UI transitions, independent of the test
+        // continuation's place in the Windows message queue.
+        private bool measureBalanced;
+        private long measuredHoldAt, measuredHoldDeadline, measuredClearAt, measuredHoldSequence;
+        private long measuredUniqueAtHold, measuredUniqueAtClear;
+
         private async Task Alpha2Test(string[] args)
         {
             string result = args[7];
@@ -703,6 +723,17 @@ namespace Fluxform
                 if (preview.Frame == null || !output.HasFrame)
                     throw new InvalidOperationException(ContinuitySnapshot("Live stream did not remain stable before soft sculpting"));
                 cases.Add("stable live stream established before soft sculpting");
+                // Force a Studio scheduling miss after independent delivery.
+                long beforeLate = preview.FrameSequence;
+                long lateNow = Stopwatch.GetTimestamp();
+                Display(new Engine.Frame { Sequence = beforeLate + 1, Generation = preview.FrameGeneration,
+                    Received = lateNow, Age = 301, Provenance = ShmProtocol.ProvReplaceRequired }, lateNow);
+                if (!output.HasFrame || !preview.IsHeldFrame || preview.FrameSequence != beforeLate ||
+                    preview.Frame == null || preview.FrameUntil != long.MaxValue)
+                    throw new InvalidOperationException(ContinuitySnapshot("Expired Studio packet disturbed verified delivery"));
+                await Until(() => preview.FrameSequence > beforeLate && !preview.IsHeldFrame && output.HasFrame,
+                    5000, "fresh replacement after late callback");
+                cases.Add("late Studio packet rejected, independent Adaptive delivery retained and fresh frame resumed");
 
                 // 1 — soft live sculpting: zero blackout, zero command-caused
                 // stabilizer resets. Transient detector misses legitimately
@@ -917,26 +948,24 @@ namespace Fluxform
                 await Until(() => preview.Frame != null && output.HasFrame, 10000, "strict recovery");
 
                 ApplyOutputPolicy(OutputPolicy.Balanced, continuityHoldMs);
-                await Until(() => preview.IsHeldFrame || status.Text.Contains("holding last"),
-                    45000, "balanced hold");
-                long balancedHoldObservedQpc = Stopwatch.GetTimestamp();
-                long balancedOriginalDeadlineQpc = preview.FrameUntil;
+                measureBalanced = true;
+                await Until(() => measuredHoldAt != 0, 45000, "balanced hold");
+                long balancedHoldObservedQpc = measuredHoldAt;
+                long balancedOriginalDeadlineQpc = measuredHoldDeadline;
                 double balancedRemainingMs = (balancedOriginalDeadlineQpc - balancedHoldObservedQpc) *
                     1000.0 / Stopwatch.Frequency;
                 if (balancedRemainingMs <= 0 || balancedRemainingMs > 301)
                     throw new InvalidOperationException("Balanced hold did not begin inside the original capture+300 ms deadline; remaining=" +
                         balancedRemainingMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture));
-                long balancedUnique = output.TotalUniquePaints;
-                int uniqueObserveMs = Math.Max(30, Math.Min(140, (int)balancedRemainingMs - 5));
-                await Task.Delay(uniqueObserveMs);
-                long balancedUniqueAfter = output.TotalUniquePaints;
-                bool heldUniqueStable = balancedUniqueAfter == balancedUnique;
-                if (!heldUniqueStable)
-                    anomalies.Add("held frames counted toward unique clean paints.");
-                await Until(() => preview.Frame == null && !output.HasFrame &&
+                await Until(() => measuredClearAt != 0 && preview.Frame == null && !output.HasFrame &&
                     (preview.Caption == "Tracking lost" || preview.Caption == "No verified face replacement"),
                     3000, "balanced original capture deadline");
-                long balancedClearedQpc = Stopwatch.GetTimestamp();
+                measureBalanced = false;
+                long balancedClearedQpc = measuredClearAt;
+                double uniqueObserveMs = (balancedClearedQpc - measuredHoldAt) * 1000.0 / Stopwatch.Frequency;
+                bool heldUniqueStable = measuredUniqueAtHold == measuredUniqueAtClear;
+                if (!heldUniqueStable)
+                    throw new InvalidOperationException("Unique clean paint count advanced during the measured hold.");
                 double balancedClearErrorMs = (balancedClearedQpc - balancedOriginalDeadlineQpc) *
                     1000.0 / Stopwatch.Frequency;
                 if (balancedClearErrorMs < -20 || balancedClearErrorMs > 140)
@@ -944,6 +973,8 @@ namespace Fluxform
                         balancedClearErrorMs.ToString("F1", System.Globalization.CultureInfo.InvariantCulture) + " ms");
                 AssertBlackOutput();
                 freshnessEvidence["balanced_hold"] = new {
+                    sequence = measuredHoldSequence, hold_qpc = measuredHoldAt, deadline_qpc = measuredHoldDeadline,
+                    cleared_qpc = measuredClearAt, observed_after_ms = (Stopwatch.GetTimestamp() - measuredClearAt) * 1000.0 / Stopwatch.Frequency,
                     remaining_to_original_deadline_ms = balancedRemainingMs,
                     clear_error_ms = balancedClearErrorMs,
                     held_unique_stable = heldUniqueStable,
@@ -6402,10 +6433,19 @@ namespace Fluxform
                         MetricInt("roi_calls") + " ratio=" + metrics["roi_pixel_ratio"]);
                 cases.Add("PHILTRIX/LIPTRIX/OCULATRIX/crease active; nested anatomy stages, real ocular stage and roi counters verified");
 
-                await Until(() => preview.Frame == null, 90000, "edge-motion tracking loss");
+                // An extreme pose can legitimately refuse before the scripted
+                // gap. Require a verified single face after the complete sweep,
+                // then observe the planned blackout and the actual return.
+                await Until(() => preview.Frame != null && output.HasFrame &&
+                    !preview.IsHeldFrame && preview.FrameSequence >= 22 * fps,
+                    60000, "post-sweep single-face reference");
+                await Until(() => preview.Frame == null && !output.HasFrame &&
+                    (preview.Caption == "Tracking lost" || preview.Caption == "No verified face replacement"),
+                    90000, "edge-motion tracking loss");
                 AssertBlackOutput();
-                await Until(() => preview.Frame != null && output.HasFrame, 20000,
-                    "edge-motion recovery");
+                await Until(() => preview.Frame != null && output.HasFrame && !preview.IsHeldFrame &&
+                    preview.FrameSequence >= 26.2 * fps, 20000, "edge-motion recovery");
+                cases.Add("verified sequence " + preview.FrameSequence + " after the scheduled 25-26.2 s loss");
                 if (MetricInt("wire_invalid") != 0)
                     throw new InvalidOperationException("Wire invalid frames under edge motion.");
                 cases.Add("edge-motion occlusion + recovery clean, zero wire-invalid frames");
@@ -6492,6 +6532,253 @@ namespace Fluxform
             return value != null && int.TryParse(value, out parsed) ? parsed : fallback;
         }
 
+        private async Task ObservatoryTest(string folder)
+        {
+            var checks = new List<string>();
+            Action<bool,string> check = (ok,name) => {
+                if (!ok) throw new InvalidOperationException(name);
+                checks.Add(name);
+            };
+            Directory.CreateDirectory(folder);
+            string result = Path.Combine(folder,"verdict.json");
+            var json = new JavaScriptSerializer();
+            try {
+                check(monitor==null && observatoryWindow==null,"default off");
+                Navigate("Advanced");
+                for (int i=0;i<10;i++) {
+                    OpenObservatory();
+                    var active=observatoryWindow;
+                    OpenObservatory();
+                    if (active==null || active!=observatoryWindow) throw new InvalidOperationException("duplicate window");
+                    active.Close();
+                    if (monitor==null || !active.IsDisposed) throw new InvalidOperationException("close lost state");
+                    DisableObservatory();
+                }
+                check(monitor==null,"ten enable, reopen, close and disable cycles");
+                OpenObservatory();
+                var m=monitor;
+                var live=CurrentFacts(m);
+                string sentinel="SECRET_/private/name.pth?key=ABC";
+                var raw=new Dictionary<string,object> {
+                    {"capture_requested",60},{"capture_negotiated",30},{"capture_interval",30.0},
+                    {"capture_state","streaming"},{"window_seconds",1.02},{"processed",13.0},
+                    {"sent",13},{"processing_p95",49.2},{"manual_camera_bypass",false},{"split_compare",false},
+                    {"manual_camera_fps",0},{"live_camera_fps",0},{"split_reference_fps",0},{"held_active",false},
+                    {"live_camera_active",false},{"identity_transition_active",false},{"wire_accepted_fps",13},
+                    {"requested_revision",2},{"applied_revision",2},{"applied_revision_csharp",2},
+                    {"avatar_generation",1},{"expected_avatar_generation",1},{"applied_avatar_generation_csharp",1},
+                    {"transport_mode","shm"},{"restoration_provider",sentinel},{"capture_backend",new string('x',50000)},
+                    {"capture_format",sentinel},{"effective_config",new Dictionary<string,object>{{sentinel,sentinel}}},
+                    {"worker_cpu_cores",Double.PositiveInfinity},{"gpu_percent",Double.NaN},{"gpu_vram_used_mib",-1},
+                    {"last_rejected_command",sentinel},{"wire_invalid",false},{"age95","123"},
+                    {"studio_paint_unique_fps",11},{"studio_paint_held_fps",1},{"studio_paint_total_fps",14},
+                    {"output_policy","Adaptive"},{"shm_drops",2},{sentinel,new byte[123]}
+                };
+                m.Components["sharing"]="metadata missing";
+                check(m.Findings(live,m.Windows).Any(x=>Equals(x["rule"],"sharing.unavailable")),"idle missing metadata");
+                m.Components["sharing"]="helper missing";
+                check(m.Findings(live,m.Windows).Any(x=>Equals(x["rule"],"sharing.unavailable")),"missing helper separate from metadata");
+                m.Components["sharing"]="uploads off";
+                check(!m.Findings(live,m.Windows).Any(x=>Equals(x["rule"],"sharing.unavailable")),"disabled sharing is not failure");
+                m.Components["voice"]="incompatible";
+                check(m.Findings(live,m.Windows).Any(x=>Equals(x["rule"],"voice.incompatible")),"incompatible component");
+                ComponentSnapshot(m);
+                m.Begin(Observatory.Work.generated_replay,false,false);
+                m.Origin-=10000;
+                live["studio_visible"]=true;
+                Func<string,bool> found=rule=>m.Findings(live,m.Windows).Any(x=>Equals(x["rule"],rule));
+                long ts=Observatory.Now;
+                for (int i=5;i>=1;i--) m.Sample(raw,1.01,.98,live,ts-i*1000);
+                var w=m.Latest;
+                check(w!=null && Equals(w["worker_s"],1.01) && Equals(w["wire_s"],.98) && Equals(w["ui_s"],1.02),"independent intervals");
+                check(Equals(w["studio_repeat_fps"],2.0) && Equals(w["transformed_fps"],13.0) &&
+                    Equals(w["shm_drops"],2.0) && w["clean_paint_unique_fps"]==null,"role, legacy and repeat accounting");
+                check(w["age95"]==null && w["wire_invalid"]==null && w["worker_cpu_cores"]==null &&
+                    w["gpu_percent"]==null && w["gpu_vram_used_mib"]==null && Equals(w["backend"],"unknown"),"malformed and nonfinite data withdrawn");
+                check(found("camera.mode") && found("processing.pressure"),"mismatch and sustained pressure");
+                raw["applied_revision_csharp"]=1;
+                m.Sample(raw,1,1,live,ts-800);
+                check(!found("processing.pressure"),"out-of-order ACK suppresses inference");
+                raw["applied_revision_csharp"]=2;
+                raw["capture_interval"]=16;
+                for (int i=6;i>=3;i--) m.Sample(raw,1,1,live,ts-i*100);
+                check(found("capture.low") && !found("processing.pressure"),"acquisition below negotiated pace");
+                m.Last-=4000;
+                check(found("worker.silent") && !found("capture.low"),"stale windows withdraw diagnosis");
+                m.Sample(raw,1,1,live,ts-100);
+                check(m.Gaps==1 && !found("capture.low"),"gap resets screen");
+                live["studio_held"]=true; live["reason"]=Observatory.Refusal("Waiting for CAMTRIX");
+                check(found("surface.hold") && Equals(live["reason"],"camera_stall"),"camera hold classified");
+                m.Gates(false,true); m.Gates(true,true);
+                check(found("output.cut") && !found("output.barrier"),"cut supersedes barrier");
+                m.Gates(false,true);
+                check(found("output.barrier"),"barrier survives cut release");
+                m.Gates(false,false);
+                m.Death(true);
+                check(m.Worker==2 && m.Latest==null && found("worker.fault"),"worker boundary retires previous evidence");
+                m.Sample(null,1,1,live,ts-5);
+                check(m.Errors==1,"adapter exception contained");
+                m.Begin(Observatory.Work.generated_replay,false,false);
+                m.Origin-=130000;
+                ts=Observatory.Now;
+                live=CurrentFacts(m);
+                for (int i=125;i>=0;i--) {
+                    m.Sample(raw,1.01,.98,live,ts-900*i);
+                    m.Record(Observatory.Code.transport_invalid);
+                    m.Record(Observatory.Code.transport_expired);
+                }
+                m.Record(Observatory.Code.output_cut_on);
+                for (int i=0;i<400;i++) m.Record(i%2==0 ? Observatory.Code.transport_invalid : Observatory.Code.transport_expired);
+                check(m.Windows.Count==120 && m.Events.Count<=256 && m.Evictions>0 &&
+                    m.Events.Any(e=>e.Id==Observatory.Code.output_cut_on),"bounded history and reserved integrity events");
+                var draft=m.Freeze(CurrentFacts(m),120,true,true);
+                check(draft.Bytes<=262144 && !draft.Json.Contains("SECRET") && !draft.Markdown.Contains("SECRET") &&
+                    !draft.Json.Contains("effective_config") && !draft.Json.Contains("last_rejected_command"),"adversarial nested private fields and size limit");
+                var decoded=json.Deserialize<Dictionary<string,object>>(draft.Json);
+                check(Equals(decoded["schema"],"fluxform.support/1.0") && draft.Json.Contains("\"truncated\":true"),"schema and overflow re-projection");
+                var small=m.Freeze(CurrentFacts(m),15,false,false);
+                check(!small.Json.Contains("\"events\":") && !small.Json.Contains("gpu_percent"),"optional sections excluded");
+                string temp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".json");
+                m.End(); draft.Save(temp,true);
+                bool refused=false;
+                try { draft.Save(temp,false); } catch (IOException) { refused=true; }
+                check(refused && File.ReadAllText(temp)==draft.Json && Directory.GetFiles(folder,".flux-*.tmp").Length==0,"collision refusal, exact frozen bytes and cleanup");
+                File.Delete(temp);
+                refused=false;
+                try { draft.Save(Path.Combine(temp,"missing.json"),true); } catch (IOException) { refused=true; }
+                check(refused && !File.Exists(temp),"write failure leaves no artifact");
+                DisableObservatory();
+                Navigate("Studio");
+                PreviewSupport();
+                supportPreview.Close();
+                check(monitor==null && supportPreview==null,"ordinary report cancel stays off");
+                OpenObservatory();
+                m=monitor;
+                // Use an explicit, non-neutral test sculpt across restart. The product's
+                // neutral demo overlay is only synthesized at Start, not on relaunch.
+                geometry=Profiles.Neutral();
+                geometry["jaw_width"]=-32;
+                OpenOutput();
+                Start(true);
+                await Until(()=>m.Latest!=null && output.HasFrame && metricsUpdates>=2,16000,"monitored synthetic startup");
+                check(m.Latest["transformed_fps"]==null && m.Latest["worker_s"]==null && m.Latest["demo_sent_fps"]!=null,"synthetic worker omits incompatible measures");
+                check(MetricRowCreated==null && metricHistory.Count>=2,"ordinary history preserved");
+                observatoryWindow.UpdateView();
+                CaptureHandle(observatoryWindow.Handle,Path.Combine(folder,"overview.png"));
+                observatoryWindow.SelectPage(1);
+                CaptureHandle(observatoryWindow.Handle,Path.Combine(folder,"runtime.png"));
+                PreviewSupport();
+                await Task.Delay(250);
+                check(supportPreview.MatchesDraft(true) && supportPreview.MatchesDraft(false),"both previews match frozen text");
+                CaptureHandle(supportPreview.Handle,Path.Combine(folder,"report.png"));
+                CloseDraft();
+                var normalSize=observatoryWindow.Size;
+                observatoryWindow.Size=observatoryWindow.MinimumSize;
+                observatoryWindow.SelectPage(0);
+                CaptureHandle(observatoryWindow.Handle,Path.Combine(folder,"compact.png"));
+                observatoryWindow.Size=normalSize;
+                int delay=CleanOutputHost.VideoDelayMs;
+                CleanOutputHost.VideoDelayMs=1200;
+                await Until(()=>output.DelayQueuedFrames>0,5000,"delay queue fill");
+                var original=engine;
+                m.Failed();
+                TogglePrivacyCut();
+                await Until(()=>!output.HasFrame && output.DelayQueuedFrames==0,2500,"privacy queue retirement");
+                AssertBlackOutput();
+                check(m.Cut && privacyCut && VoiceProgramMutedEffective && ReferenceEquals(original,engine),"privacy blackout with observer failure");
+                TogglePrivacyCut();
+                CleanOutputHost.VideoDelayMs=delay;
+                await Until(()=>output.HasFrame && !m.Cut,8000,"release");
+                check(m.Events.Any(e=>e.Id==Observatory.Code.output_cut_on) && m.Events.Any(e=>e.Id==Observatory.Code.output_cut_off),"immediate protection transitions");
+                observatoryWindow.SelectPage(3);
+                await Task.Delay(160);
+                CaptureHandle(observatoryWindow.Handle,Path.Combine(folder,"integrity.png"));
+                original.TerminateForValidation();
+                await Until(()=>m.Worker==2 && engine!=null && !ReferenceEquals(original,engine),10000,"worker restart");
+                await Until(()=>m.Latest!=null && output.HasFrame,15000,"replacement worker");
+                check(!m.Fault && m.Events.Any(e=>e.Id==Observatory.Code.worker_replaced),"worker death and recovery");
+                Stop();
+                check(m.Stopped && m.Windows.Count>0,"stop retains labeled history");
+                PreviewSupport();
+                DisableObservatory();
+                check(monitor==null && supportPreview==null && observatoryWindow==null,"disable retires preview and UI");
+                File.WriteAllText(result,json.Serialize(new { result="passed",checks }));
+            } catch(Exception error) {
+                File.WriteAllText(result,json.Serialize(new { result="failed",checks,error=error.ToString() }));
+                Environment.ExitCode=2;
+            } finally { Close(); }
+        }
+
+        // Generated replay qualification only. No observer registration in ordinary use.
+        // Read existing paint metadata on the Clean STA, never the bitmap. A bounded,
+        // single-writer buffer avoids extra per-row IO and preserves the actual cohort.
+        private async Task ObservatoryPilot(string result, int seconds, string mode)
+        {
+            if (seconds<1 || seconds>180) throw new ArgumentOutOfRangeException("seconds");
+            var field=typeof(CleanOutputHost).GetField("surface",System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            var surface=(VideoSurface)field.GetValue(output);
+            var ticks=new long[65536];
+            var ages=new double[ticks.Length];
+            int count=0;
+            Action paint=delegate {
+                long now=Stopwatch.GetTimestamp(), captured=surface.CaptureQpc;
+                int n=count;
+                if (n<ticks.Length) {
+                    ticks[n]=now;
+                    ages[n]=captured>0 && now>=captured ? (now-captured)*1000.0/Stopwatch.Frequency : -1;
+                }
+                System.Threading.Volatile.Write(ref count,n+1);
+            };
+            long first=output.TotalUniquePaints, start=Stopwatch.GetTimestamp(), end, last;
+            var cadence=new List<double>();
+            long previous=start;
+            int updates=metricsUpdates;
+            double before=GC.GetTotalMemory(false)/1048576.0;
+            surface.UniquePainted+=paint;
+            try {
+                do {
+                    await Task.Delay(100);
+                    long now=Stopwatch.GetTimestamp();
+                    cadence.Add((now-previous)*1000.0/Stopwatch.Frequency);
+                    previous=now;
+                } while (previous-start < seconds*Stopwatch.Frequency);
+                end=Stopwatch.GetTimestamp(); last=output.TotalUniquePaints;
+            } finally { surface.UniquePainted-=paint; }
+            int nPaints=System.Threading.Volatile.Read(ref count);
+            if (nPaints>ticks.Length || nPaints==0 || monitor!=null && monitor.Errors>0 ||
+                (mode=="hidden" || mode=="visible") && monitor==null)
+                throw new InvalidOperationException("Pilot coverage failed.");
+            var cohort=Enumerable.Range(0,nPaints).Where(i=>ticks[i]>=start && ticks[i]<end).Select(i=>ages[i]).ToList();
+            var valid=cohort.Where(x=>x>=0).ToList();
+            var samples=metricHistory.Where(x=>(long)x["telemetry_qpc"]<=end &&
+                (long)x["telemetry_qpc"]-Convert.ToDouble(x["window_seconds"])*Stopwatch.Frequency>=start).ToList();
+            if (samples.Count==0 || valid.Count==0) throw new InvalidOperationException("No complete samples.");
+            var measures=new Dictionary<string,object>();
+            foreach (string key in new[]{"gui_cpu_cores","worker_cpu_cores","working_set_mib","managed_mib","gpu_percent",
+                "gpu_vram_used_mib","wire_received_fps","wire_accepted_fps","clean_paint_cost_mean_ms","gdi_objects","process_handles"}) {
+                var data=samples.Where(r=>r.ContainsKey(key) && r[key]!=null).Select(r=>Convert.ToDouble(r[key])).ToList();
+                measures[key]=data.Count==0 ? null : (object)data.Average();
+            }
+            var r0=samples[0];
+            bool stable=samples.All(r=>new[]{"transport_mode","overlap_effective","restoration_provider","applied_revision",
+                "avatar_generation","output_policy","composite_effective"}.All(k=>Equals(r[k],r0[k])) &&
+                Equals(r["held_active"],false) && Equals(r["live_camera_active"],false) && Equals(r["split_compare"],false) &&
+                Equals(r["identity_transition_active"],false) && Convert.ToDouble(r["wire_invalid"])==0 &&
+                Convert.ToDouble(r["wire_expired"])==0);
+            double elapsed=(end-start)/(double)Stopwatch.Frequency;
+            File.WriteAllText(result+".pilot.json",new JavaScriptSerializer().Serialize(new {
+                mode=Observatory.Token(mode,"off","hidden","visible"),elapsed, width,height,fps, stable,
+                transport=r0["transport_mode"],overlap=r0["overlap_effective"],provider=r0["restoration_provider"],
+                revision=r0["applied_revision"],policy=r0["output_policy"],compositor=r0["composite_effective"],
+                complete_ui_rows=samples.Count, row_updates=metricsUpdates-updates, retained=metricHistory.Count,
+                unique=cohort.Count, counter_delta=last-first, measured=valid.Count, unique_fps=cohort.Count/elapsed,
+                paint_age_p95_ms=MetricMath.Percentile(valid,95), ui_100ms_interval_p95=MetricMath.Percentile(cadence,95),
+                ui_100ms_interval_p99=MetricMath.Percentile(cadence,99), heap_before_mib=before, means=measures,
+                rejected=samples.Sum(r=>Convert.ToDouble(r["wire_invalid"])), expired=samples.Sum(r=>Convert.ToDouble(r["wire_expired"])),
+                mixed_overwrites=samples.Sum(r=>Convert.ToDouble(r["wire_overwritten"]))
+            }));
+        }
+
         private async Task BenchmarkRun(string[] args)
         {
             // Configured by FLUXFORM_BENCH_* environment variables so
@@ -6565,6 +6852,7 @@ namespace Fluxform
                 int streamedRows = 0;
                 string streamError = null;
                 long readyQpc = 0, firstFrameQpc = 0, activeStartQpc = 0, activeEndQpc = 0;
+                bool pilot = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_PAINT_PILOT")=="1";
                 using (var partial = new StreamWriter(partialPath, false))
                 {
                     Action<string> mark = label => {
@@ -6596,7 +6884,7 @@ namespace Fluxform
                             catch (Exception error) { if (streamError == null) streamError = error.ToString(); }
                         }
                     };
-                    MetricRowCreated += sink;
+                    if (!pilot) MetricRowCreated += sink;
                     try
                     {
                         partial.WriteLine(rowSerializer.Serialize(new {
@@ -6607,6 +6895,10 @@ namespace Fluxform
                             format = "one JSON object per line; row events are authoritative full-fidelity telemetry" }));
                         partial.Flush();
                         mark("session_starting");
+                        // Test-only arms. Never consumed on an ordinary launch.
+                        string observation = Environment.GetEnvironmentVariable("FLUXFORM_BENCH_OBSERVATORY");
+                        if (observation == "hidden") EnableMonitor();
+                        if (observation == "visible") OpenObservatory();
                         Start(false);
                         await Until(() => preview.Frame != null && output.HasFrame, 90000,
                             "benchmark session frame");
@@ -6616,7 +6908,8 @@ namespace Fluxform
                         await Task.Delay(warmup * 1000);
                         activeStartQpc = Stopwatch.GetTimestamp();
                         mark("active_start");
-                        for (int elapsed = 0; elapsed < duration; elapsed++)
+                        if (pilot) await ObservatoryPilot(result,duration,observation);
+                        else for (int elapsed = 0; elapsed < duration; elapsed++)
                         {
                             await Task.Delay(1000);
                             if ((elapsed + 1) % 60 == 0)
@@ -6639,6 +6932,19 @@ namespace Fluxform
                         mark("active_delay_complete");
                         activeEndQpc = Stopwatch.GetTimestamp();
                         mark("active_end");
+                        if (monitor != null)
+                        {
+                            var draft = monitor.Freeze(CurrentFacts(monitor), 60, true, true);
+                            draft.Save(result + ".support.json", true);
+                            draft.Save(result + ".support.md", false);
+                            if (observatoryWindow != null)
+                            {
+                                observatoryWindow.SelectPage(0);
+                                CaptureHandle(observatoryWindow.Handle, result + ".overview.png");
+                                observatoryWindow.SelectPage(1);
+                                CaptureHandle(observatoryWindow.Handle, result + ".runtime.png");
+                            }
+                        }
                     }
                     finally { MetricRowCreated -= sink; }
                 }
@@ -6653,7 +6959,7 @@ namespace Fluxform
                         readyQpc, firstFrameQpc, activeStartQpc, activeEndQpc,
                         qpcFrequency = Stopwatch.Frequency,
                         rows_ndjson = partialPath, streamed_rows = streamedRows,
-                        active_window_rule = "NDJSON row events are authoritative; select rows whose telemetry_qpc endpoint lies inside [activeStartQpc, activeEndQpc] using the active_start/active_end markers" },
+                        active_window_rule = pilot ? "Dedicated unique-paint pilot. Use paired .pilot.json, no NDJSON rows." : "NDJSON row events are authoritative; select rows whose telemetry_qpc endpoint lies inside [activeStartQpc, activeEndQpc] using the active_start/active_end markers" },
                     rows_embedded = false,
                     stream_error = streamError,
                     compact_metadata_only = true }));

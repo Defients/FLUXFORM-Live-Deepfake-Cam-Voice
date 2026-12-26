@@ -781,7 +781,16 @@ namespace Fluxform
             }
         }
 
+        // FlushDelayed runs on the output STA independently of the reader.
+        // Serialize its epoch check and publication with the black event.
+        // Never wait for the STA while holding this gate.
+        private readonly object programCommit = new object();
         private void PresentFrameNow(OutputFrame frame)
+        {
+            lock (programCommit) CommitFrameNow(frame);
+        }
+
+        private void CommitFrameNow(OutputFrame frame)
         {
             if (frame.PresentEpoch != Interlocked.Read(ref clearEpoch))
             {
@@ -998,21 +1007,24 @@ namespace Fluxform
 
         public void ClearImmediate(ProgramOutputBlackReason reason)
         {
-            Interlocked.Increment(ref clearEpoch);
-            hasFrame = false;
-            programHasFrame = false;
-            heldFrame = false;
-            identityHoldActive = false;
-            Interlocked.Exchange(ref frameSequence, -1);
-            // A privacy clear must retire every frame accepted before it,
-            // including frames still sitting in the video-delay queue: they
-            // were all captured before the event that triggered the clear, so
-            // letting them present afterwards would reopen the output the
-            // barrier just closed. The engine serializes acceptance and
-            // barrier revisions through one lock, so nothing newer can be
-            // caught by this drain.
-            RetireQueuedFrames();
-            PublishProgramOutput(ProgramOutputEvent.Black(reason));
+            lock (programCommit)
+            {
+                Interlocked.Increment(ref clearEpoch);
+                hasFrame = false;
+                programHasFrame = false;
+                heldFrame = false;
+                identityHoldActive = false;
+                Interlocked.Exchange(ref frameSequence, -1);
+                // A privacy clear must retire every frame accepted before it,
+                // including frames still sitting in the video-delay queue: they
+                // were all captured before the event that triggered the clear, so
+                // letting them present afterwards would reopen the output the
+                // barrier just closed. The engine serializes acceptance and
+                // barrier revisions through one lock, so nothing newer can be
+                // caught by this drain.
+                RetireQueuedFrames();
+                PublishProgramOutput(ProgramOutputEvent.Black(reason));
+            }
             InvokeStaSync(() => {
                 ClearLocal();
                 surface.Update();

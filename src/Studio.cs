@@ -162,10 +162,14 @@ namespace Fluxform
                 ApplyGuiScheduler(schedulerPriority, schedulerAffinity);
                 OnSessionStarted();
                 engine = OpenEngine(generated ? "synthetic" : "replace");
+                // A voice-only cut can already be active when video starts.
+                RefreshCleanOutputSuppression();
                 engine.FrameReady += QueueFrameUpdate;
                 if (output != null) engine.AttachCleanOutput(output);
                 engine.SetOutputPolicy(outputPolicy, continuityHoldMs);
                 synthetic = generated;
+                if (monitor != null) monitor.Begin(Workload(), privacyCut, applyBarrier);
+                if (supportPreview != null) CloseDraft();
                 var applied = geometry;
                 if (generated && Profiles.Geometry.All(key => Profiles.GetInt(geometry, key) == 0))
                 {
@@ -229,10 +233,10 @@ namespace Fluxform
                 heldSince = 0;
                 holdReason = null;
                 engine = OpenEngine(synthetic ? "synthetic" : "replace");
+                RefreshCleanOutputSuppression();
                 engine.FrameReady += QueueFrameUpdate;
                 if (output != null) engine.AttachCleanOutput(output);
                 engine.SetOutputPolicy(outputPolicy, continuityHoldMs);
-                RefreshCleanOutputSuppression();
                 engine.Apply(geometry);
                 Clear("The transformation engine stopped — restarting automatically (" +
                     warmRestartAttempts + " of " + WarmRestartMax + "). Output returns on the next verified frame.");
@@ -280,6 +284,7 @@ namespace Fluxform
             var stopped = engine;
             engine = null;
             spectrixVisualLiveRequested = false;
+            if (monitor != null) monitor.End();
             if (stopped != null)
             {
                 stopped.FrameReady -= QueueFrameUpdate;
@@ -322,9 +327,11 @@ namespace Fluxform
                 // fault the session used to hit immediately.
                 if (warmRestartAttempts < WarmRestartMax && TryWarmRestart())
                 {
+                    if (monitor != null) monitor.Death(true);
                     inSessionPoll = false;
                     return;
                 }
+                if (monitor != null) monitor.Death(false);
                 Stop();
                 OnSessionFault(fault);
                 inSessionPoll = false;
@@ -360,6 +367,13 @@ namespace Fluxform
                 // unchanged: the original capture+300 ms deadline is invariant.
                 preview.IsHeldFrame = true;
                 if (output != null) output.HoldUntil(holdUntil);
+                if (measureBalanced && measuredHoldAt == 0 && outputPolicy == OutputPolicy.Balanced)
+                {
+                    measuredHoldAt = Stopwatch.GetTimestamp();
+                    measuredHoldDeadline = preview.FrameUntil;
+                    measuredHoldSequence = preview.FrameSequence;
+                    measuredUniqueAtHold = output.TotalUniquePaints;
+                }
                 string holdCause = HoldCauseText(packet.State);
                 SetStatus(outputPolicy == OutputPolicy.Continuity
                     ? holdCause + " - continuity hold" : outputPolicy == OutputPolicy.Persistent
@@ -384,6 +398,12 @@ namespace Fluxform
             }
             else if (applying || packet.Black || now >= frameUntil && packet.NewFrame == null)
                 Clear(applying ? "Applying appearance" : packet.Black ? packet.State : "Waiting for a fresh frame");
+            if (measureBalanced && measuredHoldAt != 0 && measuredClearAt == 0 &&
+                preview.Frame == null && !output.HasFrame)
+            {
+                measuredClearAt = Stopwatch.GetTimestamp();
+                measuredUniqueAtClear = output.TotalUniquePaints;
+            }
             if (!applying && !packet.Black && packet.NewFrame != null)
             {
                 if (identityVisualTransitionActive) identityVisualTransitionActive = false;
@@ -405,6 +425,7 @@ namespace Fluxform
                 cleanFps = output == null ? 0 : output.ConsumeAcceptedCount() / seconds;
                 var row = packet.Metrics;
                 Engine.WireStats wire = engine.ConsumeWireStats();
+                object workerSeconds = monitor == null ? null : Observatory.Get(row, "window_seconds");
                 row["window_seconds"] = seconds;
                 row["wire_received_fps"] = wire.Fps;
                 row["wire_accepted_fps"] = wire.AcceptedFps;
@@ -467,6 +488,7 @@ namespace Fluxform
                 AddPaintMetrics(row, "studio", preview.ConsumePaintStats(), seconds);
                 AddPaintMetrics(row, "clean", output == null ? null : output.ConsumePaintStats(), seconds);
                 metrics = row;
+                if (monitor != null) ObserveMetrics(row, workerSeconds, wire.ElapsedSeconds, now, packet.State);
                 metricsUpdates++;
                 UpdatePerformanceSurface();
                 UpdateBlemishTelemetrySurface();
@@ -585,7 +607,30 @@ namespace Fluxform
         private void Display(Engine.Frame packet, long now)
         {
             long deadline = packet.Received + (long)((300 - packet.Age) / 1000 * Stopwatch.Frequency);
-            if (now >= deadline) { displayExpired++; packet.ReleasePooled(); Clear("Expired transformed frame"); return; }
+            if (now >= deadline)
+            {
+                displayExpired++;
+                packet.ReleasePooled();
+                // A late Studio callback must never admit this packet or
+                // invalidate an independently delivered replacement. Retain
+                // only the already unbounded, same-generation presentation.
+                const uint excluded = ShmProtocol.ProvTrackingPassthrough | ShmProtocol.ProvManualCamera |
+                    ShmProtocol.ProvCameraBase | ShmProtocol.ProvSplitReference | ShmProtocol.ProvSynthetic;
+                if ((outputPolicy == OutputPolicy.Adaptive || outputPolicy == OutputPolicy.Persistent) &&
+                    (packet.Provenance & (ShmProtocol.ProvReplaceRequired | excluded)) == ShmProtocol.ProvReplaceRequired &&
+                    !privacyCut && !applying && !synthetic && !manualCameraBypass && !splitCompareArmed &&
+                    !identityVisualTransitionActive && !identityPreviewTransitionActive &&
+                    preview.Frame != null && !preview.IsIdentityTransitionActive &&
+                    !preview.IsPassthroughFrame && !preview.IsManualCameraFrame &&
+                    preview.FrameGeneration == packet.Generation && preview.FrameSequence < packet.Sequence &&
+                    frameUntil == long.MaxValue && preview.FrameUntil == long.MaxValue)
+                {
+                    preview.IsHeldFrame = true;
+                    SetStatus("Waiting for a fresh frame", false);
+                }
+                else Clear("Expired transformed frame");
+                return;
+            }
             Bitmap decoded = null;
             Bitmap decodedReference = null;
             byte[] bgr = null;
@@ -1014,6 +1059,7 @@ namespace Fluxform
                 return;
             }
             closing = true;
+            DisableObservatory();
             // An in-flight sample render is a GUI-launched GPU-holding process
             // with no value orphaned — unlike a real job it cannot be resumed.
             if (renderSampleCancel != null) renderSampleCancel.Cancel();
@@ -1292,6 +1338,22 @@ namespace Fluxform
                 geometry["jaw_width"] = -32;
                 Changed();
                 await Until(() => preview.Frame != null, 5000, "live reapply");
+                // Exercise immediate delivery independently of the delayed
+                // HEARTLINK proof. Check the actual surface as well as flags.
+                var running = engine;
+                for (int cut = 0; cut < 6; cut++)
+                {
+                    await Until(() => output.HasFrame && preview.Frame != null, 10000, "cut precondition");
+                    TogglePrivacyCut();
+                    AssertBlackOutput();
+                    await Task.Delay(80 + cut * 7);
+                    AssertBlackOutput();
+                    if (output.HasProgramFrame || output.DelayQueuedBytes != 0 || !privacyCut ||
+                        !ReferenceEquals(engine, running) || manualCameraBypass || splitCompareArmed)
+                        throw new InvalidOperationException("Cut leaked program state or disrupted the worker.");
+                    TogglePrivacyCut();
+                }
+                await Until(() => output.HasFrame, 10000, "post-cut recovery");
                 Stop();
                 if (preview.Frame != null || (output != null && output.HasFrame))
                     throw new InvalidOperationException("Stop retained a frame.");
@@ -1301,7 +1363,7 @@ namespace Fluxform
                 File.WriteAllText(resultPath, new JavaScriptSerializer().Serialize(new {
                     result = "passed", cases = new[] { "profile validation", "profile round trip", "startup output pixels black", "transform",
                     "pop-out resized", "tracking loss pixels black", "recovery", "apply blackout", "neutral blackout",
-                    "reapply", "stop blackout", "relaunch" }, metrics = measured, preview_fps = studio,
+                    "reapply", "six immediate cut pixel checks and release", "stop blackout", "relaunch" }, metrics = measured, preview_fps = studio,
                     clean_window_fps = clean }));
             }
             catch (Exception error)

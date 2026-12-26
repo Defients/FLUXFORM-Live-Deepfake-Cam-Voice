@@ -99,7 +99,7 @@ if (-not $PSBoundParameters.ContainsKey('MakeNsis') -and [Environment]::Is64BitO
 $numeric = ($Version -split '[^0-9.]')[0]
 if ([string]::IsNullOrWhiteSpace($numeric)) { $numeric = '1.0.0.0' }
 if ($Version -match '^([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([0-9]+)$') { $numeric = $Matches[1] + '.' + $Matches[2] }
-if ($Version -eq '2.0.0') { $numeric = '2.0.0.65535' }
+if ($Version -in @('2.0.0','2.1.0')) { $numeric = ($Version + '.65535') }
 while (([regex]::Matches($numeric, '\.')).Count -lt 3) { $numeric += '.0' }
 $output = Join-Path $Destination ("FLUXFORM-Setup-$Version.exe")
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Prepare-InitiatrixAssets.ps1') -Destination (Join-Path $Destination 'initiatrix-assets') | Out-Null

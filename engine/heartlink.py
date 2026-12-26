@@ -1203,8 +1203,14 @@ class Bridge:
                     "age99": float(self.np.percentile(self.ages, 99)) if self.ages else None,
                     "detection_mean": self.window_stage(windowed_stages, "detection_align"),
                     "detection_lifetime_mean": (stages.get("detection_align") or {}).get("mean"),
-                    "simswap_mean": self.window_stage(windowed_stages, "simswap"),
-                    "simswap_lifetime_mean": (stages.get("simswap") or {}).get("mean"),
+                    # With launch-ahead overlap the real swap dispatch is timed
+                    # as simswap_ahead (in the dispatching frame's window) while
+                    # consumption fires a near-zero bookkeeping "simswap" stage;
+                    # on serial or discarded frames "simswap" carries the true
+                    # cost. Summing both keeps per-frame cost attribution honest
+                    # in every mode, including the double cost of discards.
+                    "simswap_mean": self.window_stage_sum(windowed_stages, ("simswap", "simswap_ahead")),
+                    "simswap_lifetime_mean": self.stage_sum(stages, ("simswap", "simswap_ahead")),
                     "composite_mean": self.window_stage(windowed_stages, "composite"),
                     "composite_lifetime_mean": (stages.get("composite") or {}).get("mean"),
                     "neotrix_geom_mean": self.window_stage_sum(windowed_stages,
@@ -1272,6 +1278,11 @@ class Bridge:
                     # reverse2original re-reads this env var for every frame —
                     # it IS the effective compositor mode, not a startup echo.
                     "composite_effective": os.environ.get("DOT_FLUXCORE_COMPOSITE"),
+                    # Unlike composite (re-read per frame), overlap is latched once
+                    # at pipeline setup on the options object — report that latched
+                    # value, not the env echo. "off" also covers serial concurrency,
+                    # where the attribute is never created.
+                    "overlap_effective": getattr(opt, "_fluxcore_overlap", "off") if opt is not None else None,
                     "gpen_mean": (self.window_stage(windowed_stages, "gpen_crop") if self.window_stage(windowed_stages, "gpen_crop") is not None
                               else self.window_stage(windowed_stages, "gpen_full_frame")),
                     "restoration_mean": (self.window_stage(windowed_stages, "gpen_crop") if self.window_stage(windowed_stages, "gpen_crop") is not None
@@ -1301,6 +1312,9 @@ class Bridge:
                                               if getattr(opt, "face_enhancer", None) is not None
                                               and hasattr(opt, "gpen_strength") else None),
                     "gpen_forward_bypassed_zero": scope.count.get("gpen_forward_bypassed_zero", 0),
+                    "fluxcore_ahead_dispatched": scope.count.get("fluxcore_ahead.dispatched", 0),
+                    "fluxcore_ahead_consumed": scope.count.get("fluxcore_ahead.consumed", 0),
+                    "fluxcore_ahead_discarded": scope.count.get("fluxcore_ahead.discarded", 0),
                     "residency_forward_bypassed_zero": res.count.get("gpen_forward_bypassed_zero", 0) if res is not None else None,
                     "residency_audit_calls": res.count.get("audit_calls", 0) if res is not None else None,
                     "residency_resident_returned": res.count.get("resident_returned", 0) if res is not None else None,

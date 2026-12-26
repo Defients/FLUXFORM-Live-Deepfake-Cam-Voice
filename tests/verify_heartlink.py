@@ -141,7 +141,7 @@ def write_inference_stamp(tree, source, rc3, result, metric_rows):
 
 
 def replay_factory(target, blank_start, blank_end, disconnect_end, duration,
-                   windows=None, motion=None):
+                   windows=None, motion=None, trigger=None):
     def factory(capture):
         class Replay(capture.Camera):
             def _run(self):
@@ -151,6 +151,7 @@ def replay_factory(target, blank_start, blank_end, disconnect_end, duration,
                 occluded = np.full_like(target, target[0, 0])
                 # windows overrides the single (blank_start, blank_end)
                 # occlusion span so plans can schedule repeated tracking loss.
+                origin = None if trigger else start
                 spans = list(windows) if windows is not None else [(blank_start, blank_end)]
                 spans = [span for span in spans if span[0] is not None and span[1] is not None]
                 while not self.halt.is_set():
@@ -161,13 +162,16 @@ def replay_factory(target, blank_start, blank_end, disconnect_end, duration,
                             self.condition.notify_all()
                         return
                     self.deadline = time.perf_counter() + 3
+                    if origin is None and os.path.isfile(trigger):
+                        origin = time.perf_counter()
+                    phase = time.perf_counter() - origin if origin is not None else -1
                     if blank_end is not None and disconnect_end is not None and \
-                            blank_end <= dt < disconnect_end:
+                            blank_end <= phase < disconnect_end:
                         with self.condition:
                             self.state, self.latest = "reconnecting", None
                             self.condition.notify_all()
                     else:
-                        blocked = any(begin <= dt < end for begin, end in spans)
+                        blocked = any(begin <= phase < end for begin, end in spans)
                         if motion is not None:
                             snap = motion.covered(dt) if blocked else motion.frame(dt)
                         else:

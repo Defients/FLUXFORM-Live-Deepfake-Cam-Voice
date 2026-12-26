@@ -847,7 +847,7 @@ namespace Fluxform
 
     internal sealed partial class Portal : Form
     {
-        private const string Version = "2.0.2";
+        private const string Version = "2.1.0";
         private readonly string root = AppDomain.CurrentDomain.BaseDirectory;
 
         // Shell regions (PRISMATIX IV).  right remains a FlowLayoutPanel because
@@ -992,7 +992,7 @@ namespace Fluxform
         public Portal(string[] args)
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
-            Text = "FLUXFORM";
+            Text = "FLUXFORM   /   " + Version + "   /   WINDOWS x64";
             Font = Ui.Body;
             BrandAssets.Apply(this);
             AutoScaleMode = AutoScaleMode.Dpi;
@@ -1043,7 +1043,7 @@ namespace Fluxform
                 applying = false;
             };
             queryDotsClock.Tick += (s, e) => TickQueryDots();
-            testRun = args.Length == 4 && (args[0] == "--test" || args[0] == "--alpha1-test" || args[0] == "--render-test") ||
+            testRun = args.Length == 4 && (args[0] == "--observatory-test" || args[0] == "--test" || args[0] == "--alpha1-test" || args[0] == "--render-test") ||
                       args.Length == 8 && (args[0] == "--heartlink-test" || args[0] == "--alpha2-test" ||
                       args[0] == "--alpha3-test" || args[0] == "--beta-test" ||
                       args[0] == "--identity-transition-test" ||
@@ -1087,7 +1087,9 @@ namespace Fluxform
             if (VirtualCameraProbe.Enabled) OpenOutput(false);
             Buttons();
             FormClosing += ClosePortal;
-            if (args.Length == 4 && args[0] == "--test")
+            if (testRun && args[0] == "--observatory-test")
+                Shown += async (s, e) => { python=args[1]; source=args[2]; await ObservatoryTest(args[3]); };
+            else if (args.Length == 4 && args[0] == "--test")
             {
                 testRun = true;
                 Shown += async (s, e) => await Test(args[1], args[2], args[3]);

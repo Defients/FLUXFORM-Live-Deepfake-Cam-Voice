@@ -131,7 +131,12 @@ namespace Fluxform
         // Studio UI thread can never starve it; suppression covers the apply
         // debounce window before the new revision reaches the wire.
         public void AttachCleanOutput(CleanOutputHost host) { cleanOutput = host; }
-        public void SetCleanOutputSuppressed(bool suppressed) { cleanSuppressed = suppressed; }
+        public void SetCleanOutputSuppressed(bool suppressed)
+        {
+            // All three reader deliveries run under sync. Drain an in-flight
+            // admission before the caller retires the clean queue and epoch.
+            lock (sync) cleanSuppressed = suppressed;
+        }
 
         private void DeliverClean(long sequence, int generation, int revision, uint avatarGeneration,
                                   long deadlineQpc, long captureQpc,
@@ -280,7 +285,8 @@ namespace Fluxform
             if (replayTarget != null)
                 start.Arguments += " " + Join("--replay-target", replayTarget, "--worker-library", Path.Combine(root, "engine")) +
                     (edgeMotion ? " --edge-motion" : "");
-            start.Arguments += " " + Join("--priority", priority, "--affinity", affinity, "--composite", composite);
+            start.Arguments += " " + Join("--priority", priority, "--affinity", affinity, "--composite", composite,
+                "--overlap", "ahead");
             this.mode = mode;
             child = new Process { StartInfo = start };
             try

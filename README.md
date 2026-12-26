@@ -4,7 +4,7 @@
 Real-time face transformation and optional voice conversion for Windows x64.</p>
 
 <p align="center">
-  <strong>v2.0.2 · Windows x64</strong> &nbsp; · &nbsp;
+  <strong>v2.1.0 · Windows x64</strong> &nbsp; · &nbsp;
   <a href="https://fluxform.live">Website</a> &nbsp; · &nbsp;
   <a href="#install">Install</a> &nbsp; · &nbsp;
   <a href="#studio-tour">Studio tour</a> &nbsp; · &nbsp;
@@ -18,22 +18,28 @@ Build a look, save it as an identity and send a clean video feed to OBS. Face an
 
 *Studio preview from the private 2.0.0-rc.1 build. The real pipeline is processing two bundled portraits on replay. The source export omits the restoration implementation used here. [How we captured these screens](docs/screenshots/README.md)*
 
+## What’s new in 2.1.0
+
+- **Smoother Studio preview.** Video repaints independently while you adjust your look. Start the camera as usual. No calibration is required.
+- **More reliable privacy cuts.** Ctrl+M now blocks incoming frames before clearing delayed video. This fixes a race that could leave a picture visible after a cut.
+- **Steadier Clean Output.** A late preview update can no longer interrupt an eligible verified hold in Adaptive Live or Persistent mode.
+
 ## Install
 
-**v2.0.2 is available** for Windows x64. Back up settings and render jobs before upgrading. Earlier builds have known issues.
+**v2.1.0 is available** for Windows x64. Back up settings and render jobs before upgrading. Earlier builds have known issues.
 
 | Installer | Choose it for |
 | --- | --- |
-| [**Download guided setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.2/FLUXFORM-Bundle-2.0.2.exe) | A walkthrough, readiness checks and component selection |
-| [**Download lightweight setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.2/FLUXFORM-Setup-2.0.2.exe) | A compact native installer with the same download and verification engine |
+| [**Download guided setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.1.0/FLUXFORM-Bundle-2.1.0.exe) | A walkthrough, readiness checks and component selection |
+| [**Download lightweight setup**](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.1.0/FLUXFORM-Setup-2.1.0.exe) | A compact native installer with the same download and verification engine |
 
 **Skipped a component?** Open **Settings → Components** on a managed installation in the default Program Files location. Review the download size and affected users before approving a change. Close FLUXFORM normally after approval and reopen it when maintenance finishes. Virtual camera registration is separate under Clean output.
 
 **Peer sharing is optional.** Installing its helper does not enable uploads. Review your account preferences in Settings → Sharing. An older HTTP-only release needs matching peer-enabled metadata before it can share.
 
-Both installers require internet access and are unsigned. Compare the output of `Get-FileHash .\FLUXFORM-Bundle-2.0.2.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.0.2/SHA256SUMS.txt) before running. Substitute the Setup filename if you chose the lightweight installer.
+Both installers require internet access and are unsigned. Compare the output of `Get-FileHash .\FLUXFORM-Bundle-2.1.0.exe -Algorithm SHA256` with [SHA256SUMS.txt](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/download/v2.1.0/SHA256SUMS.txt) before running. Substitute the Setup filename if you chose the lightweight installer.
 
-[Release notes and portable archives](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/tag/v2.0.2) · [Manual installation](docs/DISTRIBUTION.md)
+[Release notes and portable archives](https://github.com/Defients/FLUXFORM-Live-Deepfake-Cam-Voice/releases/tag/v2.1.0) · [Manual installation](docs/DISTRIBUTION.md)
 
 ### Render Studio
 

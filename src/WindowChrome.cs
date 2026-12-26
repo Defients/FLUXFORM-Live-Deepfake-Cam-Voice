@@ -109,7 +109,10 @@ namespace Fluxform
                 const int WsExComposited = 0x02000000;
                 var parameters = base.CreateParams;
                 parameters.ClassStyle |= CsDropShadow;
-                parameters.ExStyle |= WsExComposited;
+                // Let Studio paint its video child independently. Keep local
+                // buffering and inspector composition. Read once per HWND.
+                if (Environment.GetEnvironmentVariable("FLUXFORM_STOCK_PAINT") == "1")
+                    parameters.ExStyle |= WsExComposited;
                 return parameters;
             }
         }

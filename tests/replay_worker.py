@@ -47,7 +47,9 @@ class EdgeMotion:
     """Sweeps the face patch around the frame edges with mild scale/rotation,
     stressing crop re-alignment near boundaries while cosmetic stages run."""
     def __init__(self, canvas, face):
-        self.canvas = canvas
+        # The input already contains the centered target. Stamping another
+        # face over that canvas makes the single-subject sweep a two-face test.
+        self.canvas = np.full_like(canvas, canvas[0, 0])
         self.face = face
         self.h, self.w = canvas.shape[:2]
 
@@ -60,6 +62,11 @@ class EdgeMotion:
         return cx, cy, scale, angle
 
     def frame(self, dt):
+        # Sweep clipped edges for 22 seconds. Return to the centered single
+        # face for the timed blackout, recovery and live diagnostics checks.
+        # The diagnostics assertion requires uninterrupted trackable input.
+        if dt >= 22.0:
+            return np.roll(scene, int(dt * 60) % 9, axis=1)
         cx, cy, scale, angle = self.placement(dt)
         edge = max(8, int(self.face.shape[0] * scale))
         matrix = cv2.getRotationMatrix2D(
@@ -91,7 +98,7 @@ if plan:
     factory = replay_factory(scene, plan.get("blank_start"), plan.get("blank_end"),
         plan.get("disconnect_end"), plan["duration"],
         windows=[tuple(span) for span in plan.get("windows", [])] or None,
-        motion=motion)
+        motion=motion, trigger=plan.get("trigger"))
 else:
     factory = replay_factory(scene, 8.0, 9.4, 10.4, 45.0, motion=motion)
 

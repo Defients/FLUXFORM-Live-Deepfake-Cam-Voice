@@ -388,6 +388,7 @@ namespace Fluxform
         private void DrawAdvanced()
         {
             bool idle = engine == null && !querying;
+            DrawDeveloperMode();
             DrawDependencies();
             TextBlock("Portable runtime", Theme.Gold);
             TextBlock(validationHealthy ? "Validated. Global Python, Conda and development folders are not used." :
@@ -529,7 +530,7 @@ namespace Fluxform
             lines.Add("  Offered / sent                           " + Metric("offered") + " / " +
                 Metric("sent") + " FPS");
             lines.Add("  Wire received / accepted                 " + Metric("wire_received_fps") + " / " +
-                Metric("wire_accepted_fps") + " FPS");
+                Metric("wire_accepted_fps") + " packets/s (includes references)");
             lines.Add("  Studio acc / unique / held               " + Metric("studio_accepted_fps") + " / " +
                 Metric("studio_paint_unique_fps") + " / " + Metric("studio_paint_held_fps") + " FPS");
             lines.Add("  Clean acc / unique / held                " +
@@ -537,7 +538,7 @@ namespace Fluxform
                  Metric("clean_paint_unique_fps") + " / " + Metric("clean_paint_held_fps") + " FPS"));
             lines.Add("");
             lines.Add("LATENCY & AGE  (ms)");
-            lines.Add("  Capture-to-display P50 / P95 / P99       " + Metric("display_age_p50_ms") + " / " +
+            lines.Add("  Studio acceptance P50 / P95 / P99       " + Metric("display_age_p50_ms") + " / " +
                 Metric("display_age_p95_ms") + " / " + Metric("display_age_p99_ms"));
             lines.Add("  Worker age P50 / P95 / P99               " + Metric("age50") + " / " +
                 Metric("age95") + " / " + Metric("age99"));
@@ -557,8 +558,9 @@ namespace Fluxform
                 " / " + Metric("clean_paint_interval_p95_ms"));
             lines.Add("");
             lines.Add("DROPS, CONTINUITY & REVISIONS");
-            lines.Add("  Queue / SHM / wire / display drops       " + Metric("queue_drops") + " / " +
+            lines.Add("  Queue / SHM* / invalid / expired         " + Metric("queue_drops") + " / " +
                 Metric("shm_drops") + " / " + Metric("wire_invalid") + " / " + Metric("display_expired"));
+            lines.Add("  * SHM is cumulative and may double count. Do not sum losses.");
             lines.Add("  Wire overwritten / pool empty / expired  " + Metric("wire_overwritten") + " / " +
                 Metric("wire_pool_empty") + " / " + Metric("wire_expired"));
             lines.Add("  Output policy / held / live camera       " + DiagValue("output_policy") + " / " +
@@ -615,42 +617,6 @@ namespace Fluxform
             return string.Join("\r\n", lines);
         }
 
-        private object SessionSummary()
-        {
-            var summary = new Dictionary<string, object>();
-            foreach (string key in new[] { "processed", "sent", "age50", "age95", "age99",
-                "display_age_p50_ms", "display_age_p95_ms", "studio_paint_unique_fps",
-                "clean_paint_unique_fps", "managed_mib", "working_set_mib", "gdi_objects",
-                "process_handles", "wire_invalid" })
-            {
-                var values = metricHistory.Where(row => row.ContainsKey(key) && row[key] is double ||
-                    row.ContainsKey(key) && row[key] is int)
-                    .Select(row => Convert.ToDouble(row[key], CultureInfo.InvariantCulture)).ToList();
-                if (values.Count == 0) continue;
-                summary[key] = new Dictionary<string, object> {
-                    { "mean", MetricMath.Mean(values) }, { "p50", MetricMath.Percentile(values, 50) },
-                    { "p95", MetricMath.Percentile(values, 95) }, { "samples", values.Count } };
-            }
-            return summary;
-        }
-
-        private void ExportDiagnostics()
-        {
-            using (var dialog = new FluxPathDialog(FluxPathDialog.Purpose.Save) {
-                Title = "Export session metrics",
-                Filter = "JSON|*.json", FileName = "fluxform-metrics.json" })
-                if (dialog.ShowDialog(this) == DialogResult.OK)
-                {
-                    var payload = new Dictionary<string, object> {
-                        { "exported_at", DateTime.Now.ToString("o", CultureInfo.InvariantCulture) },
-                        { "session_summary_percentiles", SessionSummary() },
-                        { "latest", metrics }, { "metric_history", metricHistory } };
-                    File.WriteAllText(dialog.FileName,
-                        new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(payload));
-                    SetStatus("Metrics exported", false);
-                }
-        }
-
         private void OpenSessionDiagnostics()
         {
             if (diagForm != null && !diagForm.IsDisposed) { diagForm.Activate(); return; }
@@ -658,8 +624,7 @@ namespace Fluxform
                 Width = 780, Height = 660, StartPosition = FormStartPosition.CenterScreen };
             var text = form.Content;
             form.AddCloseAction();
-            form.AddAction("Export metrics JSON", ExportDiagnostics);
-            form.AddAction("Copy diagnostics", () => Clipboard.SetText(text.Text));
+            form.AddAction("Review support report", PreviewSupport);
             var clock = new Timer { Interval = 1000 };
             clock.Tick += (s, e) => text.Text = RenderDiagnostics();
             form.FormClosed += (s, e) => { clock.Stop(); clock.Dispose(); if (diagForm == form) diagForm = null; };

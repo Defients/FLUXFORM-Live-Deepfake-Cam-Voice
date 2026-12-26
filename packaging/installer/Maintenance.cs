@@ -107,8 +107,8 @@ namespace Fluxform.Acquisition
             string app=Path.Combine(home,"app");
             if (!IsAdministrator() || ComponentLayout.Managed(app)==null ||
                 !String.Equals(Assembly.GetExecutingAssembly().Location, Path.Combine(app,"updater","FLUXFORM.Updater.exe"),StringComparison.OrdinalIgnoreCase) ||
-                FileVersionInfo.GetVersionInfo(Path.Combine(app,"FLUXFORM.exe")).FileVersion!="2.0.2.0")
-                throw new InvalidOperationException("Use matching installed 2.0.2 setup.");
+                FileVersionInfo.GetVersionInfo(Path.Combine(app,"FLUXFORM.exe")).FileVersion!="2.1.0.0")
+                throw new InvalidOperationException("Use matching installed 2.1.0 setup.");
             using (MaintenanceLock(home))
             {
                 progress.Report("Close FLUXFORM normally to continue. Save your work first.");

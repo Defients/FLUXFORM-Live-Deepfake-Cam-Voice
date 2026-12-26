@@ -71,7 +71,7 @@ internal static class CleanOutputDelayHarness
         }
         var delayProp = hostType.GetProperty("VideoDelayMs", BindingFlags.Static | BindingFlags.Public);
         var present = hostType.GetMethod("PresentFrame");
-        var clear = hostType.GetMethod("ClearImmediate");
+        var clear = hostType.GetMethod("ClearImmediate", Type.EmptyTypes);
         var show = hostType.GetMethod("Show");
 
         const int W = 64, H = 48;

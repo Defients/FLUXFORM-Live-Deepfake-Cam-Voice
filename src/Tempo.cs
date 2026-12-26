@@ -252,6 +252,36 @@ namespace Fluxform
             return result;
         }
 
+        // Launch-ahead overlap times the real identity dispatch as simswap_ahead
+        // (in the dispatching frame's window) while consumption fires a near-zero
+        // bookkeeping "simswap" stage. Neither row alone is the per-frame cost:
+        // each fires at most once per processed frame, so the honest identity cost
+        // is the sum of means. P95 sums are a conservative upper bound; Count uses
+        // the larger sample count so cadence amortization treats the pair as the
+        // single per-frame operation it is.
+        private static Stat CombinedStageStat(Dictionary<string, object> window, params string[] keys)
+        {
+            var result = new Stat();
+            double mean = 0, p95 = 0;
+            int count = 0;
+            bool any = false;
+            foreach (string key in keys)
+            {
+                var stat = StageStat(window, key);
+                if (!stat.Present) continue;
+                any = true;
+                mean += stat.Mean;
+                p95 += stat.P95;
+                if (stat.Count > count) count = stat.Count;
+            }
+            if (!any) return result;
+            result.Present = true;
+            result.Mean = mean;
+            result.P95 = p95;
+            result.Count = count;
+            return result;
+        }
+
         private static void AddStage(TempoAnalysis result, string id, string label, string detail,
                                      Stat stat, double processingMean, int processingCount, bool nested,
                                      string parentId = null)
@@ -342,7 +372,7 @@ namespace Fluxform
             double processing = result.ProcessingMeanMs.Value;
             int processingCount = Math.Max(1, StageStat(window, "processing").Count);
             AddStage(result, "detection", "Detection + alignment", "face tracking and crop setup", StageStat(window, "detection_align"), processing, processingCount, false);
-            AddStage(result, "identity", "Identity generation", "neural identity synthesis", StageStat(window, "simswap"), processing, processingCount, false);
+            AddStage(result, "identity", "Identity generation", "neural identity synthesis", CombinedStageStat(window, "simswap", "simswap_ahead"), processing, processingCount, false);
             var crop = StageStat(window, "gpen_crop");
             var full = StageStat(window, "gpen_full_frame");
             AddStage(result, "restoration", "Restoration", "face detail restoration span", crop.Present ? crop : full, processing, processingCount, false);

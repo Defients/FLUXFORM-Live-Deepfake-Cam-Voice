@@ -660,7 +660,7 @@ namespace Fluxform
             tempoPanel = new TempoPanel { Width = SurfaceWidth(), Margin = new Padding(0, 0, 0, 12) };
             workspaceContent.Controls.Add(tempoPanel);
             UpdateTempoSurface();
-            foreach (string spec in new[] { "transformed_fps|Transform throughput", "display_age_p95_ms|Display age P95" })
+            foreach (string spec in new[] { "transformed_fps|Transform throughput", "display_age_p95_ms|Studio acceptance P95" })
             {
                 string key = spec.Split('|')[0];
                 var label = new Label { Text = spec.Split('|')[1].ToUpperInvariant(), Font = Ui.SmallStrong,

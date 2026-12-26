@@ -624,7 +624,16 @@ namespace Fluxform
             // remains honest for 2.0.2; a genuine protocol change must retire this pin.
             bool declared = addon.TryGetValue("compatible_portal_version", out compatible);
             bool prior = false;
-            if ((Version == "2.0.1" || Version == "2.0.2") && declared && Convert.ToString(compatible) == "2.0.0")
+            // 2.1 changes presentation only. Admit the exact developer-staged
+            // 2.0.2 descriptor in addition to the shipped 2.0.0 payload.
+            if (Version == "2.1.0" && declared && Convert.ToString(compatible) == "2.0.2")
+            {
+                try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
+                    "BA18AC02D0206B3E42BC8185452537253E322A1EF9F651A39E6559CA53BBB2D5"); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            if ((Version == "2.0.1" || Version == "2.0.2" || Version == "2.1.0") && declared && Convert.ToString(compatible) == "2.0.0")
             {
                 try { prior = MatchesPin(Path.Combine(VoiceRoot,"addon.json"),
                     "0D01FB91C8E2EA12B500F57F4C0C259EAAF642179506DFF604F2B2DA415598A5"); }

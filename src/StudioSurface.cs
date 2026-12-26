@@ -1116,6 +1116,7 @@ namespace Fluxform
         private void RefreshCleanOutputSuppression()
         {
             if (engine != null) engine.SetCleanOutputSuppressed(applyBarrier || privacyCut);
+            if (monitor != null) monitor.Gates(privacyCut, engine != null && applyBarrier);
         }
 
         private void TogglePrivacyCut()
@@ -1126,6 +1127,11 @@ namespace Fluxform
                 return;
             }
             privacyCut = !privacyCut;
+            // Close admission before clearing. Otherwise a reader can put a
+            // frame in the new epoch while ClearImmediate waits for the STA.
+            RefreshCleanOutputSuppression();
+            if (privacyCut && output != null)
+                output.ClearImmediate(ProgramOutputBlackReason.PrivacyCut);
             if (privacyCut)
             {
                 InvalidateSymmetrixCompare(SymmetrixCompareInvalidationReason.PrivacyInterlock);
@@ -1140,14 +1146,6 @@ namespace Fluxform
                     if (engine != null) engine.Apply(geometry, true, gpen, null, false, false);
                 }
             }
-            if (privacyCut && output != null)
-                // ClearImmediate retires every frame accepted before this
-                // instant — including anything still waiting in the video-delay
-                // queue — so the cut cannot keep playing back for the seconds
-                // the delay would otherwise owe.  Suppression then keeps the
-                // wire dark for as long as the cut is held.
-                output.ClearImmediate(ProgramOutputBlackReason.PrivacyCut);
-            RefreshCleanOutputSuppression();
             // Program voice follows through the fail-closed mute path; the
             // operator's own mute preference is never rewritten by the cut.
             VoiceApplyLive();

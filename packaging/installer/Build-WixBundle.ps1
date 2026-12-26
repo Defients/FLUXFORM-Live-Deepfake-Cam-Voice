@@ -74,7 +74,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Managed bootstrapper compilation failed.' }
 $burnVersion = ($Version -split '-')[0]
 if ($Version -match '^([0-9]+[.][0-9]+[.][0-9]+)-rc[.]([0-9]+)$') {
     $burnVersion = $Matches[1] + '.' + $Matches[2]
-} elseif ($Version -eq '2.0.0') { $burnVersion = '2.0.0.65535' }
+} elseif ($Version -in @('2.0.0','2.1.0')) { $burnVersion = ($Version + '.65535') }
 $installedCheck = 'FluxformInstalledVersion >= v' + $burnVersion
 if ($Version -match '-rc[.]') { $installedCheck = 'FluxformInstalledVersion = \"' + $Version + '\"' }
 $candleArgs = @('-nologo', '-ext', 'WixBalExtension', '-ext', 'WixUtilExtension', "-dVersion=$burnVersion", "-dInstalledVersionCheck=$installedCheck", "-dManifestUrl=$ManifestUrl", "-dAcquisitionExe=$acquisition", "-dIcon=$icon", "-dLogo=$logo", "-dBootstrapperDll=$bootstrapperDll", "-dBootstrapperConfig=$bootstrapperConfig", "-dSeederRuntime=$seederRuntime", '-out', $obj, $wxs)
